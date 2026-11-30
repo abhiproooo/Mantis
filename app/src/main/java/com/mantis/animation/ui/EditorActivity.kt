@@ -242,13 +242,13 @@ class EditorActivity : Activity() {
                 add("Brush", IconButton.Icon.BRUSH) { pickBrush() }
                 add("Size", IconButton.Icon.SIZE) { seekDialog("Brush size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
                 add("Color", IconButton.Icon.COLOR) { colorDialog() }
-                add("Ruler", IconButton.Icon.RULER) { canvas.setRuler(!canvas.ruler); toast("Ruler ${if (canvas.ruler) "on" else "off"}") }
+                add("Ruler", IconButton.Icon.RULER) { canvas.applyRuler(!canvas.ruler); toast("Ruler ${if (canvas.ruler) "on" else "off"}") }
             }
             CanvasView.Tool.ERASER -> {
                 add("Brush", IconButton.Icon.BRUSH) { pickBrush() }
                 add("Size", IconButton.Icon.SIZE) { seekDialog("Eraser size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
                 add("Alpha", IconButton.Icon.ALPHA) { seekDialog("Alpha", 0, 255, canvas.alpha) { canvas.alpha = it } }
-                add("Ruler", IconButton.Icon.RULER) { canvas.setRuler(!canvas.ruler) }
+                add("Ruler", IconButton.Icon.RULER) { canvas.applyRuler(!canvas.ruler) }
             }
             CanvasView.Tool.LASSO -> {
                 add("Select", IconButton.Icon.SELECT) { toast("Tap a shape to select, drag to move") }

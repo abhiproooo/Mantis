@@ -175,5 +175,5 @@ class CanvasView @JvmOverloads constructor(
     fun copySelected(): Int { NativeEngine.copySelected(); return 1 }
     fun pasteSelected() { NativeEngine.pasteSelected(); invalidate(); onCommit?.invoke() }
     fun moveSelected(dx: Float, dy: Float) { NativeEngine.moveSelected(dx, dy); invalidate(); onCommit?.invoke() }
-    fun setRuler(value: Boolean) { ruler = value; NativeEngine.setRuler(value); invalidate() }
+    fun applyRuler(value: Boolean) { ruler = value; NativeEngine.setRuler(value); invalidate() }
 }
