@@ -20,14 +20,35 @@ object NativeVector {
     private external fun nativeBounds(points: FloatArray): FloatArray
     private external fun nativeInterpolate(a: FloatArray, b: FloatArray, t: Float): FloatArray
 
-    fun simplify(points: FloatArray, tolerance: Float = 0.004f): FloatArray =
-        if (available && points.size >= 6) nativeSimplify(points, tolerance) else points
+    fun simplify(points: FloatArray, tolerance: Float = 0.004f): FloatArray {
+        if (!available || points.size < 6) return points
+        return try {
+            nativeSimplify(points, tolerance)
+        } catch (_: Throwable) {
+            available = false
+            points
+        }
+    }
 
-    fun bounds(points: FloatArray): FloatArray =
-        if (available && points.isNotEmpty()) nativeBounds(points) else fallbackBounds(points)
+    fun bounds(points: FloatArray): FloatArray {
+        if (!available || points.isEmpty()) return fallbackBounds(points)
+        return try {
+            nativeBounds(points)
+        } catch (_: Throwable) {
+            available = false
+            fallbackBounds(points)
+        }
+    }
 
-    fun interpolate(a: FloatArray, b: FloatArray, t: Float): FloatArray =
-        if (available) nativeInterpolate(a, b, t) else a
+    fun interpolate(a: FloatArray, b: FloatArray, t: Float): FloatArray {
+        if (!available) return a
+        return try {
+            nativeInterpolate(a, b, t)
+        } catch (_: Throwable) {
+            available = false
+            a
+        }
+    }
 
     private fun fallbackBounds(points: FloatArray): FloatArray {
         if (points.isEmpty()) return floatArrayOf(0f, 0f, 0f, 0f)

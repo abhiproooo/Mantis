@@ -61,7 +61,7 @@ static std::vector<Point> readPoints(JNIEnv* env, jfloatArray array) {
 extern "C" {
 
 JNIEXPORT jfloatArray JNICALL
-Java_com_mantis_animation_nativebridge_NativeVector_simplifyStroke(
+Java_com_mantis_animation_nativebridge_NativeVector_nativeSimplify(
         JNIEnv* env, jclass, jfloatArray points, jfloat tolerance) {
     std::vector<Point> pts = readPoints(env, points);
     if (pts.size() < 3) return points;
@@ -85,7 +85,7 @@ Java_com_mantis_animation_nativebridge_NativeVector_simplifyStroke(
 }
 
 JNIEXPORT jfloatArray JNICALL
-Java_com_mantis_animation_nativebridge_NativeVector_boundsStroke(
+Java_com_mantis_animation_nativebridge_NativeVector_nativeBounds(
         JNIEnv* env, jclass, jfloatArray points) {
     std::vector<Point> pts = readPoints(env, points);
     jfloat bounds[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -105,7 +105,7 @@ Java_com_mantis_animation_nativebridge_NativeVector_boundsStroke(
 }
 
 JNIEXPORT jfloatArray JNICALL
-Java_com_mantis_animation_nativebridge_NativeVector_interpolate(
+Java_com_mantis_animation_nativebridge_NativeVector_nativeInterpolate(
         JNIEnv* env, jclass, jfloatArray a, jfloatArray b, jfloat t) {
     std::vector<Point> pa = readPoints(env, a);
     std::vector<Point> pb = readPoints(env, b);
