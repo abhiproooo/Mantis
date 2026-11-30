@@ -3,11 +3,26 @@ package com.mantis.animation
 import android.app.Application
 import android.content.Context
 import android.os.Environment
+import android.util.Log
 import java.io.File
 
 class MantisApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val dir = File(Environment.getExternalStorageDirectory(), "Download/Mantis")
+                dir.mkdirs()
+                val report = buildString {
+                    append("Thread: ").append(thread.name).append('\n')
+                    append(Log.getStackTraceString(throwable))
+                }
+                File(dir, "crash.txt").writeText(report)
+            }
+            previous?.uncaughtException(thread, throwable)
+                ?: android.os.Process.killProcess(android.os.Process.myPid())
+        }
         Paths.ensureDirs(this)
     }
 }
