@@ -36,6 +36,7 @@ class EditorActivity : Activity() {
     private lateinit var toolPanel: LinearLayout
     private lateinit var timeView: TextView
     private lateinit var titleView: TextView
+    private lateinit var playButton: Button
     private var project = Project()
     private var clipboard: List<Shape> = emptyList()
     private var playing = false
@@ -68,32 +69,39 @@ class EditorActivity : Activity() {
 
         val root = Ui.column(this).apply { setBackgroundColor(Ui.background()) }
 
-        val top = Ui.row(this)
-        top.addView(Ui.button(this, "✕") { finish() })
-        top.addView(Ui.button(this, "◆") { toast("Premium tools are not required in Mantis") })
-        titleView = Ui.label(this, "Studio", 18f, true)
+        val top = Ui.row(this).apply {
+            setBackgroundColor(Color.parseColor("#FF1A1A1A"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 48)
+            )
+        }
+        top.addView(Ui.chip(this, "✕") { finish() })
+        top.addView(Ui.chip(this, "◆") { toast("Premium tools are not required in Mantis") })
+        titleView = Ui.centeredLabel(this, "Studio · Classic", 15f)
         top.addView(titleView)
-        top.addView(Ui.button(this, "↗") { toast("Use Export to share your animation") })
-        top.addView(Ui.button(this, "⋮") { showMoreMenu() })
+        top.addView(Ui.chip(this, "↗") { toast("Use Export to share your animation") })
+        top.addView(Ui.chip(this, "⋮") { showMoreMenu() })
         root.addView(top)
 
         val palette = Ui.row(this).apply {
-            setBackgroundColor(Color.parseColor("#FF2C2C2C"))
-            setPadding(4, 4, 4, 4)
+            setBackgroundColor(Color.parseColor("#FF1C1C1C"))
+            setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 2),
+                Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 2))
         }
-        palette.addView(Ui.button(this, "⠿") { })
+        palette.addView(Ui.chip(this, "⠿") { })
         addToolButton(palette, "Brush", CanvasView.Tool.BRUSH)
         addToolButton(palette, "Eraser", CanvasView.Tool.ERASER)
         addToolButton(palette, "Lasso", CanvasView.Tool.LASSO)
         addToolButton(palette, "Fill", CanvasView.Tool.FILL)
         addToolButton(palette, "Text", CanvasView.Tool.TEXT)
-        palette.addView(Ui.button(this, "···") { showMoreTools() })
+        palette.addView(Ui.chip(this, "···") { showMoreTools() })
         root.addView(HorizontalScrollView(this).apply { addView(palette) })
 
         val stage = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
+            setBackgroundColor(Color.parseColor("#FF212121"))
         }
         canvas = CanvasView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -106,49 +114,48 @@ class EditorActivity : Activity() {
         stage.addView(canvas)
         toolPanel = Ui.column(this).apply {
             layoutParams = FrameLayout.LayoutParams(
-                110, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.TOP
-            ).apply { setMargins(0, 16, 8, 0) }
-            setBackgroundColor(Color.parseColor("#DD2C2C2C"))
-            setPadding(4, 4, 4, 4)
+                Ui.dp(this@EditorActivity, 76), ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.TOP
+            ).apply { setMargins(0, Ui.dp(this@EditorActivity, 8), Ui.dp(this@EditorActivity, 6), 0) }
+            setBackgroundColor(Color.parseColor("#D91C1C1C"))
+            setPadding(Ui.dp(this@EditorActivity, 3), Ui.dp(this@EditorActivity, 3),
+                Ui.dp(this@EditorActivity, 3), Ui.dp(this@EditorActivity, 3))
         }
         stage.addView(toolPanel)
         root.addView(stage)
 
-        val playback = Ui.row(this)
-        playback.addView(Ui.button(this, "|<") { step(-1) })
-        playback.addView(Ui.button(this, if (playing) "II" else ">") {
-            playing = !playing
-            (it as Button).text = if (playing) "II" else ">"
-            if (playing) handler.post(tick) else handler.removeCallbacks(tick)
-        })
-        playback.addView(Ui.button(this, ">|") { step(1) })
-        timeView = Ui.label(this, "00:00.00", 16f)
+        val playback = Ui.row(this).apply { setBackgroundColor(Color.parseColor("#FF1A1A1A")) }
+        playback.addView(Ui.chip(this, "|<") { step(-1) })
+        playButton = Ui.chip(this, ">") { togglePlay() }
+        playback.addView(playButton)
+        playback.addView(Ui.chip(this, ">|") { step(1) })
+        timeView = Ui.label(this, "00:00.00", 13f)
         playback.addView(timeView)
         root.addView(playback)
 
-        frameRow = Ui.row(this)
+        frameRow = Ui.row(this).apply { setBackgroundColor(Color.parseColor("#FF242424")) }
         root.addView(HorizontalScrollView(this).apply { addView(frameRow) })
 
         val tracks = Ui.row(this)
-        tracks.addView(Ui.button(this, "+") { addFrame() })
-        tracks.addView(Ui.button(this, "Layer") { toast("Layers arrive in the next phase") })
-        tracks.addView(Ui.button(this, "Audio") { toast("Audio arrives in a later phase") })
-        root.addView(tracks)
+        tracks.addView(Ui.actionButton(this, "+ Frame") { addFrame() })
+        tracks.addView(Ui.actionButton(this, "Layer") { toast("Layers arrive in the next phase") })
+        tracks.addView(Ui.actionButton(this, "Audio") { toast("Audio arrives in a later phase") })
+        root.addView(HorizontalScrollView(this).apply { addView(tracks) })
 
         val actions = Ui.row(this)
-        actions.addView(Ui.button(this, "Undo") { canvas.undo() })
-        actions.addView(Ui.button(this, "Redo") { toast("Redo is not implemented yet") })
-        actions.addView(Ui.button(this, "Copy") { clipboard = canvas.copySelected(); toast("Copied ${clipboard.size} shape(s)") })
-        actions.addView(Ui.button(this, "Paste") { canvas.paste(clipboard) })
-        actions.addView(Ui.button(this, "Image/Video") { toast("Media import arrives in a later phase") })
-        actions.addView(Ui.button(this, "Add audio") { toast("Audio arrives in a later phase") })
-        actions.addView(Ui.button(this, "Select") { selectTool(CanvasView.Tool.LASSO) })
+        actions.addView(Ui.actionButton(this, "Undo") { canvas.undo() })
+        actions.addView(Ui.actionButton(this, "Redo") { toast("Redo is not implemented yet") })
+        actions.addView(Ui.actionButton(this, "Copy") { clipboard = canvas.copySelected(); toast("Copied ${clipboard.size} shape(s)") })
+        actions.addView(Ui.actionButton(this, "Paste") { canvas.paste(clipboard) })
+        actions.addView(Ui.actionButton(this, "Image/Video") { toast("Media import arrives in a later phase") })
+        actions.addView(Ui.actionButton(this, "Add audio") { toast("Audio arrives in a later phase") })
+        actions.addView(Ui.actionButton(this, "Select") { selectTool(CanvasView.Tool.LASSO) })
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
 
-        val bottom = Ui.row(this)
-        bottom.addView(Ui.button(this, "Save") { toast("Saved ${ProjectStore.save(this, project).name}") })
-        bottom.addView(Ui.button(this, "Addons") { ProjectStore.save(this, project); startActivity(Intent(this, AddonsActivity::class.java)) })
-        bottom.addView(Ui.button(this, "Export") { showExportMenu() })
+        val bottom = Ui.row(this).apply { setBackgroundColor(Color.parseColor("#FF1A1A1A")) }
+        bottom.addView(Ui.actionButton(this, "Save") { toast("Saved ${ProjectStore.save(this, project).name}") })
+        bottom.addView(Ui.actionButton(this, "Addons") { ProjectStore.save(this, project); startActivity(Intent(this, AddonsActivity::class.java)) })
+        bottom.addView(Ui.actionButton(this, "Export") { showExportMenu() })
         root.addView(bottom)
 
         setContentView(root)
@@ -159,7 +166,7 @@ class EditorActivity : Activity() {
     }
 
     private fun addToolButton(parent: LinearLayout, label: String, tool: CanvasView.Tool) {
-        val b = Ui.button(this, label) { selectTool(tool) }
+        val b = Ui.chip(this, label, tool == CanvasView.Tool.BRUSH) { selectTool(tool) }
         toolButtons[tool] = b
         parent.addView(b)
     }
@@ -167,15 +174,16 @@ class EditorActivity : Activity() {
     private fun selectTool(tool: CanvasView.Tool) {
         canvas.tool = tool
         toolButtons.forEach { (t, b) ->
-            b.setBackgroundColor(if (t == tool) Color.parseColor("#FFE91E63") else Color.parseColor("#FF333333"))
+            b.setBackgroundColor(if (t == tool) Color.parseColor("#FFE91E63") else Color.TRANSPARENT)
         }
         renderToolPanel()
     }
 
     private fun renderToolPanel() {
         toolPanel.removeAllViews()
-        toolPanel.addView(Ui.button(this, "⠿") { })
-        fun add(label: String, action: () -> Unit) = toolPanel.addView(Ui.button(this, label) { action() })
+        toolPanel.addView(Ui.drawerButton(this, "⠿") { })
+        fun add(label: String, action: () -> Unit) =
+            toolPanel.addView(Ui.drawerButton(this, label) { action() })
         when (canvas.tool) {
             CanvasView.Tool.BRUSH -> {
                 add("Brush") { pickBrush() }
@@ -217,6 +225,12 @@ class EditorActivity : Activity() {
                 add("Color") { colorDialog() }
             }
         }
+    }
+
+    private fun togglePlay() {
+        playing = !playing
+        playButton.text = if (playing) "II" else ">"
+        if (playing) handler.post(tick) else handler.removeCallbacks(tick)
     }
 
     private fun pickBrush() {
@@ -290,13 +304,12 @@ class EditorActivity : Activity() {
 
     private fun renderTimeline() {
         frameRow.removeAllViews()
-        frameRow.addView(Ui.button(this, "+") { addFrame() })
+        frameRow.addView(Ui.chip(this, "+") { addFrame() })
         project.frames.forEachIndexed { index, _ ->
-            val b = Ui.button(this, (index + 1).toString()) {
+            val b = Ui.chip(this, (index + 1).toString(), index == canvas.frameIndex) {
                 canvas.frameIndex = index
                 canvas.invalidate(); renderTimeline(); updateTime()
             }
-            if (index == canvas.frameIndex) b.setBackgroundColor(Color.parseColor("#FFE91E63"))
             frameRow.addView(b)
         }
     }
@@ -351,7 +364,7 @@ class EditorActivity : Activity() {
         val prompt = uri.getQueryParameter("text").orEmpty()
         val target = uri.getQueryParameter("frames")?.toIntOrNull() ?: project.frames.size
         val fps = uri.getQueryParameter("fps")?.toIntOrNull() ?: project.fps
-        project.fps = fps.coerceIn(1, 60)
+        project.fps = fps.coerceIn(1, 30)
         while (project.frames.size < target) project.frames.add(Frame(durationMs = 1000L / project.fps))
         canvas.invalidate(); renderTimeline()
         startActivity(Intent(this, AddonsActivity::class.java).putExtra("prompt", prompt))

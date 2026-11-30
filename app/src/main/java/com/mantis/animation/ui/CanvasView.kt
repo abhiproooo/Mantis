@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -37,6 +38,11 @@ class CanvasView @JvmOverloads constructor(
     var onCommit: (() -> Unit)? = null
     var onSelectionChanged: ((Int) -> Unit)? = null
 
+    private val canvasRect = RectF()
+    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
     private var draft: Shape? = null
     private var start = Pt(0f, 0f)
     private var selection: Pair<Pt, Pt>? = null
@@ -62,37 +68,55 @@ class CanvasView @JvmOverloads constructor(
     private fun ink(): Int = (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
     private fun widthNorm(): Float = (brushSize / 1000f).coerceIn(0.001f, 0.2f)
 
+    private fun updateRect() {
+        val ratio = project?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: 1f
+        var w = width.toFloat()
+        var h = w / ratio
+        if (h > height) { h = height.toFloat(); w = h * ratio }
+        val left = (width - w) / 2f
+        val top = (height - h) / 2f
+        canvasRect.set(left, top, left + w, top + h)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.WHITE)
-        if (ruler) drawRuler(canvas)
-        val p = project ?: return
-        val f = p.frames.getOrNull(frameIndex) ?: return
-        VectorRenderer.draw(canvas, f.shapes, width, height)
-        draft?.let { VectorRenderer.draw(canvas, listOf(it), width, height) }
+        canvas.drawColor(Color.parseColor("#FF212121"))
+        updateRect()
+        canvas.drawRect(canvasRect, paperPaint)
+        canvas.save()
+        canvas.translate(canvasRect.left, canvasRect.top)
+        val w = canvasRect.width().toInt().coerceAtLeast(1)
+        val h = canvasRect.height().toInt().coerceAtLeast(1)
+        if (ruler) drawRuler(canvas, w, h)
+        val p = project ?: return canvas.restore()
+        val f = p.frames.getOrNull(frameIndex) ?: return canvas.restore()
+        VectorRenderer.draw(canvas, f.shapes, w, h)
+        draft?.let { VectorRenderer.draw(canvas, listOf(it), w, h) }
         selection?.let { (a, b) ->
-            canvas.drawRect(a.x * width, a.y * height, b.x * width, b.y * height, selectionPaint)
+            canvas.drawRect(a.x * w, a.y * h, b.x * w, b.y * h, selectionPaint)
         }
         selected.forEach { idx ->
             f.shapes.getOrNull(idx)?.let { bounds(it) }?.let { (a, b) ->
-                canvas.drawRect(a.x * width, a.y * height, b.x * width, b.y * height, selectionPaint)
+                canvas.drawRect(a.x * w, a.y * h, b.x * w, b.y * h, selectionPaint)
             }
         }
+        canvas.restore()
     }
 
-    private fun drawRuler(canvas: Canvas) {
+    private fun drawRuler(canvas: Canvas, w: Int, h: Int) {
         for (i in 1 until 10) {
-            val x = width * i / 10f
-            val y = height * i / 10f
-            canvas.drawLine(x, 0f, x, height.toFloat(), guidePaint)
-            canvas.drawLine(0f, y, width.toFloat(), y, guidePaint)
+            val x = w * i / 10f
+            val y = h * i / 10f
+            canvas.drawLine(x, 0f, x, h.toFloat(), guidePaint)
+            canvas.drawLine(0f, y, w.toFloat(), y, guidePaint)
         }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val p = project ?: return false
-        val x = (event.x / width.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-        val y = (event.y / height.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        updateRect()
+        val x = ((event.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val y = ((event.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 start = Pt(x, y)

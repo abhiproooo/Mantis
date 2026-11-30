@@ -145,7 +145,7 @@ class CreateProjectActivity : Activity() {
                 preview.setImageURI(backgroundUri)
                 backgroundButton.text = "Gallery image"
             }
-            11 -> { fps = data.getIntExtra("fps", fps); updateLabels() }
+            11 -> { fps = data.getIntExtra("fps", fps).coerceIn(1, 30); updateLabels() }
         }
     }
 

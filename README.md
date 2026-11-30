@@ -22,8 +22,8 @@ developer. No proprietary code or assets were imported.
 
 | Phase | Status |
 | --- | --- |
-| 1. Home / projects + create-project wizard | Done |
-| 2. Studio layout: dark theme, floating tool palette, right-side contextual drawer, frame timeline, playback, undo/copy/paste | Done |
+| 1. Home / projects + create-project wizard | Done (FPS capped at 30, matching FlipaClip) |
+| 2. Studio layout: docked dark overlays, compact tool palette, right-side contextual drawer, centered aspect-correct canvas, frame timeline, playback, undo/copy/paste | Done |
 | 3. Full tool set (brush library previews, text rendering, fill modes, smudge/blur) | Partially done — adapters are present, visual fidelity is basic |
 | 4. Layers, grid, onion skin, per-frame duration UI | Pending |
 | 5. Media import (gallery done; camera, video, audio pending) and audio track | Pending |
