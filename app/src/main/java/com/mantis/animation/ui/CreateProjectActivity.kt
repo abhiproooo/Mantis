@@ -13,8 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
-import com.mantis.animation.model.Frame
-import com.mantis.animation.model.Project
+import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
 
 class CreateProjectActivity : Activity() {
@@ -46,9 +45,7 @@ class CreateProjectActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = Ui.column(this).apply { setBackgroundColor(Ui.background()) }
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val box = Ui.column(this)
         scroll.addView(box)
@@ -74,9 +71,8 @@ class CreateProjectActivity : Activity() {
         preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(presets[0])
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 240
-            ).apply { setMargins(8, 8, 8, 8) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 240)
+                .apply { setMargins(8, 8, 8, 8) }
         }
         box.addView(preview)
 
@@ -85,12 +81,10 @@ class CreateProjectActivity : Activity() {
         bgRow.addView(backgroundButton)
         bgRow.addView(Ui.button(this, "Fill") { showColorDialog() })
         bgRow.addView(Ui.button(this, "Gallery") {
-            startActivityForResult(
-                Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI), 10
-            )
+            startActivityForResult(Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI), 10)
         })
         bgRow.addView(Ui.button(this, "Camera") {
-            Toast.makeText(this, "Camera import is planned for the media phase", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Camera import arrives in a later phase", Toast.LENGTH_SHORT).show()
         })
         box.addView(bgRow)
 
@@ -127,11 +121,7 @@ class CreateProjectActivity : Activity() {
             }.show()
     }
 
-    private fun cycleSize() {
-        sizeIndex = (sizeIndex + 1) % sizes.size
-        updateLabels()
-    }
-
+    private fun cycleSize() { sizeIndex = (sizeIndex + 1) % sizes.size; updateLabels() }
     private fun openFps() {
         startActivityForResult(Intent(this, FpsActivity::class.java).putExtra("fps", fps), 11)
     }
@@ -140,11 +130,7 @@ class CreateProjectActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
-            10 -> {
-                backgroundUri = data.data
-                preview.setImageURI(backgroundUri)
-                backgroundButton.text = "Gallery image"
-            }
+            10 -> { backgroundUri = data.data; preview.setImageURI(backgroundUri); backgroundButton.text = "Gallery image" }
             11 -> { fps = data.getIntExtra("fps", fps).coerceIn(1, 30); updateLabels() }
         }
     }
@@ -157,14 +143,12 @@ class CreateProjectActivity : Activity() {
 
     private fun createProject() {
         val s = sizes[sizeIndex]
-        val p = Project(
-            name = nameEdit.text.toString().trim().ifEmpty { "Untitled" },
-            width = s.w, height = s.h, fps = fps,
-            backgroundUri = backgroundUri?.toString().orEmpty(),
-            frames = mutableListOf(Frame(durationMs = 1000L / fps.coerceAtLeast(1)))
-        )
-        val file = ProjectStore.save(this, p)
-        startActivity(Intent(this, EditorActivity::class.java).putExtra("projectPath", file.absolutePath))
+        val name = nameEdit.text.toString().trim().ifEmpty { "Untitled" }
+        NativeEngine.createProject(name, s.w, s.h, fps)
+        val file = ProjectStore.save(this, NativeEngine.serializeProject(), name)
+        startActivity(Intent(this, EditorActivity::class.java)
+            .putExtra("projectPath", file.absolutePath)
+            .putExtra("name", name).putExtra("width", s.w).putExtra("height", s.h).putExtra("fps", fps))
         finish()
     }
 }

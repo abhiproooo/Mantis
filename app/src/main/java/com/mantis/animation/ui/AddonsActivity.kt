@@ -16,13 +16,16 @@ import com.mantis.animation.agent.AgentBridge
 import com.mantis.animation.agent.GitHubPublisher
 import com.mantis.animation.addons.AddonManager
 import com.mantis.animation.addons.AddonManifest
-import com.mantis.animation.model.Project
+import com.mantis.animation.model.Frame
+import com.mantis.animation.model.Shape
+import com.mantis.animation.nativebridge.NativeEngine
+import com.mantis.animation.storage.ProjectMeta
 import com.mantis.animation.storage.ProjectStore
 import org.json.JSONObject
+import java.util.UUID
 
 class AddonsActivity : Activity() {
 
-    private lateinit var project: Project
     private lateinit var addons: List<AddonManifest>
     private lateinit var status: TextView
     private lateinit var promptEdit: EditText
@@ -33,13 +36,22 @@ class AddonsActivity : Activity() {
     private lateinit var branchEdit: EditText
     private lateinit var ghTokenEdit: EditText
     private lateinit var pollHandler: Handler
+    private lateinit var meta: ProjectMeta
 
     private val settings by lazy { getSharedPreferences("mantis_settings", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Addons & Agents"
-        project = ProjectStore.latest(this) ?: Project()
+        val file = ProjectStore.list(this).firstOrNull()
+        if (file != null) {
+            val data = ProjectStore.read(file)
+            NativeEngine.loadProject(data)
+            meta = ProjectStore.meta(data) ?: ProjectMeta("Untitled", 1280, 720, 12)
+        } else {
+            NativeEngine.createProject("Untitled", 1280, 720, 12)
+            meta = ProjectMeta("Untitled", 1280, 720, 12)
+        }
         addons = AddonManager.load(this)
         pollHandler = Handler(Looper.getMainLooper())
 
@@ -84,7 +96,7 @@ class AddonsActivity : Activity() {
         }
         box.addView(endpointEdit)
 
-        box.addView(label("Agent API token (kept only on this device)"))
+        box.addView(label("Agent API token (device only)"))
         tokenEdit = EditText(this).apply {
             hint = "Optional Bearer token"
             setText(settings.getString("agentToken", "").orEmpty())
@@ -141,9 +153,37 @@ class AddonsActivity : Activity() {
     private fun buildRequest(addon: AddonManifest): JSONObject {
         val filled = AddonManager.fillTemplate(
             addon.promptTemplate, promptEdit.text.toString(),
-            project.frames.size, project.fps, project.width, project.height
+            NativeEngine.frameCount(), meta.fps, meta.width, meta.height
         )
-        return AgentBridge.buildRequest(this, project, filled, addon.id)
+        val id = "req_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        return JSONObject().apply {
+            put("id", id)
+            put("requestId", id)
+            put("prompt", filled)
+            put("fps", meta.fps)
+            put("frameCount", NativeEngine.frameCount())
+            put("canvas", JSONObject().apply { put("width", meta.width); put("height", meta.height) })
+            put("addonId", addon.id)
+        }
+    }
+
+    private fun importFrames(frames: List<Frame>) {
+        NativeEngine.clearFrames()
+        frames.forEachIndexed { index, frame ->
+            if (index > 0) NativeEngine.addFrameWithDuration(frame.durationMs)
+            NativeEngine.selectFrame(index)
+            frame.shapes.forEach { shape ->
+                when (shape) {
+                    is Shape.Stroke -> NativeEngine.addStroke(
+                        shape.points.flatMap { listOf(it.x, it.y) }.toFloatArray(), shape.color, shape.width)
+                    is Shape.Line -> NativeEngine.addLine(shape.a.x, shape.a.y, shape.b.x, shape.b.y, shape.color, shape.width)
+                    is Shape.Box -> NativeEngine.addRect(shape.x1, shape.y1, shape.x2, shape.y2, shape.color, shape.width, shape.fill)
+                    is Shape.Oval -> NativeEngine.addEllipse(shape.x1, shape.y1, shape.x2, shape.y2, shape.color, shape.width, shape.fill)
+                    is Shape.Text -> NativeEngine.addText(shape.text, shape.x, shape.y, shape.size, shape.color)
+                }
+            }
+        }
+        ProjectStore.save(this, NativeEngine.serializeProject(), meta.name)
     }
 
     private fun runHttp(addon: AddonManifest) {
@@ -155,16 +195,10 @@ class AddonsActivity : Activity() {
         Thread {
             try {
                 val response = AgentBridge.httpPost(endpoint, tokenEdit.text.toString().ifBlank { null }, request.toString())
-                val frames = AgentBridge.parseAgentResponse(response, project.width, project.height)
+                val frames = AgentBridge.parseAgentResponse(response, meta.width, meta.height)
                 runOnUiThread {
-                    if (frames.isEmpty()) {
-                        status.text = "Agent returned no usable frames."
-                    } else {
-                        project.frames.clear()
-                        project.frames.addAll(frames)
-                        ProjectStore.save(this@AddonsActivity, project)
-                        status.text = "Imported ${frames.size} frame(s)."
-                    }
+                    if (frames.isEmpty()) status.text = "Agent returned no usable frames."
+                    else { importFrames(frames); status.text = "Imported ${frames.size} frame(s)." }
                 }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "Agent error: ${e.message}" }
@@ -183,15 +217,9 @@ class AddonsActivity : Activity() {
                 val response = AgentBridge.pollOutbox(this@AddonsActivity, id)
                 if (response != null) {
                     try {
-                        val frames = AgentBridge.parseAgentResponse(response, project.width, project.height)
-                        if (frames.isEmpty()) {
-                            status.text = "Agent response had no frames."
-                        } else {
-                            project.frames.clear()
-                            project.frames.addAll(frames)
-                            ProjectStore.save(this@AddonsActivity, project)
-                            status.text = "Imported ${frames.size} frame(s) from the phone agent."
-                        }
+                        val frames = AgentBridge.parseAgentResponse(response, meta.width, meta.height)
+                        if (frames.isEmpty()) status.text = "Agent response had no frames."
+                        else { importFrames(frames); status.text = "Imported ${frames.size} frame(s) from the phone agent." }
                     } catch (e: Exception) {
                         status.text = "Bad response: ${e.message}"
                     }
@@ -211,9 +239,10 @@ class AddonsActivity : Activity() {
         publisher.repo = repoEdit.text.toString().trim()
         publisher.branch = branchEdit.text.toString().trim().ifEmpty { "main" }
         publisher.token = ghTokenEdit.text.toString()
+        val envelope = NativeEngine.framesEnvelope()
         status.text = "Publishing frames..."
         Thread {
-            val message = publisher.publish(project)
+            val message = publisher.publish(envelope)
             runOnUiThread { status.text = message }
         }.start()
     }

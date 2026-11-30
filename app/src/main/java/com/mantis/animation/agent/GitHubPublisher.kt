@@ -2,8 +2,6 @@ package com.mantis.animation.agent
 
 import android.content.Context
 import android.util.Base64
-import com.mantis.animation.model.JsonCodec
-import com.mantis.animation.model.Project
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.net.HttpURLConnection
@@ -52,12 +50,11 @@ class GitHubPublisher(private val ctx: Context) {
     }
 
     /** Commits generated frames and asks GitHub Actions to compile the APK. */
-    fun publish(project: Project): String {
+    fun publish(framesJson: String): String {
         if (!configured()) return "Not configured: set owner, repo and token in Addons."
 
         val path = "app/src/main/assets/generated/frames.json"
-        val content = JsonCodec.framesEnvelope(project).toString()
-        val encoded = Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val encoded = Base64.encodeToString(framesJson.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
 
         val existing = request("GET", "/repos/$owner/$repo/contents/$path?ref=$branch", null)
         var sha: String? = null
@@ -78,7 +75,6 @@ class GitHubPublisher(private val ctx: Context) {
             put("event_type", "agent-build")
             put("client_payload", JSONObject().apply {
                 put("frames", path)
-                put("frameCount", project.frames.size)
             })
         }
         val post = request("POST", "/repos/$owner/$repo/dispatches", dispatch.toString())

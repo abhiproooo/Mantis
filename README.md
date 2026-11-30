@@ -28,22 +28,23 @@ developer. No proprietary code or assets were imported.
 | 4. Layers, grid, onion skin, per-frame duration UI | Pending |
 | 5. Media import (gallery done; camera, video, audio pending) and audio track | Pending |
 | 6. Agent addons exposed from Studio | Kept from v1; accessible via Addons button / deep link |
-| 7. C++ native vector core via NDK/JNI | Done — RDP stroke simplification, bounds and frame interpolation in `libmantis-vector.so` |
+| 7. C++ vector engine (dominant) | Done — model, geometry, rasterizer, serialization, SVG/SMIL export, hit-testing and fill all run in `libmantis-vector.so`; Kotlin is only a thin Android host/bridge |
 
 ## Native core (C++)
 
-`app/src/main/cpp/native_vector.cpp` is compiled by CMake/NDK into
-`libmantis-vector.so`. Kotlin reaches it through
-`com.mantis.animation.nativebridge.NativeVector`:
+`app/src/main/cpp/vector_engine.cpp` and `native_vector.cpp` are compiled by
+CMake/NDK into `libmantis-vector.so`. The C++ side owns:
 
-- `simplify()` — Ramer–Douglas–Peucker stroke simplification, used when a brush
-  stroke is committed
-- `bounds()` — native bounding box used for lasso selection
-- `interpolate()` — linear frame interpolation for future tweening
+- project/frame/shape model, serialization and loading
+- Ramer–Douglas–Peucker stroke simplification, bounds and interpolation
+- hit-testing, selection, move/delete/copy/paste and flood fill
+- rasterization directly into an Android `Bitmap` via `jnigraphics`
+- per-frame SVG and animated SMIL SVG export
 
-If the library cannot load, the Kotlin wrapper falls back to pure-Kotlin
-geometry, so the app still runs. GitHub Actions installs the NDK and CMake
-3.22.1 before building; no local build tools are required.
+Kotlin is limited to Android lifecycle, input events and hosting the `Bitmap`.
+`NativeVector` still has a pure-Kotlin fallback for its three legacy helpers;
+the main engine requires the native library. GitHub Actions installs the NDK
+and CMake 3.22.1 before building; no local build tools are required.
 
 The reference XAPK's native libraries were confirmed in
 `config.arm64_v8a.apk` (`libfc.so`, `libSDL2.so`, `libffmpeg.so`, and others).

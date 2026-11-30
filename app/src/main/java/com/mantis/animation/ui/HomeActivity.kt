@@ -3,15 +3,16 @@ package com.mantis.animation.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
-import com.mantis.animation.model.Project
+import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
 import java.io.File
 
@@ -30,16 +31,15 @@ class HomeActivity : Activity() {
         root.addView(top)
 
         val tabs = Ui.row(this)
-        tabs.addView(Ui.button(this, "PROJECTS") { })
+        tabs.addView(Ui.button(this, "PROJECTS") { render() })
         tabs.addView(Ui.button(this, "MOVIES") {
-            AlertDialog.Builder(this).setTitle("Movies").setMessage("No rendered movies yet. Export from the Studio.").show()
+            AlertDialog.Builder(this).setTitle("Movies")
+                .setMessage("No rendered movies yet. Export from the Studio.").show()
         })
         root.addView(tabs)
 
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         list = Ui.column(this)
         scroll.addView(list)
@@ -69,7 +69,12 @@ class HomeActivity : Activity() {
             return
         }
         files.forEach { file ->
-            val p = try { ProjectStore.load(file) } catch (_: Exception) { return@forEach }
+            val data = ProjectStore.read(file)
+            val meta = ProjectStore.meta(data) ?: return@forEach
+            NativeEngine.loadProject(data)
+            val bmp = Bitmap.createBitmap(180, 110, Bitmap.Config.ARGB_8888)
+            NativeEngine.render(bmp, 0)
+
             val card = Ui.row(this).apply {
                 setBackgroundColor(Color.parseColor("#FF2C2C2C"))
                 setPadding(8, 8, 8, 8)
@@ -77,17 +82,16 @@ class HomeActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(8, 8, 8, 8) }
             }
-            val thumb = ImageView(this).apply {
-                setImageBitmap(Thumb.bitmap(p))
+            card.addView(ImageView(this).apply {
+                setImageBitmap(bmp)
                 layoutParams = LinearLayout.LayoutParams(180, 110)
-            }
-            card.addView(thumb)
+            })
             val info = Ui.column(this)
-            info.addView(Ui.label(this, p.name, 20f, true))
-            info.addView(Ui.label(this, "${p.frames.size} frames · ${p.fps} FPS · ${p.width}x${p.height}", 14f))
+            info.addView(Ui.label(this, meta.name, 20f, true))
+            info.addView(Ui.label(this, "${NativeEngine.frameCount()} frames · ${meta.fps} FPS · ${meta.width}x${meta.height}", 14f))
             card.addView(info)
             card.setOnClickListener { open(file) }
-            card.setOnLongClickListener { projectMenu(file, p); true }
+            card.setOnLongClickListener { projectMenu(file, data, meta); true }
             list.addView(card)
         }
     }
@@ -96,26 +100,31 @@ class HomeActivity : Activity() {
         startActivity(Intent(this, EditorActivity::class.java).putExtra("projectPath", file.absolutePath))
     }
 
-    private fun projectMenu(file: File, p: Project) {
-        AlertDialog.Builder(this).setTitle(p.name)
+    private fun projectMenu(file: File, data: String, meta: com.mantis.animation.storage.ProjectMeta) {
+        AlertDialog.Builder(this).setTitle(meta.name)
             .setItems(arrayOf("Open", "Duplicate", "Rename", "Delete")) { _, which ->
                 when (which) {
                     0 -> open(file)
                     1 -> {
-                        val copy = p.copy(name = "${p.name} copy", frames = p.frames.toMutableList())
-                        ProjectStore.save(this, copy)
+                        NativeEngine.loadProject(data)
+                        NativeEngine.setProjectName("${meta.name} copy")
+                        ProjectStore.save(this, NativeEngine.serializeProject(), "${meta.name} copy")
                         render()
                     }
                     2 -> {
-                        val edit = android.widget.EditText(this).apply { setText(p.name) }
+                        val edit = EditText(this).apply { setText(meta.name) }
                         AlertDialog.Builder(this).setTitle("Rename").setView(edit)
                             .setPositiveButton("OK") { _, _ ->
-                                p.name = edit.text.toString().ifEmpty { "Untitled" }
-                                ProjectStore.save(this, p); render()
+                                val newName = edit.text.toString().ifEmpty { "Untitled" }
+                                NativeEngine.loadProject(data)
+                                NativeEngine.setProjectName(newName)
+                                ProjectStore.save(this, NativeEngine.serializeProject(), newName)
+                                file.delete()
+                                render()
                             }.show()
                     }
                     3 -> {
-                        AlertDialog.Builder(this).setTitle("Delete ${p.name}?")
+                        AlertDialog.Builder(this).setTitle("Delete ${meta.name}?")
                             .setPositiveButton("Delete") { _, _ -> file.delete(); render() }
                             .setNegativeButton("Cancel", null).show()
                     }
@@ -129,7 +138,8 @@ class HomeActivity : Activity() {
                 when (which) {
                     0 -> startActivity(Intent(this, CreateProjectActivity::class.java))
                     1 -> startActivity(Intent(this, AddonsActivity::class.java))
-                    2 -> AlertDialog.Builder(this).setMessage("Mantis Animation — clean-room vector animation studio.").show()
+                    2 -> AlertDialog.Builder(this)
+                        .setMessage("Mantis Animation — vector engine in C++, thin Android host in Kotlin.").show()
                 }
             }.show()
     }

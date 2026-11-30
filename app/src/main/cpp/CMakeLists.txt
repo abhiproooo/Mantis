@@ -6,11 +6,14 @@ add_library(
         mantis-vector
         SHARED
         native_vector.cpp
+        vector_engine.cpp
 )
 
 find_library(log-lib log)
+find_library(graphics-lib jnigraphics)
 
 target_link_libraries(
         mantis-vector
         ${log-lib}
+        ${graphics-lib}
 )
