@@ -1,0 +1,10 @@
+{
+  "id": "github-compile",
+  "name": "GitHub Compile Publisher",
+  "version": "1.0.0",
+  "type": "publisher",
+  "description": "Commits generated frames.json to the configured repository and dispatches the agent-build workflow so GitHub Actions compiles the APK.",
+  "promptTemplate": "",
+  "endpoint": "https://api.github.com",
+  "enabledByDefault": true
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mantis Animation</string>
+    <string name="tool_pen">Pen</string>
+    <string name="tool_line">Line</string>
+    <string name="tool_rect">Rect</string>
+    <string name="tool_ellipse">Ellipse</string>
+    <string name="tool_erase">Erase</string>
+    <string name="undo">Undo</string>
+    <string name="clear">Clear</string>
+    <string name="add_frame">+ Frame</string>
+    <string name="duplicate_frame">Duplicate</string>
+    <string name="delete_frame">Delete</string>
+    <string name="play">Play</string>
+    <string name="stop">Stop</string>
+    <string name="addons">Addons</string>
+    <string name="export">Export</string>
+    <string name="save">Save</string>
+    <string name="prompt_hint">Describe the animation you want…</string>
+    <string name="run_agent">Run agent</string>
+    <string name="phone_agent">Phone agent (file handoff)</string>
+    <string name="github_compile">Publish + compile on GitHub</string>
+</resources>

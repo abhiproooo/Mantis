@@ -1,0 +1,10 @@
+{
+  "id": "phone-agent",
+  "name": "Phone Agent (file handoff)",
+  "version": "1.0.0",
+  "type": "file-agent",
+  "description": "Writes a task packet to Download/Mantis/agent/inbox and polls for a response in Download/Mantis/agent/outbox. Any on-device agent can watch these folders.",
+  "promptTemplate": "Draw a {frameCount}-frame frame-by-frame vector animation: {prompt}. Write frames[].svg into the response packet.",
+  "endpoint": "",
+  "enabledByDefault": true
+}

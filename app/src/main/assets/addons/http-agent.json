@@ -1,0 +1,10 @@
+{
+  "id": "http-agent",
+  "name": "HTTP Agent Bridge",
+  "version": "1.0.0",
+  "type": "agent",
+  "description": "Send a prompt to any agent with an HTTP API. Expects frames[].svg or frames[].shapes in the response.",
+  "promptTemplate": "Create a {frameCount}-frame vector animation at {fps} fps on a {width}x{height} canvas. Prompt: {prompt}. Respond with JSON: {\"frames\":[{\"svg\":\"<svg viewBox='0 0 W H'>...</svg>\",\"durationMs\":200}]}.",
+  "endpoint": "",
+  "enabledByDefault": true
+}
