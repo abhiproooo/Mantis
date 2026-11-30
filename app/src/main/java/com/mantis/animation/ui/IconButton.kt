@@ -24,7 +24,7 @@ class IconButton @JvmOverloads constructor(
     }
 
     var icon: Icon = Icon.MORE
-    var selected: Boolean = false
+    var active: Boolean = false
     var tint: Int = Color.WHITE
     var onClick: (() -> Unit)? = null
 
@@ -46,14 +46,14 @@ class IconButton @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat(); val h = height.toFloat()
-        if (selected) {
+        if (active) {
             val r = minOf(w, h) * 0.42f
             canvas.drawRoundRect(RectF(w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r), r * 0.35f, r * 0.35f, bgPaint)
         }
         val cx = w / 2; val cy = h / 2
         val s = minOf(w, h) * 0.28f
-        paint.color = if (selected) Color.WHITE else tint
-        fillPaint.color = if (selected) Color.WHITE else tint
+        paint.color = if (active) Color.WHITE else tint
+        fillPaint.color = if (active) Color.WHITE else tint
         when (icon) {
             Icon.CLOSE -> {
                 canvas.drawLine(cx - s, cy - s, cx + s, cy + s, paint)

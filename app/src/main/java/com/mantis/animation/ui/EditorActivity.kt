@@ -217,7 +217,7 @@ class EditorActivity : Activity() {
     private fun icon(type: IconButton.Icon, selected: Boolean = false, onClick: () -> Unit): IconButton =
         IconButton(this).apply {
             icon = type
-            this.selected = selected
+            this.active = selected
             this.onClick = onClick
             layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 44), Ui.dp(this@EditorActivity, 44))
         }
@@ -262,7 +262,7 @@ class EditorActivity : Activity() {
 
     private fun selectTool(tool: CanvasView.Tool) {
         canvas.tool = tool
-        toolButtons.forEach { (t, b) -> b.selected = (t == tool) }
+        toolButtons.forEach { (t, b) -> b.active = (t == tool) }
         renderToolPanel()
     }
 
