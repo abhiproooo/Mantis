@@ -26,6 +26,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Ensure Android NDK and CMake
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -z "$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | head -1)" ]; then
+            yes | "$SDK" --install "ndk;26.3.11579264"
+          fi
+          if [ ! -d "$ANDROID_HOME/cmake/3.22.1" ]; then
+            yes | "$SDK" --install "cmake;3.22.1"
+          fi
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'

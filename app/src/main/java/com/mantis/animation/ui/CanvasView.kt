@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.mantis.animation.model.Pt
 import com.mantis.animation.model.Project
+import com.mantis.animation.nativebridge.NativeVector
 import com.mantis.animation.model.Shape
 import com.mantis.animation.vector.VectorRenderer
 import kotlin.math.abs
@@ -182,7 +183,19 @@ class CanvasView @JvmOverloads constructor(
     private fun commit(shape: Shape) {
         val p = project ?: return
         val f = p.frames.getOrNull(frameIndex) ?: return
-        p.frames[frameIndex] = f.copy(shapes = f.shapes + shape)
+        val final = if (shape is Shape.Stroke && shape.points.size > 2) {
+            val raw = FloatArray(shape.points.size * 2)
+            shape.points.forEachIndexed { i, pt -> raw[i * 2] = pt.x; raw[i * 2 + 1] = pt.y }
+            val simplified = NativeVector.simplify(raw)
+            val pts = mutableListOf<Pt>()
+            var i = 0
+            while (i + 1 < simplified.size) {
+                pts.add(Pt(simplified[i], simplified[i + 1]))
+                i += 2
+            }
+            Shape.Stroke(pts, shape.color, shape.width)
+        } else shape
+        p.frames[frameIndex] = f.copy(shapes = f.shapes + final)
     }
 
     private fun addFill() {
@@ -260,8 +273,10 @@ class CanvasView @JvmOverloads constructor(
     private fun bounds(s: Shape): Pair<Pt, Pt>? = when (s) {
         is Shape.Stroke -> {
             if (s.points.isEmpty()) null else {
-                val xs = s.points.map { it.x }; val ys = s.points.map { it.y }
-                Pt(xs.minOrNull()!!, ys.minOrNull()!!) to Pt(xs.maxOrNull()!!, ys.maxOrNull()!!)
+                val raw = FloatArray(s.points.size * 2)
+                s.points.forEachIndexed { i, pt -> raw[i * 2] = pt.x; raw[i * 2 + 1] = pt.y }
+                val b = NativeVector.bounds(raw)
+                Pt(b[0], b[1]) to Pt(b[2], b[3])
             }
         }
         is Shape.Line -> Pt(minOf(s.a.x, s.b.x), minOf(s.a.y, s.b.y)) to Pt(maxOf(s.a.x, s.b.x), maxOf(s.a.y, s.b.y))

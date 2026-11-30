@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.22.1)
+
+project("mantis-vector")
+
+add_library(
+        mantis-vector
+        SHARED
+        native_vector.cpp
+)
+
+find_library(log-lib log)
+
+target_link_libraries(
+        mantis-vector
+        ${log-lib}
+)

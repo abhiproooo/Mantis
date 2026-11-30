@@ -28,6 +28,25 @@ developer. No proprietary code or assets were imported.
 | 4. Layers, grid, onion skin, per-frame duration UI | Pending |
 | 5. Media import (gallery done; camera, video, audio pending) and audio track | Pending |
 | 6. Agent addons exposed from Studio | Kept from v1; accessible via Addons button / deep link |
+| 7. C++ native vector core via NDK/JNI | Done — RDP stroke simplification, bounds and frame interpolation in `libmantis-vector.so` |
+
+## Native core (C++)
+
+`app/src/main/cpp/native_vector.cpp` is compiled by CMake/NDK into
+`libmantis-vector.so`. Kotlin reaches it through
+`com.mantis.animation.nativebridge.NativeVector`:
+
+- `simplify()` — Ramer–Douglas–Peucker stroke simplification, used when a brush
+  stroke is committed
+- `bounds()` — native bounding box used for lasso selection
+- `interpolate()` — linear frame interpolation for future tweening
+
+If the library cannot load, the Kotlin wrapper falls back to pure-Kotlin
+geometry, so the app still runs. GitHub Actions installs the NDK and CMake
+3.22.1 before building; no local build tools are required.
+
+The reference XAPK's native libraries were confirmed in
+`config.arm64_v8a.apk` (`libfc.so`, `libSDL2.so`, `libffmpeg.so`, and others).
 
 Camera, video import, audio, and layers currently show "arrives in a later
 phase" toasts rather than crashing. The vector engine underneath is unchanged.
