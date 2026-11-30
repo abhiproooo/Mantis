@@ -16,6 +16,7 @@ object JsonCodec {
             put("width", p.width)
             put("height", p.height)
             put("fps", p.fps)
+            put("backgroundUri", p.backgroundUri)
             put("frames", arr)
         }
     }
@@ -26,7 +27,8 @@ object JsonCodec {
             name = o.optString("name", "Untitled"),
             width = o.optInt("width", 1080),
             height = o.optInt("height", 1080),
-            fps = o.optInt("fps", 12)
+            fps = o.optInt("fps", 12),
+            backgroundUri = o.optString("backgroundUri", "")
         )
         val arr = o.optJSONArray("frames") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -87,6 +89,12 @@ object JsonCodec {
             put("x1", s.x1.toDouble()); put("y1", s.y1.toDouble())
             put("x2", s.x2.toDouble()); put("y2", s.y2.toDouble())
         }
+        is Shape.Text -> JSONObject().apply {
+            put("type", "text")
+            put("text", s.text); put("font", s.font); put("color", s.color)
+            put("size", s.size.toDouble())
+            put("x", s.x.toDouble()); put("y", s.y.toDouble())
+        }
     }
 
     private fun pt(p: Pt): JSONObject = JSONObject().apply {
@@ -126,6 +134,14 @@ object JsonCodec {
                 val x2 = o.optDouble("x2", 1.0).toFloat(); val y2 = o.optDouble("y2", 1.0).toFloat()
                 Shape.Oval(x1, y1, x2, y2, color, width, o.optBoolean("fill", false))
             }
+            "text" -> Shape.Text(
+                text = o.optString("text", ""),
+                x = o.optDouble("x", 0.0).toFloat(),
+                y = o.optDouble("y", 0.0).toFloat(),
+                size = o.optDouble("size", 0.06).toFloat(),
+                color = color,
+                font = o.optString("font", "Arial")
+            )
             else -> null
         }
     }

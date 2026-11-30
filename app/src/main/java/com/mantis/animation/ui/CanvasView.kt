@@ -3,6 +3,8 @@ package com.mantis.animation.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -16,30 +18,75 @@ class CanvasView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    enum class Tool { PEN, LINE, RECT, ELLIPSE, ERASE }
+    enum class Tool { BRUSH, ERASER, LASSO, FILL, TEXT, SMUDGE, BLUR, LINE, RECT, ELLIPSE }
 
     var project: Project? = null
     var frameIndex: Int = 0
-    var tool: Tool = Tool.PEN
+    var tool: Tool = Tool.BRUSH
     var color: Int = Color.BLACK
-    var strokeWidth: Float = 0.005f
+    var brushSize: Float = 12f
+    var alpha: Int = 255
+    var fade: Float = 1f
+    var threshold: Int = 50
+    var ruler: Boolean = false
+    var autoFill: Boolean = true
+    var fillSelection: Boolean = false
+    var textValue: String = "Text"
+    var textSize: Float = 0.07f
+    var textFont: String = "Arial"
     var onCommit: (() -> Unit)? = null
+    var onSelectionChanged: ((Int) -> Unit)? = null
 
     private var draft: Shape? = null
     private var start = Pt(0f, 0f)
+    private var selection: Pair<Pt, Pt>? = null
+    private var selected = mutableListOf<Int>()
+    private var lastPoint = Pt(0f, 0f)
+
+    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22000000")
+        strokeWidth = 1f
+    }
+    private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FFE91E63")
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
+    }
 
     init {
         setWillNotDraw(false)
         isFocusable = true
     }
 
+    private fun ink(): Int = (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+    private fun widthNorm(): Float = (brushSize / 1000f).coerceIn(0.001f, 0.2f)
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawColor(Color.WHITE)
+        if (ruler) drawRuler(canvas)
         val p = project ?: return
         val f = p.frames.getOrNull(frameIndex) ?: return
         VectorRenderer.draw(canvas, f.shapes, width, height)
         draft?.let { VectorRenderer.draw(canvas, listOf(it), width, height) }
+        selection?.let { (a, b) ->
+            canvas.drawRect(a.x * width, a.y * height, b.x * width, b.y * height, selectionPaint)
+        }
+        selected.forEach { idx ->
+            f.shapes.getOrNull(idx)?.let { bounds(it) }?.let { (a, b) ->
+                canvas.drawRect(a.x * width, a.y * height, b.x * width, b.y * height, selectionPaint)
+            }
+        }
+    }
+
+    private fun drawRuler(canvas: Canvas) {
+        for (i in 1 until 10) {
+            val x = width * i / 10f
+            val y = height * i / 10f
+            canvas.drawLine(x, 0f, x, height.toFloat(), guidePaint)
+            canvas.drawLine(0f, y, width.toFloat(), y, guidePaint)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -49,20 +96,27 @@ class CanvasView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 start = Pt(x, y)
-                if (tool == Tool.ERASE) {
-                    eraseAt(x, y)
-                    onCommit?.invoke()
-                } else {
-                    draft = newDraft(x, y)
+                lastPoint = Pt(x, y)
+                when (tool) {
+                    Tool.ERASER -> { eraseAt(x, y); onCommit?.invoke() }
+                    Tool.LASSO -> { selection = Pt(x, y) to Pt(x, y); selected.clear(); onSelectionChanged?.invoke(0) }
+                    Tool.FILL -> { addFill(); onCommit?.invoke() }
+                    Tool.TEXT -> { addText(x, y); onCommit?.invoke() }
+                    Tool.SMUDGE -> { moveNearby(x, y, 0f, 0f) }
+                    else -> draft = newDraft(x, y)
                 }
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (tool == Tool.ERASE) {
-                    eraseAt(x, y)
-                } else {
-                    draft = when (val d = draft) {
+                when (tool) {
+                    Tool.ERASER -> eraseAt(x, y)
+                    Tool.LASSO -> selection = start to Pt(x, y)
+                    Tool.SMUDGE -> {
+                        moveNearby(lastPoint.x, lastPoint.y, x - lastPoint.x, y - lastPoint.y)
+                        lastPoint = Pt(x, y)
+                    }
+                    else -> draft = when (val d = draft) {
                         is Shape.Stroke -> Shape.Stroke(d.points + Pt(x, y), d.color, d.width)
                         is Shape.Line -> Shape.Line(d.a, Pt(x, y), d.color, d.width)
                         is Shape.Box -> Shape.Box(d.x1, d.y1, x, y, d.color, d.width, d.fill)
@@ -74,6 +128,7 @@ class CanvasView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (tool == Tool.LASSO) finalizeSelection()
                 draft?.let { commit(it) }
                 draft = null
                 onCommit?.invoke()
@@ -85,11 +140,11 @@ class CanvasView @JvmOverloads constructor(
     }
 
     private fun newDraft(x: Float, y: Float): Shape = when (tool) {
-        Tool.PEN -> Shape.Stroke(listOf(Pt(x, y)), color, strokeWidth)
-        Tool.LINE -> Shape.Line(Pt(x, y), Pt(x, y), color, strokeWidth)
-        Tool.RECT -> Shape.Box(x, y, x, y, color, strokeWidth, false)
-        Tool.ELLIPSE -> Shape.Oval(x, y, x, y, color, strokeWidth, false)
-        Tool.ERASE -> Shape.Stroke(emptyList(), color, strokeWidth)
+        Tool.LINE -> Shape.Line(Pt(x, y), Pt(x, y), ink(), widthNorm())
+        Tool.RECT -> Shape.Box(x, y, x, y, ink(), widthNorm(), false)
+        Tool.ELLIPSE -> Shape.Oval(x, y, x, y, ink(), widthNorm(), false)
+        Tool.BLUR -> Shape.Stroke(listOf(Pt(x, y)), ink() and 0x55FFFFFF, widthNorm() * 2f)
+        else -> Shape.Stroke(listOf(Pt(x, y)), ink(), widthNorm() * fade)
     }
 
     private fun commit(shape: Shape) {
@@ -98,21 +153,97 @@ class CanvasView @JvmOverloads constructor(
         p.frames[frameIndex] = f.copy(shapes = f.shapes + shape)
     }
 
+    private fun addFill() {
+        val p = project ?: return
+        val f = p.frames.getOrNull(frameIndex) ?: return
+        val a = (threshold.coerceIn(0, 100) shl 24) or (color and 0x00FFFFFF)
+        val rect = Shape.Box(0f, 0f, 1f, 1f, a, 0f, true)
+        p.frames[frameIndex] = f.copy(shapes = listOf(rect) + f.shapes)
+    }
+
+    private fun addText(x: Float, y: Float) {
+        commit(Shape.Text(textValue, x, y, textSize, ink(), textFont))
+    }
+
     fun undo() {
         val p = project ?: return
         val f = p.frames.getOrNull(frameIndex) ?: return
         if (f.shapes.isEmpty()) return
         p.frames[frameIndex] = f.copy(shapes = f.shapes.dropLast(1))
-        invalidate()
-        onCommit?.invoke()
+        invalidate(); onCommit?.invoke()
     }
 
     fun clear() {
         val p = project ?: return
         val f = p.frames.getOrNull(frameIndex) ?: return
         p.frames[frameIndex] = f.copy(shapes = emptyList())
-        invalidate()
-        onCommit?.invoke()
+        selected.clear()
+        invalidate(); onCommit?.invoke()
+    }
+
+    fun deleteSelected() {
+        val p = project ?: return
+        val f = p.frames.getOrNull(frameIndex) ?: return
+        if (selected.isEmpty()) return
+        p.frames[frameIndex] = f.copy(shapes = f.shapes.filterIndexed { i, _ -> i !in selected })
+        selected.clear()
+        onSelectionChanged?.invoke(0)
+        invalidate(); onCommit?.invoke()
+    }
+
+    fun copySelected(): List<Shape> {
+        val f = project?.frames?.getOrNull(frameIndex) ?: return emptyList()
+        return selected.mapNotNull { f.shapes.getOrNull(it) }
+    }
+
+    fun paste(shapes: List<Shape>) {
+        shapes.forEach { commit(offset(it, 0.02f, 0.02f)) }
+        invalidate(); onCommit?.invoke()
+    }
+
+    fun moveSelected(dx: Float, dy: Float) {
+        val p = project ?: return
+        val f = p.frames.getOrNull(frameIndex) ?: return
+        if (selected.isEmpty()) return
+        val next = f.shapes.toMutableList()
+        selected.forEach { i -> next.getOrNull(i)?.let { next[i] = offset(it, dx, dy) } }
+        p.frames[frameIndex] = f.copy(shapes = next)
+        invalidate(); onCommit?.invoke()
+    }
+
+    private fun finalizeSelection() {
+        val sel = selection ?: return
+        val f = project?.frames?.getOrNull(frameIndex) ?: return
+        val minX = minOf(sel.first.x, sel.second.x); val maxX = maxOf(sel.first.x, sel.second.x)
+        val minY = minOf(sel.first.y, sel.second.y); val maxY = maxOf(sel.first.y, sel.second.y)
+        selected.clear()
+        f.shapes.forEachIndexed { i, s ->
+            bounds(s)?.let { (a, b) ->
+                if (b.x >= minX && a.x <= maxX && b.y >= minY && a.y <= maxY) selected.add(i)
+            }
+        }
+        onSelectionChanged?.invoke(selected.size)
+    }
+
+    private fun bounds(s: Shape): Pair<Pt, Pt>? = when (s) {
+        is Shape.Stroke -> {
+            if (s.points.isEmpty()) null else {
+                val xs = s.points.map { it.x }; val ys = s.points.map { it.y }
+                Pt(xs.minOrNull()!!, ys.minOrNull()!!) to Pt(xs.maxOrNull()!!, ys.maxOrNull()!!)
+            }
+        }
+        is Shape.Line -> Pt(minOf(s.a.x, s.b.x), minOf(s.a.y, s.b.y)) to Pt(maxOf(s.a.x, s.b.x), maxOf(s.a.y, s.b.y))
+        is Shape.Box -> Pt(minOf(s.x1, s.x2), minOf(s.y1, s.y2)) to Pt(maxOf(s.x1, s.x2), maxOf(s.y1, s.y2))
+        is Shape.Oval -> Pt(minOf(s.x1, s.x2), minOf(s.y1, s.y2)) to Pt(maxOf(s.x1, s.x2), maxOf(s.y1, s.y2))
+        is Shape.Text -> Pt(s.x, s.y - s.size) to Pt(s.x + s.text.length * s.size * 0.6f, s.y)
+    }
+
+    private fun offset(s: Shape, dx: Float, dy: Float): Shape = when (s) {
+        is Shape.Stroke -> Shape.Stroke(s.points.map { Pt(it.x + dx, it.y + dy) }, s.color, s.width)
+        is Shape.Line -> Shape.Line(Pt(s.a.x + dx, s.a.y + dy), Pt(s.b.x + dx, s.b.y + dy), s.color, s.width)
+        is Shape.Box -> Shape.Box(s.x1 + dx, s.y1 + dy, s.x2 + dx, s.y2 + dy, s.color, s.width, s.fill)
+        is Shape.Oval -> Shape.Oval(s.x1 + dx, s.y1 + dy, s.x2 + dx, s.y2 + dy, s.color, s.width, s.fill)
+        is Shape.Text -> Shape.Text(s.text, s.x + dx, s.y + dy, s.size, s.color, s.font)
     }
 
     private fun eraseAt(x: Float, y: Float) {
@@ -125,10 +256,21 @@ class CanvasView @JvmOverloads constructor(
                 is Shape.Line -> near(s.a) || near(s.b)
                 is Shape.Box -> near(Pt(s.x1, s.y1)) || near(Pt(s.x2, s.y2))
                 is Shape.Oval -> near(Pt(s.x1, s.y1)) || near(Pt(s.x2, s.y2))
+                is Shape.Text -> near(Pt(s.x, s.y))
             }
         }
-        if (remaining.size != f.shapes.size) {
-            p.frames[frameIndex] = f.copy(shapes = remaining)
+        if (remaining.size != f.shapes.size) p.frames[frameIndex] = f.copy(shapes = remaining)
+    }
+
+    private fun moveNearby(x: Float, y: Float, dx: Float, dy: Float) {
+        if (dx == 0f && dy == 0f) return
+        val p = project ?: return
+        val f = p.frames.getOrNull(frameIndex) ?: return
+        val next = f.shapes.map { s ->
+            bounds(s)?.let { (a, b) ->
+                if (x in a.x..b.x && y in a.y..b.y) offset(s, dx, dy) else s
+            } ?: s
         }
+        p.frames[frameIndex] = f.copy(shapes = next)
     }
 }

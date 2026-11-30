@@ -14,12 +14,20 @@
         android:usesCleartextTraffic="false">
 
         <activity
-            android:name=".ui.EditorActivity"
+            android:name=".ui.HomeActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <activity android:name=".ui.CreateProjectActivity" android:exported="false" />
+        <activity android:name=".ui.FpsActivity" android:exported="false" />
+
+        <activity
+            android:name=".ui.EditorActivity"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -28,9 +36,7 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ui.AddonsActivity"
-            android:exported="false" />
+        <activity android:name=".ui.AddonsActivity" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="MantisTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:colorAccent">#FF2962FF</item>
+    <style name="MantisTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#FFE91E63</item>
+        <item name="android:windowBackground">#FF212121</item>
+        <item name="android:textColorPrimary">#FFFFFFFF</item>
     </style>
 </resources>

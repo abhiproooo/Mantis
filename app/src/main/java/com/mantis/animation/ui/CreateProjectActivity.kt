@@ -1,0 +1,170 @@
+package com.mantis.animation.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import com.mantis.animation.model.Frame
+import com.mantis.animation.model.Project
+import com.mantis.animation.storage.ProjectStore
+
+class CreateProjectActivity : Activity() {
+
+    private data class SizeInfo(val label: String, val w: Int, val h: Int)
+
+    private val sizes = listOf(
+        SizeInfo("YouTube (720p)", 1280, 720),
+        SizeInfo("Square", 1080, 1080),
+        SizeInfo("Vertical", 720, 1280),
+        SizeInfo("HD", 1920, 1080)
+    )
+    private val presets = intArrayOf(
+        Color.WHITE, Color.parseColor("#FFFFF8E1"),
+        Color.parseColor("#FFE8F4FF"), Color.parseColor("#FF212121")
+    )
+
+    private lateinit var nameEdit: EditText
+    private lateinit var preview: ImageView
+    private lateinit var sizeButton: android.widget.Button
+    private lateinit var fpsButton: android.widget.Button
+    private lateinit var backgroundButton: android.widget.Button
+    private var presetIndex = 0
+    private var sizeIndex = 0
+    private var fps = 12
+    private var backgroundUri: Uri? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = Ui.column(this).apply { setBackgroundColor(Ui.background()) }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        val box = Ui.column(this)
+        scroll.addView(box)
+        root.addView(scroll)
+
+        val top = Ui.row(this)
+        top.addView(Ui.button(this, "✕") { finish() })
+        top.addView(Ui.label(this, "Name your animation", 24f, true))
+        box.addView(top)
+
+        box.addView(Ui.label(this, "Project name"))
+        nameEdit = EditText(this).apply {
+            hint = "Name your animation"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#FF999999"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        box.addView(nameEdit)
+
+        box.addView(Ui.label(this, "Choose background"))
+        preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(presets[0])
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 240
+            ).apply { setMargins(8, 8, 8, 8) }
+        }
+        box.addView(preview)
+
+        val bgRow = Ui.row(this)
+        backgroundButton = Ui.button(this, "Preset") { cyclePreset() }
+        bgRow.addView(backgroundButton)
+        bgRow.addView(Ui.button(this, "Fill") { showColorDialog() })
+        bgRow.addView(Ui.button(this, "Gallery") {
+            startActivityForResult(
+                Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI), 10
+            )
+        })
+        bgRow.addView(Ui.button(this, "Camera") {
+            Toast.makeText(this, "Camera import is planned for the media phase", Toast.LENGTH_SHORT).show()
+        })
+        box.addView(bgRow)
+
+        box.addView(Ui.label(this, "Format"))
+        sizeButton = Ui.wideButton(this, "") { cycleSize() }
+        box.addView(sizeButton)
+        fpsButton = Ui.wideButton(this, "") { openFps() }
+        box.addView(fpsButton)
+        box.addView(Ui.wideButton(this, "CREATE PROJECT") { createProject() })
+
+        setContentView(root)
+        updateLabels()
+    }
+
+    private fun cyclePreset() {
+        presetIndex = (presetIndex + 1) % presets.size
+        backgroundUri = null
+        preview.setImageURI(null)
+        preview.setBackgroundColor(presets[presetIndex])
+        backgroundButton.text = "Preset ${presetIndex + 1}"
+    }
+
+    private fun showColorDialog() {
+        val colors = arrayOf(
+            "White" to Color.WHITE, "Cream" to Color.parseColor("#FFFFF8E1"),
+            "Blue" to Color.parseColor("#FFE8F4FF"), "Dark" to Color.parseColor("#FF212121"),
+            "Pink" to Color.parseColor("#FFFCE4EC")
+        )
+        AlertDialog.Builder(this).setTitle("Background color")
+            .setItems(colors.map { it.first }.toTypedArray()) { _, i ->
+                backgroundUri = null
+                preview.setImageURI(null)
+                preview.setBackgroundColor(colors[i].second)
+            }.show()
+    }
+
+    private fun cycleSize() {
+        sizeIndex = (sizeIndex + 1) % sizes.size
+        updateLabels()
+    }
+
+    private fun openFps() {
+        startActivityForResult(Intent(this, FpsActivity::class.java).putExtra("fps", fps), 11)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        when (requestCode) {
+            10 -> {
+                backgroundUri = data.data
+                preview.setImageURI(backgroundUri)
+                backgroundButton.text = "Gallery image"
+            }
+            11 -> { fps = data.getIntExtra("fps", fps); updateLabels() }
+        }
+    }
+
+    private fun updateLabels() {
+        val s = sizes[sizeIndex]
+        sizeButton.text = "Choose canvas size: ${s.label} (${s.w}x${s.h})"
+        fpsButton.text = "Choose frames per second: $fps FPS"
+    }
+
+    private fun createProject() {
+        val s = sizes[sizeIndex]
+        val p = Project(
+            name = nameEdit.text.toString().trim().ifEmpty { "Untitled" },
+            width = s.w, height = s.h, fps = fps,
+            backgroundUri = backgroundUri?.toString().orEmpty(),
+            frames = mutableListOf(Frame(durationMs = 1000L / fps.coerceAtLeast(1)))
+        )
+        val file = ProjectStore.save(this, p)
+        startActivity(Intent(this, EditorActivity::class.java).putExtra("projectPath", file.absolutePath))
+        finish()
+    }
+}

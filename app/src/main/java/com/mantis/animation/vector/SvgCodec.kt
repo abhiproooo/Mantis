@@ -44,7 +44,13 @@ object SvgCodec {
             val stroke = if (s.fill) "none" else hex(s.color)
             "<ellipse cx=\"$cx\" cy=\"$cy\" rx=\"$rx\" ry=\"$ry\" fill=\"$fill\" stroke=\"$stroke\" stroke-width=\"${num(s.width * w)}\"/>"
         }
+        is Shape.Text ->
+            "<text x=\"${num(s.x * w)}\" y=\"${num(s.y * h)}\" font-family=\"${s.font}\" font-size=\"${num(s.size * h)}\" fill=\"${hex(s.color)}\">${escapeXml(s.text)}</text>"
     }
+
+    private fun escapeXml(text: String): String = text
+        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&apos;")
 
     /** Animated SVG using discrete SMIL opacity keyframes. */
     fun animatedSvg(p: Project): String {

@@ -8,15 +8,20 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.mantis.animation.Paths
 import com.mantis.animation.model.Frame
 import com.mantis.animation.model.Project
+import com.mantis.animation.model.Shape
 import com.mantis.animation.storage.ProjectStore
 import com.mantis.animation.vector.SvgCodec
 import java.io.File
@@ -28,9 +33,21 @@ class EditorActivity : Activity() {
 
     private lateinit var canvas: CanvasView
     private lateinit var frameRow: LinearLayout
+    private lateinit var toolPanel: LinearLayout
+    private lateinit var timeView: TextView
+    private lateinit var titleView: TextView
     private var project = Project()
+    private var clipboard: List<Shape> = emptyList()
     private var playing = false
     private val handler = Handler(Looper.getMainLooper())
+    private val toolButtons = mutableMapOf<CanvasView.Tool, Button>()
+    private val brushNames = arrayOf(
+        "Pen", "Pen (Soft)", "Pen (Choppy)", "Sketch", "Airbrush", "Crayon", "Pencil",
+        "Pencil H", "Pencil HB", "Pencil B", "Brush", "Highlighter", "Ink", "Marker",
+        "Spray", "Sprig", "Staple", "Grain", "Rough Pen", "Calligraphy", "Dry Pen",
+        "Zigzag", "Splatter", "Dots", "Squares", "Static", "Sprinkles", "Dash", "Saw"
+    )
+
     private val tick = object : Runnable {
         override fun run() {
             if (!playing) return
@@ -38,6 +55,7 @@ class EditorActivity : Activity() {
                 canvas.frameIndex = (canvas.frameIndex + 1) % project.frames.size
                 canvas.invalidate()
                 renderTimeline()
+                updateTime()
             }
             handler.postDelayed(this, (1000L / project.fps.coerceAtLeast(1)).coerceAtLeast(16L))
         }
@@ -45,124 +63,254 @@ class EditorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        project = intent.getStringExtra("projectPath")?.let { runCatching { ProjectStore.load(File(it)) }.getOrNull() }
+            ?: ProjectStore.latest(this) ?: Project()
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = Ui.column(this).apply { setBackgroundColor(Ui.background()) }
 
-        val tools = row()
-        val palette = intArrayOf(Color.BLACK, Color.RED, Color.GREEN, Color.BLUE, Color.MAGENTA, Color.CYAN)
-        var colorIndex = 0
-        tools.addView(button("Pen") { canvas.tool = CanvasView.Tool.PEN })
-        tools.addView(button("Line") { canvas.tool = CanvasView.Tool.LINE })
-        tools.addView(button("Rect") { canvas.tool = CanvasView.Tool.RECT })
-        tools.addView(button("Ellipse") { canvas.tool = CanvasView.Tool.ELLIPSE })
-        tools.addView(button("Erase") { canvas.tool = CanvasView.Tool.ERASE })
-        tools.addView(button("Color") {
-            colorIndex = (colorIndex + 1) % palette.size
-            canvas.color = palette[colorIndex]
-        })
-        tools.addView(button("Undo") { canvas.undo() })
-        tools.addView(button("Clear") { canvas.clear() })
-        root.addView(HorizontalScrollView(this).apply { addView(tools) })
+        val top = Ui.row(this)
+        top.addView(Ui.button(this, "✕") { finish() })
+        top.addView(Ui.button(this, "◆") { toast("Premium tools are not required in Mantis") })
+        titleView = Ui.label(this, "Studio", 18f, true)
+        top.addView(titleView)
+        top.addView(Ui.button(this, "↗") { toast("Use Export to share your animation") })
+        top.addView(Ui.button(this, "⋮") { showMoreMenu() })
+        root.addView(top)
 
-        canvas = CanvasView(this).apply {
+        val palette = Ui.row(this).apply {
+            setBackgroundColor(Color.parseColor("#FF2C2C2C"))
+            setPadding(4, 4, 4, 4)
+        }
+        palette.addView(Ui.button(this, "⠿") { })
+        addToolButton(palette, "Brush", CanvasView.Tool.BRUSH)
+        addToolButton(palette, "Eraser", CanvasView.Tool.ERASER)
+        addToolButton(palette, "Lasso", CanvasView.Tool.LASSO)
+        addToolButton(palette, "Fill", CanvasView.Tool.FILL)
+        addToolButton(palette, "Text", CanvasView.Tool.TEXT)
+        palette.addView(Ui.button(this, "···") { showMoreTools() })
+        root.addView(HorizontalScrollView(this).apply { addView(palette) })
+
+        val stage = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
+        }
+        canvas = CanvasView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
             this.project = this@EditorActivity.project
             onCommit = { renderTimeline() }
+            onSelectionChanged = { renderToolPanel() }
         }
-        root.addView(canvas)
+        stage.addView(canvas)
+        toolPanel = Ui.column(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                110, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.TOP
+            ).apply { setMargins(0, 16, 8, 0) }
+            setBackgroundColor(Color.parseColor("#DD2C2C2C"))
+            setPadding(4, 4, 4, 4)
+        }
+        stage.addView(toolPanel)
+        root.addView(stage)
 
-        frameRow = row()
+        val playback = Ui.row(this)
+        playback.addView(Ui.button(this, "|<") { step(-1) })
+        playback.addView(Ui.button(this, if (playing) "II" else ">") {
+            playing = !playing
+            (it as Button).text = if (playing) "II" else ">"
+            if (playing) handler.post(tick) else handler.removeCallbacks(tick)
+        })
+        playback.addView(Ui.button(this, ">|") { step(1) })
+        timeView = Ui.label(this, "00:00.00", 16f)
+        playback.addView(timeView)
+        root.addView(playback)
+
+        frameRow = Ui.row(this)
         root.addView(HorizontalScrollView(this).apply { addView(frameRow) })
 
-        val actions = row()
-        actions.addView(button("+ Frame") {
-            project.frames.add(canvas.frameIndex + 1, Frame(durationMs = 1000L / project.fps.coerceAtLeast(1)))
-            canvas.frameIndex += 1
-            canvas.invalidate(); renderTimeline()
-        })
-        actions.addView(button("Duplicate") {
-            val f = project.frames.getOrNull(canvas.frameIndex) ?: return@button
-            project.frames.add(canvas.frameIndex + 1, f.copy(id = java.util.UUID.randomUUID().toString()))
-            canvas.invalidate(); renderTimeline()
-        })
-        actions.addView(button("Delete") {
-            if (project.frames.size <= 1) return@button
-            project.frames.removeAt(canvas.frameIndex)
-            canvas.frameIndex = canvas.frameIndex.coerceAtMost(project.frames.lastIndex)
-            canvas.invalidate(); renderTimeline()
-        })
-        val playButton = button("Play") {
-            playing = !playing
-            (it as Button).text = if (playing) "Stop" else "Play"
-            if (playing) handler.post(tick) else handler.removeCallbacks(tick)
-        }
-        actions.addView(playButton)
-        val fpsButton = button("FPS: ${project.fps}") {
-            val options = intArrayOf(6, 8, 12, 16, 24)
-            val idx = options.indexOf(project.fps)
-            project.fps = options[(idx + 1) % options.size]
-            (it as Button).text = "FPS: ${project.fps}"
-        }
-        actions.addView(fpsButton)
+        val tracks = Ui.row(this)
+        tracks.addView(Ui.button(this, "+") { addFrame() })
+        tracks.addView(Ui.button(this, "Layer") { toast("Layers arrive in the next phase") })
+        tracks.addView(Ui.button(this, "Audio") { toast("Audio arrives in a later phase") })
+        root.addView(tracks)
+
+        val actions = Ui.row(this)
+        actions.addView(Ui.button(this, "Undo") { canvas.undo() })
+        actions.addView(Ui.button(this, "Redo") { toast("Redo is not implemented yet") })
+        actions.addView(Ui.button(this, "Copy") { clipboard = canvas.copySelected(); toast("Copied ${clipboard.size} shape(s)") })
+        actions.addView(Ui.button(this, "Paste") { canvas.paste(clipboard) })
+        actions.addView(Ui.button(this, "Image/Video") { toast("Media import arrives in a later phase") })
+        actions.addView(Ui.button(this, "Add audio") { toast("Audio arrives in a later phase") })
+        actions.addView(Ui.button(this, "Select") { selectTool(CanvasView.Tool.LASSO) })
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
 
-        val bottom = row()
-        bottom.addView(button("Save") {
-            val f = ProjectStore.save(this, project)
-            toast("Saved ${f.name}")
-        })
-        bottom.addView(button("Addons") {
-            ProjectStore.save(this, project)
-            val i = Intent(this, AddonsActivity::class.java)
-            startActivity(i)
-        })
-        bottom.addView(button("Export") { showExportMenu() })
-        root.addView(HorizontalScrollView(this).apply { addView(bottom) })
+        val bottom = Ui.row(this)
+        bottom.addView(Ui.button(this, "Save") { toast("Saved ${ProjectStore.save(this, project).name}") })
+        bottom.addView(Ui.button(this, "Addons") { ProjectStore.save(this, project); startActivity(Intent(this, AddonsActivity::class.java)) })
+        bottom.addView(Ui.button(this, "Export") { showExportMenu() })
+        root.addView(bottom)
 
         setContentView(root)
+        selectTool(CanvasView.Tool.BRUSH)
         renderTimeline()
+        updateTime()
         handleDeepLink()
     }
 
-    private fun row(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
+    private fun addToolButton(parent: LinearLayout, label: String, tool: CanvasView.Tool) {
+        val b = Ui.button(this, label) { selectTool(tool) }
+        toolButtons[tool] = b
+        parent.addView(b)
     }
 
-    private fun button(label: String, onClick: (android.view.View) -> Unit): Button =
-        Button(this).apply {
-            text = label
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener(onClick)
+    private fun selectTool(tool: CanvasView.Tool) {
+        canvas.tool = tool
+        toolButtons.forEach { (t, b) ->
+            b.setBackgroundColor(if (t == tool) Color.parseColor("#FFE91E63") else Color.parseColor("#FF333333"))
         }
+        renderToolPanel()
+    }
+
+    private fun renderToolPanel() {
+        toolPanel.removeAllViews()
+        toolPanel.addView(Ui.button(this, "⠿") { })
+        fun add(label: String, action: () -> Unit) = toolPanel.addView(Ui.button(this, label) { action() })
+        when (canvas.tool) {
+            CanvasView.Tool.BRUSH -> {
+                add("Brush") { pickBrush() }
+                add("Size") { seekDialog("Brush size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Color") { colorDialog() }
+                add("Ruler") { canvas.ruler = !canvas.ruler; canvas.invalidate(); toast("Ruler ${if (canvas.ruler) "on" else "off"}") }
+            }
+            CanvasView.Tool.ERASER -> {
+                add("Brush") { pickBrush() }
+                add("Size") { seekDialog("Eraser size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Fade") { seekDialog("Fade", 1, 100, (canvas.fade * 100).toInt()) { canvas.fade = it / 100f } }
+                add("Alpha") { seekDialog("Alpha", 0, 255, canvas.alpha) { canvas.alpha = it } }
+                add("Ruler") { canvas.ruler = !canvas.ruler; canvas.invalidate() }
+            }
+            CanvasView.Tool.LASSO -> {
+                add("Select") { toast("Drag on the canvas to select shapes") }
+                add("Move +") { canvas.moveSelected(0.02f, 0f) }
+                add("Move -") { canvas.moveSelected(-0.02f, 0f) }
+                add("Delete") { canvas.deleteSelected() }
+            }
+            CanvasView.Tool.FILL -> {
+                add("Thres...") { seekDialog("Threshold", 0, 100, canvas.threshold) { canvas.threshold = it } }
+                add("Color") { colorDialog() }
+                add("Auto Fill") { canvas.autoFill = !canvas.autoFill; toast("Auto fill ${if (canvas.autoFill) "on" else "off"}") }
+                add("Fill Sel.") { canvas.fillSelection = !canvas.fillSelection; toast("Fill selection ${if (canvas.fillSelection) "on" else "off"}") }
+            }
+            CanvasView.Tool.TEXT -> {
+                add("Add") {
+                    val edit = android.widget.EditText(this).apply { setText(canvas.textValue) }
+                    AlertDialog.Builder(this).setTitle("Text").setView(edit)
+                        .setPositiveButton("OK") { _, _ -> canvas.textValue = edit.text.toString() }.show()
+                }
+                add("Font") { pickFont() }
+                add("Size") { seekDialog("Text size", 2, 30, (canvas.textSize * 100).toInt()) { canvas.textSize = it / 100f } }
+                add("Color") { colorDialog() }
+            }
+            else -> {
+                add("Size") { seekDialog("Size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Color") { colorDialog() }
+            }
+        }
+    }
+
+    private fun pickBrush() {
+        AlertDialog.Builder(this).setTitle("Brushes").setItems(brushNames) { _, i ->
+            canvas.brushSize = if (i % 3 == 0) 8f else if (i % 3 == 1) 18f else 30f
+            toast("Brush: ${brushNames[i]}")
+        }.show()
+    }
+
+    private fun pickFont() {
+        val fonts = arrayOf("Arial", "Serif", "Monospace", "Sans")
+        AlertDialog.Builder(this).setTitle("Font").setItems(fonts) { _, i -> canvas.textFont = fonts[i] }.show()
+    }
+
+    private fun colorDialog() {
+        val names = arrayOf("Black", "White", "Red", "Green", "Blue", "Pink", "Cyan", "Yellow")
+        val colors = intArrayOf(
+            Color.BLACK, Color.WHITE, Color.RED, Color.GREEN, Color.BLUE,
+            Color.parseColor("#FFE91E63"), Color.CYAN, Color.YELLOW
+        )
+        AlertDialog.Builder(this).setTitle("Color").setItems(names) { _, i -> canvas.color = colors[i] }.show()
+    }
+
+    private fun seekDialog(title: String, min: Int, max: Int, start: Int, onchange: (Int) -> Unit) {
+        val seek = SeekBar(this).apply { this.max = max - min; progress = (start - min).coerceIn(0, max - min) }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { onchange(p + min) }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        AlertDialog.Builder(this).setTitle(title).setView(seek).setPositiveButton("OK", null).show()
+    }
+
+    private fun showMoreTools() {
+        AlertDialog.Builder(this).setTitle("More tools")
+            .setItems(arrayOf("Smudge", "Blur", "Line", "Rectangle", "Ellipse", "Pen tool")) { _, which ->
+                when (which) {
+                    0 -> selectTool(CanvasView.Tool.SMUDGE)
+                    1 -> selectTool(CanvasView.Tool.BLUR)
+                    2 -> selectTool(CanvasView.Tool.LINE)
+                    3 -> selectTool(CanvasView.Tool.RECT)
+                    4 -> selectTool(CanvasView.Tool.ELLIPSE)
+                    5 -> selectTool(CanvasView.Tool.BRUSH)
+                }
+            }.show()
+    }
+
+    private fun showMoreMenu() {
+        AlertDialog.Builder(this).setTitle("Studio")
+            .setItems(arrayOf("Save", "Addons & agents", "Export", "Project settings")) { _, which ->
+                when (which) {
+                    0 -> toast("Saved ${ProjectStore.save(this, project).name}")
+                    1 -> startActivity(Intent(this, AddonsActivity::class.java))
+                    2 -> showExportMenu()
+                    3 -> toast("Canvas ${project.width}x${project.height}, ${project.fps} FPS")
+                }
+            }.show()
+    }
+
+    private fun step(delta: Int) {
+        if (project.frames.isEmpty()) return
+        canvas.frameIndex = (canvas.frameIndex + delta + project.frames.size) % project.frames.size
+        canvas.invalidate(); renderTimeline(); updateTime()
+    }
+
+    private fun addFrame() {
+        project.frames.add(canvas.frameIndex + 1, Frame(durationMs = 1000L / project.fps.coerceAtLeast(1)))
+        canvas.frameIndex += 1
+        canvas.invalidate(); renderTimeline(); updateTime()
+    }
 
     private fun renderTimeline() {
         frameRow.removeAllViews()
-        project.frames.forEachIndexed { index, frame ->
-            val b = button("F${index + 1}") {
+        frameRow.addView(Ui.button(this, "+") { addFrame() })
+        project.frames.forEachIndexed { index, _ ->
+            val b = Ui.button(this, (index + 1).toString()) {
                 canvas.frameIndex = index
-                canvas.invalidate()
-                renderTimeline()
+                canvas.invalidate(); renderTimeline(); updateTime()
             }
-            b.isSelected = index == canvas.frameIndex
+            if (index == canvas.frameIndex) b.setBackgroundColor(Color.parseColor("#FFE91E63"))
             frameRow.addView(b)
         }
+    }
+
+    private fun updateTime() {
+        val seconds = (canvas.frameIndex * 1000L / project.fps.coerceAtLeast(1)) / 1000.0
+        timeView.text = String.format("%02d:%05.2f", seconds.toLong() / 60, seconds % 60)
     }
 
     private fun showExportMenu() {
         val items = arrayOf("Save project JSON", "Export SVG frames (ZIP)", "Export animated SVG", "Share last export")
         AlertDialog.Builder(this).setTitle("Export").setItems(items) { _, which ->
             when (which) {
-                0 -> {
-                    val f = ProjectStore.save(this, project)
-                    share(f, "application/json")
-                }
+                0 -> share(ProjectStore.save(this, project), "application/json")
                 1 -> {
                     val zip = File(Paths.exports(this), "mantis_frames_${System.currentTimeMillis()}.zip")
                     ZipOutputStream(FileOutputStream(zip)).use { out ->
@@ -204,9 +352,7 @@ class EditorActivity : Activity() {
         val target = uri.getQueryParameter("frames")?.toIntOrNull() ?: project.frames.size
         val fps = uri.getQueryParameter("fps")?.toIntOrNull() ?: project.fps
         project.fps = fps.coerceIn(1, 60)
-        while (project.frames.size < target) {
-            project.frames.add(Frame(durationMs = 1000L / project.fps))
-        }
+        while (project.frames.size < target) project.frames.add(Frame(durationMs = 1000L / project.fps))
         canvas.invalidate(); renderTimeline()
         startActivity(Intent(this, AddonsActivity::class.java).putExtra("prompt", prompt))
     }

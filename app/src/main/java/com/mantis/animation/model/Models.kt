@@ -17,6 +17,11 @@ sealed class Shape {
         val x1: Float, val y1: Float, val x2: Float, val y2: Float,
         val color: Int, val width: Float, val fill: Boolean
     ) : Shape()
+
+    data class Text(
+        val text: String, val x: Float, val y: Float,
+        val size: Float, val color: Int, val font: String
+    ) : Shape()
 }
 
 data class Frame(
@@ -30,5 +35,6 @@ data class Project(
     var width: Int = 1080,
     var height: Int = 1080,
     var fps: Int = 12,
+    var backgroundUri: String = "",
     val frames: MutableList<Frame> = mutableListOf(Frame())
 )

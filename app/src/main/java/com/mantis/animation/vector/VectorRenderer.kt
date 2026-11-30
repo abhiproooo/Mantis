@@ -65,6 +65,14 @@ object VectorRenderer {
                 }
                 canvas.drawOval(r, paint)
             }
+            is Shape.Text -> {
+                paint.style = Paint.Style.FILL
+                paint.color = s.color
+                paint.textSize = (s.size * h).coerceAtLeast(10f)
+                paint.typeface = android.graphics.Typeface.create(s.font, android.graphics.Typeface.NORMAL)
+                canvas.drawText(s.text, s.x * w, s.y * h, paint)
+                paint.typeface = android.graphics.Typeface.DEFAULT
+            }
         }
     }
 }
