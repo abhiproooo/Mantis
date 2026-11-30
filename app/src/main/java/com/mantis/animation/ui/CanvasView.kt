@@ -69,10 +69,17 @@ class CanvasView @JvmOverloads constructor(
     private fun widthNorm(): Float = (brushSize / 1000f).coerceIn(0.001f, 0.2f)
 
     private fun updateRect() {
+        val density = resources.displayMetrics.density
+        val padX = 16f * density
+        val padY = 20f * density
         val ratio = project?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: 1f
-        var w = width.toFloat()
+        var w = width.toFloat() - padX * 2
         var h = w / ratio
-        if (h > height) { h = height.toFloat(); w = h * ratio }
+        if (h > height - padY * 2) {
+            h = height.toFloat() - padY * 2
+            w = h * ratio
+        }
+        if (w <= 0f || h <= 0f) { w = width.toFloat(); h = height.toFloat() }
         val left = (width - w) / 2f
         val top = (height - h) / 2f
         canvasRect.set(left, top, left + w, top + h)

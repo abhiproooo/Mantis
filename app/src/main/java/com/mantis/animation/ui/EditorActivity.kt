@@ -9,10 +9,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -33,15 +34,16 @@ class EditorActivity : Activity() {
 
     private lateinit var canvas: CanvasView
     private lateinit var frameRow: LinearLayout
+    private lateinit var layerRow: LinearLayout
+    private lateinit var audioRow: LinearLayout
     private lateinit var toolPanel: LinearLayout
     private lateinit var timeView: TextView
-    private lateinit var titleView: TextView
-    private lateinit var playButton: Button
+    private lateinit var playIcon: IconButton
     private var project = Project()
     private var clipboard: List<Shape> = emptyList()
     private var playing = false
     private val handler = Handler(Looper.getMainLooper())
-    private val toolButtons = mutableMapOf<CanvasView.Tool, Button>()
+    private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
     private val brushNames = arrayOf(
         "Pen", "Pen (Soft)", "Pen (Choppy)", "Sketch", "Airbrush", "Crayon", "Pencil",
         "Pencil H", "Pencil HB", "Pencil B", "Brush", "Highlighter", "Ink", "Marker",
@@ -69,38 +71,57 @@ class EditorActivity : Activity() {
 
         val root = Ui.column(this).apply { setBackgroundColor(Ui.background()) }
 
+        // Top bar: icon-only, like the reference.
         val top = Ui.row(this).apply {
             setBackgroundColor(Color.parseColor("#FF1A1A1A"))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 48)
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 56)
             )
+            gravity = Gravity.CENTER_VERTICAL
         }
-        top.addView(Ui.chip(this, "✕") { finish() })
-        top.addView(Ui.chip(this, "◆") { toast("Premium tools are not required in Mantis") })
-        titleView = Ui.centeredLabel(this, "Studio · Classic", 15f)
-        top.addView(titleView)
-        top.addView(Ui.chip(this, "↗") { toast("Use Export to share your animation") })
-        top.addView(Ui.chip(this, "⋮") { showMoreMenu() })
+        top.addView(icon(IconButton.Icon.CLOSE) { finish() })
+        top.addView(icon(IconButton.Icon.DIAMOND) { toast("Premium tools are not required in Mantis") })
+        val title = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        }
+        title.addView(icon(IconButton.Icon.CANVAS) {}, LinearLayout.LayoutParams(
+            Ui.dp(this@EditorActivity, 28), Ui.dp(this@EditorActivity, 28)
+        ))
+        val titleText = TextView(this).apply {
+            text = "Classic"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+        }
+        title.addView(titleText)
+        top.addView(title)
+        top.addView(icon(IconButton.Icon.SHARE) { showExportMenu() })
+        top.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
         root.addView(top)
 
+        // Floating tool palette: rounded dock with icons only.
         val palette = Ui.row(this).apply {
-            setBackgroundColor(Color.parseColor("#FF1C1C1C"))
-            setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 2),
-                Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 2))
+            background = Ui.rounded(this@EditorActivity, Color.parseColor("#FF2C2C2C"), 14)
+            setPadding(Ui.dp(this@EditorActivity, 6), Ui.dp(this@EditorActivity, 4),
+                Ui.dp(this@EditorActivity, 6), Ui.dp(this@EditorActivity, 4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this@EditorActivity, 52)
+            ).apply { setMargins(Ui.dp(this@EditorActivity, 12), Ui.dp(this@EditorActivity, 8), 0, 0) }
+            gravity = Gravity.CENTER_VERTICAL
         }
-        palette.addView(Ui.chip(this, "⠿") { })
-        addToolButton(palette, "Brush", CanvasView.Tool.BRUSH)
-        addToolButton(palette, "Eraser", CanvasView.Tool.ERASER)
-        addToolButton(palette, "Lasso", CanvasView.Tool.LASSO)
-        addToolButton(palette, "Fill", CanvasView.Tool.FILL)
-        addToolButton(palette, "Text", CanvasView.Tool.TEXT)
-        palette.addView(Ui.chip(this, "···") { showMoreTools() })
+        palette.addView(icon(IconButton.Icon.HANDLE) {})
+        addTool(palette, "Brush", IconButton.Icon.BRUSH, CanvasView.Tool.BRUSH)
+        addTool(palette, "Eraser", IconButton.Icon.ERASER, CanvasView.Tool.ERASER)
+        addTool(palette, "Lasso", IconButton.Icon.LASSO, CanvasView.Tool.LASSO)
+        addTool(palette, "Fill", IconButton.Icon.FILL, CanvasView.Tool.FILL)
+        addTool(palette, "Text", IconButton.Icon.TEXT, CanvasView.Tool.TEXT)
+        palette.addView(icon(IconButton.Icon.MORE) { showMoreTools() })
         root.addView(HorizontalScrollView(this).apply { addView(palette) })
 
+        // Stage with centered, margin-inset paper canvas and right docked drawer.
         val stage = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             setBackgroundColor(Color.parseColor("#FF212121"))
         }
         canvas = CanvasView(this).apply {
@@ -116,120 +137,189 @@ class EditorActivity : Activity() {
             layoutParams = FrameLayout.LayoutParams(
                 Ui.dp(this@EditorActivity, 76), ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.END or Gravity.TOP
-            ).apply { setMargins(0, Ui.dp(this@EditorActivity, 8), Ui.dp(this@EditorActivity, 6), 0) }
-            setBackgroundColor(Color.parseColor("#D91C1C1C"))
-            setPadding(Ui.dp(this@EditorActivity, 3), Ui.dp(this@EditorActivity, 3),
-                Ui.dp(this@EditorActivity, 3), Ui.dp(this@EditorActivity, 3))
+            ).apply {
+                setMargins(0, Ui.dp(this@EditorActivity, 16), Ui.dp(this@EditorActivity, 10), 0)
+            }
+            background = Ui.rounded(this@EditorActivity, Color.parseColor("#E62C2C2C"), 14)
+            setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 8),
+                Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 8))
         }
         stage.addView(toolPanel)
         root.addView(stage)
 
-        val playback = Ui.row(this).apply { setBackgroundColor(Color.parseColor("#FF1A1A1A")) }
-        playback.addView(Ui.chip(this, "|<") { step(-1) })
-        playButton = Ui.chip(this, ">") { togglePlay() }
-        playback.addView(playButton)
-        playback.addView(Ui.chip(this, ">|") { step(1) })
-        timeView = Ui.label(this, "00:00.00", 13f)
+        // Playback pill.
+        val playback = Ui.row(this).apply {
+            background = Ui.rounded(this@EditorActivity, Color.parseColor("#FF2C2C2C"), 22)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this@EditorActivity, 46)
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(Ui.dp(this@EditorActivity, 12), Ui.dp(this@EditorActivity, 4), 0, 0)
+            }
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        playback.addView(icon(IconButton.Icon.PREV) { step(-1) })
+        playIcon = icon(IconButton.Icon.PLAY) { togglePlay() }
+        playback.addView(playIcon)
+        playback.addView(icon(IconButton.Icon.NEXT) { step(1) })
+        timeView = TextView(this).apply {
+            text = "00:00.00"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(Ui.dp(this@EditorActivity, 8), 0, Ui.dp(this@EditorActivity, 8), 0)
+        }
         playback.addView(timeView)
         root.addView(playback)
 
-        frameRow = Ui.row(this).apply { setBackgroundColor(Color.parseColor("#FF242424")) }
+        // Frame timeline.
+        frameRow = Ui.row(this).apply {
+            setPadding(Ui.dp(this@EditorActivity, 6), Ui.dp(this@EditorActivity, 6), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+        }
         root.addView(HorizontalScrollView(this).apply { addView(frameRow) })
 
-        val tracks = Ui.row(this)
-        tracks.addView(Ui.actionButton(this, "+ Frame") { addFrame() })
-        tracks.addView(Ui.actionButton(this, "Layer") { toast("Layers arrive in the next phase") })
-        tracks.addView(Ui.actionButton(this, "Audio") { toast("Audio arrives in a later phase") })
-        root.addView(HorizontalScrollView(this).apply { addView(tracks) })
+        // Layer / audio tracks.
+        layerRow = Ui.row(this).apply {
+            setPadding(Ui.dp(this@EditorActivity, 6), Ui.dp(this@EditorActivity, 4), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        root.addView(HorizontalScrollView(this).apply { addView(layerRow) })
 
-        val actions = Ui.row(this)
-        actions.addView(Ui.actionButton(this, "Undo") { canvas.undo() })
-        actions.addView(Ui.actionButton(this, "Redo") { toast("Redo is not implemented yet") })
-        actions.addView(Ui.actionButton(this, "Copy") { clipboard = canvas.copySelected(); toast("Copied ${clipboard.size} shape(s)") })
-        actions.addView(Ui.actionButton(this, "Paste") { canvas.paste(clipboard) })
-        actions.addView(Ui.actionButton(this, "Image/Video") { toast("Media import arrives in a later phase") })
-        actions.addView(Ui.actionButton(this, "Add audio") { toast("Audio arrives in a later phase") })
-        actions.addView(Ui.actionButton(this, "Select") { selectTool(CanvasView.Tool.LASSO) })
+        audioRow = Ui.row(this).apply {
+            setPadding(Ui.dp(this@EditorActivity, 6), 0, 0, Ui.dp(this@EditorActivity, 4))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        root.addView(HorizontalScrollView(this).apply { addView(audioRow) })
+
+        // Action icons with labels underneath.
+        val actions = Ui.row(this).apply {
+            setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 6), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actions.addView(iconLabel("Undo", IconButton.Icon.UNDO) { canvas.undo() })
+        actions.addView(iconLabel("Redo", IconButton.Icon.REDO) { toast("Redo is not implemented yet") })
+        actions.addView(iconLabel("Copy", IconButton.Icon.COPY) {
+            clipboard = canvas.copySelected(); toast("Copied ${clipboard.size} shape(s)")
+        })
+        actions.addView(iconLabel("Paste", IconButton.Icon.PASTE) { canvas.paste(clipboard) })
+        actions.addView(iconLabel("Image/Video", IconButton.Icon.IMAGE) { toast("Media import arrives in a later phase") })
+        actions.addView(iconLabel("Select", IconButton.Icon.SELECT) { selectTool(CanvasView.Tool.LASSO) })
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
-
-        val bottom = Ui.row(this).apply { setBackgroundColor(Color.parseColor("#FF1A1A1A")) }
-        bottom.addView(Ui.actionButton(this, "Save") { toast("Saved ${ProjectStore.save(this, project).name}") })
-        bottom.addView(Ui.actionButton(this, "Addons") { ProjectStore.save(this, project); startActivity(Intent(this, AddonsActivity::class.java)) })
-        bottom.addView(Ui.actionButton(this, "Export") { showExportMenu() })
-        root.addView(bottom)
 
         setContentView(root)
         selectTool(CanvasView.Tool.BRUSH)
         renderTimeline()
+        renderTracks()
         updateTime()
         handleDeepLink()
     }
 
-    private fun addToolButton(parent: LinearLayout, label: String, tool: CanvasView.Tool) {
-        val b = Ui.chip(this, label, tool == CanvasView.Tool.BRUSH) { selectTool(tool) }
+    private fun icon(type: IconButton.Icon, selected: Boolean = false, onClick: () -> Unit): IconButton =
+        IconButton(this).apply {
+            icon = type
+            this.selected = selected
+            this.onClick = onClick
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 44), Ui.dp(this@EditorActivity, 44))
+        }
+
+    private fun addTool(parent: LinearLayout, label: String, iconType: IconButton.Icon, tool: CanvasView.Tool) {
+        val b = icon(iconType, tool == CanvasView.Tool.BRUSH) { selectTool(tool) }
         toolButtons[tool] = b
         parent.addView(b)
     }
 
+    private fun iconLabel(label: String, iconType: IconButton.Icon, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 68), ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(icon(iconType) { onClick() }, LinearLayout.LayoutParams(
+                Ui.dp(this@EditorActivity, 40), Ui.dp(this@EditorActivity, 40)
+            ))
+            addView(TextView(this@EditorActivity).apply {
+                text = label
+                textSize = 10f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+            })
+        }
+
+    private fun drawerItem(label: String, iconType: IconButton.Icon, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 68), Ui.dp(this@EditorActivity, 66))
+            addView(icon(iconType) { onClick() }, LinearLayout.LayoutParams(
+                Ui.dp(this@EditorActivity, 38), Ui.dp(this@EditorActivity, 38)
+            ))
+            addView(TextView(this@EditorActivity).apply {
+                text = label
+                textSize = 10f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+            })
+        }
+
     private fun selectTool(tool: CanvasView.Tool) {
         canvas.tool = tool
-        toolButtons.forEach { (t, b) ->
-            b.setBackgroundColor(if (t == tool) Color.parseColor("#FFE91E63") else Color.TRANSPARENT)
-        }
+        toolButtons.forEach { (t, b) -> b.selected = (t == tool) }
         renderToolPanel()
     }
 
     private fun renderToolPanel() {
         toolPanel.removeAllViews()
-        toolPanel.addView(Ui.drawerButton(this, "⠿") { })
-        fun add(label: String, action: () -> Unit) =
-            toolPanel.addView(Ui.drawerButton(this, label) { action() })
+        toolPanel.addView(icon(IconButton.Icon.HANDLE) {}, LinearLayout.LayoutParams(
+            Ui.dp(this@EditorActivity, 40), Ui.dp(this@EditorActivity, 30)
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        fun add(label: String, iconType: IconButton.Icon, action: () -> Unit) =
+            toolPanel.addView(drawerItem(label, iconType, action))
         when (canvas.tool) {
             CanvasView.Tool.BRUSH -> {
-                add("Brush") { pickBrush() }
-                add("Size") { seekDialog("Brush size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
-                add("Color") { colorDialog() }
-                add("Ruler") { canvas.ruler = !canvas.ruler; canvas.invalidate(); toast("Ruler ${if (canvas.ruler) "on" else "off"}") }
+                add("Brush", IconButton.Icon.BRUSH) { pickBrush() }
+                add("Size", IconButton.Icon.SIZE) { seekDialog("Brush size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Color", IconButton.Icon.COLOR) { colorDialog() }
+                add("Ruler", IconButton.Icon.RULER) { canvas.ruler = !canvas.ruler; canvas.invalidate(); toast("Ruler ${if (canvas.ruler) "on" else "off"}") }
             }
             CanvasView.Tool.ERASER -> {
-                add("Brush") { pickBrush() }
-                add("Size") { seekDialog("Eraser size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
-                add("Fade") { seekDialog("Fade", 1, 100, (canvas.fade * 100).toInt()) { canvas.fade = it / 100f } }
-                add("Alpha") { seekDialog("Alpha", 0, 255, canvas.alpha) { canvas.alpha = it } }
-                add("Ruler") { canvas.ruler = !canvas.ruler; canvas.invalidate() }
+                add("Brush", IconButton.Icon.BRUSH) { pickBrush() }
+                add("Size", IconButton.Icon.SIZE) { seekDialog("Eraser size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Fade", IconButton.Icon.FADE) { seekDialog("Fade", 1, 100, (canvas.fade * 100).toInt()) { canvas.fade = it / 100f } }
+                add("Alpha", IconButton.Icon.ALPHA) { seekDialog("Alpha", 0, 255, canvas.alpha) { canvas.alpha = it } }
+                add("Ruler", IconButton.Icon.RULER) { canvas.ruler = !canvas.ruler; canvas.invalidate() }
             }
             CanvasView.Tool.LASSO -> {
-                add("Select") { toast("Drag on the canvas to select shapes") }
-                add("Move +") { canvas.moveSelected(0.02f, 0f) }
-                add("Move -") { canvas.moveSelected(-0.02f, 0f) }
-                add("Delete") { canvas.deleteSelected() }
+                add("Select", IconButton.Icon.SELECT) { toast("Drag on the canvas to select shapes") }
+                add("Move +", IconButton.Icon.MOVE) { canvas.moveSelected(0.02f, 0f) }
+                add("Move -", IconButton.Icon.MOVE) { canvas.moveSelected(-0.02f, 0f) }
+                add("Delete", IconButton.Icon.DELETE) { canvas.deleteSelected() }
             }
             CanvasView.Tool.FILL -> {
-                add("Thres...") { seekDialog("Threshold", 0, 100, canvas.threshold) { canvas.threshold = it } }
-                add("Color") { colorDialog() }
-                add("Auto Fill") { canvas.autoFill = !canvas.autoFill; toast("Auto fill ${if (canvas.autoFill) "on" else "off"}") }
-                add("Fill Sel.") { canvas.fillSelection = !canvas.fillSelection; toast("Fill selection ${if (canvas.fillSelection) "on" else "off"}") }
+                add("Thres...", IconButton.Icon.THRESHOLD) { seekDialog("Threshold", 0, 100, canvas.threshold) { canvas.threshold = it } }
+                add("Color", IconButton.Icon.COLOR) { colorDialog() }
+                add("Auto Fill", IconButton.Icon.PLUS_CIRCLE) { canvas.autoFill = !canvas.autoFill; toast("Auto fill ${if (canvas.autoFill) "on" else "off"}") }
+                add("Fill Sel.", IconButton.Icon.SELECT) { canvas.fillSelection = !canvas.fillSelection; toast("Fill selection ${if (canvas.fillSelection) "on" else "off"}") }
             }
             CanvasView.Tool.TEXT -> {
-                add("Add") {
+                add("Add", IconButton.Icon.PLUS_CIRCLE) {
                     val edit = android.widget.EditText(this).apply { setText(canvas.textValue) }
                     AlertDialog.Builder(this).setTitle("Text").setView(edit)
                         .setPositiveButton("OK") { _, _ -> canvas.textValue = edit.text.toString() }.show()
                 }
-                add("Font") { pickFont() }
-                add("Size") { seekDialog("Text size", 2, 30, (canvas.textSize * 100).toInt()) { canvas.textSize = it / 100f } }
-                add("Color") { colorDialog() }
+                add("Font", IconButton.Icon.FONT) { pickFont() }
+                add("Size", IconButton.Icon.SIZE) { seekDialog("Text size", 2, 30, (canvas.textSize * 100).toInt()) { canvas.textSize = it / 100f } }
+                add("Color", IconButton.Icon.COLOR) { colorDialog() }
             }
             else -> {
-                add("Size") { seekDialog("Size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
-                add("Color") { colorDialog() }
+                add("Size", IconButton.Icon.SIZE) { seekDialog("Size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Color", IconButton.Icon.COLOR) { colorDialog() }
             }
         }
     }
 
     private fun togglePlay() {
         playing = !playing
-        playButton.text = if (playing) "II" else ">"
+        playIcon.icon = if (playing) IconButton.Icon.PAUSE else IconButton.Icon.PLAY
+        playIcon.invalidate()
         if (playing) handler.post(tick) else handler.removeCallbacks(tick)
     }
 
@@ -280,7 +370,7 @@ class EditorActivity : Activity() {
 
     private fun showMoreMenu() {
         AlertDialog.Builder(this).setTitle("Studio")
-            .setItems(arrayOf("Save", "Addons & agents", "Export", "Project settings")) { _, which ->
+            .setItems(arrayOf("Save project", "Addons & agents", "Export", "Project settings")) { _, which ->
                 when (which) {
                     0 -> toast("Saved ${ProjectStore.save(this, project).name}")
                     1 -> startActivity(Intent(this, AddonsActivity::class.java))
@@ -293,25 +383,64 @@ class EditorActivity : Activity() {
     private fun step(delta: Int) {
         if (project.frames.isEmpty()) return
         canvas.frameIndex = (canvas.frameIndex + delta + project.frames.size) % project.frames.size
-        canvas.invalidate(); renderTimeline(); updateTime()
+        canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
     }
 
     private fun addFrame() {
         project.frames.add(canvas.frameIndex + 1, Frame(durationMs = 1000L / project.fps.coerceAtLeast(1)))
         canvas.frameIndex += 1
-        canvas.invalidate(); renderTimeline(); updateTime()
+        canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
     }
 
     private fun renderTimeline() {
         frameRow.removeAllViews()
-        frameRow.addView(Ui.chip(this, "+") { addFrame() })
-        project.frames.forEachIndexed { index, _ ->
-            val b = Ui.chip(this, (index + 1).toString(), index == canvas.frameIndex) {
-                canvas.frameIndex = index
-                canvas.invalidate(); renderTimeline(); updateTime()
+        frameRow.addView(icon(IconButton.Icon.PLUS) { addFrame() })
+        project.frames.indices.forEach { index -> frameRow.addView(frameChip(index)) }
+    }
+
+    private fun frameChip(index: Int): View {
+        val selected = index == canvas.frameIndex
+        val size = Ui.dp(this, 52)
+        return ImageView(this).apply {
+            setImageBitmap(Thumb.frameBitmap(project.frames[index], 120, 80))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.rounded(
+                this@EditorActivity,
+                if (selected) Color.parseColor("#FFE91E63") else Color.parseColor("#FF2C2C2C"),
+                8
+            )
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                setMargins(Ui.dp(this@EditorActivity, 4), 0, Ui.dp(this@EditorActivity, 4), 0)
             }
-            frameRow.addView(b)
+            setOnClickListener {
+                canvas.frameIndex = index
+                canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+            }
         }
+    }
+
+    private fun renderTracks() {
+        layerRow.removeAllViews()
+        layerRow.addView(trackLabel("Layer"))
+        project.frames.indices.forEach { index -> layerRow.addView(frameChip(index)) }
+        audioRow.removeAllViews()
+        audioRow.addView(trackLabel("Audio"))
+        audioRow.addView(View(this).apply {
+            background = Ui.rounded(this@EditorActivity, Color.parseColor("#FF2C2C2C"), 8)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 52), Ui.dp(this@EditorActivity, 24))
+        })
+    }
+
+    private fun trackLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(Color.parseColor("#FF212121"))
+        background = Ui.rounded(this@EditorActivity, Color.WHITE, 14)
+        setPadding(Ui.dp(this@EditorActivity, 12), Ui.dp(this@EditorActivity, 4),
+            Ui.dp(this@EditorActivity, 12), Ui.dp(this@EditorActivity, 4))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 0, Ui.dp(this@EditorActivity, 8), 0) }
     }
 
     private fun updateTime() {
@@ -366,7 +495,7 @@ class EditorActivity : Activity() {
         val fps = uri.getQueryParameter("fps")?.toIntOrNull() ?: project.fps
         project.fps = fps.coerceIn(1, 30)
         while (project.frames.size < target) project.frames.add(Frame(durationMs = 1000L / project.fps))
-        canvas.invalidate(); renderTimeline()
+        canvas.invalidate(); renderTimeline(); renderTracks()
         startActivity(Intent(this, AddonsActivity::class.java).putExtra("prompt", prompt))
     }
 

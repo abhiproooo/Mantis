@@ -3,6 +3,7 @@ package com.mantis.animation.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +17,12 @@ object Ui {
     private val DARK = Color.parseColor("#FF212121")
 
     fun dp(ctx: Context, value: Int): Int = (value * ctx.resources.displayMetrics.density).toInt()
+
+    fun rounded(ctx: Context, color: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+        }
 
     fun button(ctx: Context, text: String, onClick: (View) -> Unit): Button = Button(ctx).apply {
         this.text = text
