@@ -18,6 +18,20 @@ developer. No proprietary code or assets were imported.
 | Agent bridge | Two transports: a configurable HTTP endpoint, and a file handoff inbox/outbox for on-device agents. Responses may contain `frames[].svg` or native `frames[].shapes`. |
 | GitHub publisher | Commits `frames.json` to a repo through the Contents API and fires `repository_dispatch` of type `agent-build`; GitHub Actions compiles the APK. |
 
+## Phase status
+
+| Phase | Status |
+| --- | --- |
+| 1. Home / projects + create-project wizard | Done |
+| 2. Studio layout: dark theme, floating tool palette, right-side contextual drawer, frame timeline, playback, undo/copy/paste | Done |
+| 3. Full tool set (brush library previews, text rendering, fill modes, smudge/blur) | Partially done — adapters are present, visual fidelity is basic |
+| 4. Layers, grid, onion skin, per-frame duration UI | Pending |
+| 5. Media import (gallery done; camera, video, audio pending) and audio track | Pending |
+| 6. Agent addons exposed from Studio | Kept from v1; accessible via Addons button / deep link |
+
+Camera, video import, audio, and layers currently show "arrives in a later
+phase" toasts rather than crashing. The vector engine underneath is unchanged.
+
 ## Building
 
 No local Android SDK, Gradle or JDK is required. Push to GitHub and let the
