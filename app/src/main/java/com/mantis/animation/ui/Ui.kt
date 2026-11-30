@@ -2,6 +2,7 @@ package com.mantis.animation.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.view.View
 import android.graphics.Typeface
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,7 +13,7 @@ object Ui {
     private val PANEL = Color.parseColor("#FF333333")
     private val DARK = Color.parseColor("#FF212121")
 
-    fun button(ctx: Context, text: String, onClick: () -> Unit): Button = Button(ctx).apply {
+    fun button(ctx: Context, text: String, onClick: (View) -> Unit): Button = Button(ctx).apply {
         this.text = text
         setTextColor(Color.WHITE)
         setBackgroundColor(PANEL)
@@ -20,10 +21,10 @@ object Ui {
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { setMargins(4, 4, 4, 4) }
-        setOnClickListener { onClick() }
+        setOnClickListener(onClick)
     }
 
-    fun wideButton(ctx: Context, text: String, onClick: () -> Unit): Button =
+    fun wideButton(ctx: Context, text: String, onClick: (View) -> Unit): Button =
         button(ctx, text, onClick).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT

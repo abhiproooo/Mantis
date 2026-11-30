@@ -67,10 +67,10 @@ object VectorRenderer {
             }
             is Shape.Text -> {
                 paint.style = Paint.Style.FILL
-                paint.color = s.color
-                paint.textSize = (s.size * h).coerceAtLeast(10f)
-                paint.typeface = android.graphics.Typeface.create(s.font, android.graphics.Typeface.NORMAL)
-                canvas.drawText(s.text, s.x * w, s.y * h, paint)
+                paint.color = shape.color
+                paint.textSize = (shape.size * h).coerceAtLeast(10f)
+                paint.typeface = android.graphics.Typeface.create(shape.font, android.graphics.Typeface.NORMAL)
+                canvas.drawText(shape.text, shape.x * w, shape.y * h, paint)
                 paint.typeface = android.graphics.Typeface.DEFAULT
             }
         }

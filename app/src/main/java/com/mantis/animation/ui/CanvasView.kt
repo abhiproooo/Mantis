@@ -121,6 +121,7 @@ class CanvasView @JvmOverloads constructor(
                         is Shape.Line -> Shape.Line(d.a, Pt(x, y), d.color, d.width)
                         is Shape.Box -> Shape.Box(d.x1, d.y1, x, y, d.color, d.width, d.fill)
                         is Shape.Oval -> Shape.Oval(d.x1, d.y1, x, y, d.color, d.width, d.fill)
+                        is Shape.Text -> null
                         null -> null
                     }
                 }
