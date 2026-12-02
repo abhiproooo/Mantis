@@ -30,7 +30,7 @@ struct Anchor {
 };
 
 struct Segment {
-    bool on = true; // Moho curve:SetSegmentOn(segID, false) hides an edge
+    bool on = true; // setSegmentOn(segID, false) hides an edge
 };
 
 struct Path {
@@ -57,7 +57,7 @@ struct Shape {
 
 struct Frame {
     std::vector<Shape> shapes; // legacy raster/frame shapes, kept for old projects
-    std::vector<Path> paths;   // new Moho-style vector paths
+    std::vector<Path> paths;   // vector paths
     long durationMs = 83;
 };
 

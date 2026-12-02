@@ -43,7 +43,7 @@ object NativeEngine {
     external fun animatedSvg(): String
     external fun framesEnvelope(): String
 
-    // Moho-style vector drawing tools. Geometry stays in C++; these are commands.
+    // Vector drawing tools. Geometry stays in C++; these are commands.
     external fun vectorBeginPath(
         x: Float, y: Float, curvature: Int, width: Float,
         hasFill: Boolean, hasOutline: Boolean, fillColor: Int, strokeColor: Int

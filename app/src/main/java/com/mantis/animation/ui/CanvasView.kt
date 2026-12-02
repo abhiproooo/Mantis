@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
@@ -67,6 +68,19 @@ class CanvasView @JvmOverloads constructor(
     private var activeAnchor = -1
     private var selectedVectorPath = -1
 
+    // Two-finger viewport: pinch zoom, rotate and pan. The paper is always drawn
+    // in normalised project space; this matrix only changes how it is presented.
+    private val viewMatrix = Matrix()
+    private val inverseMatrix = Matrix()
+    private var viewScale = 1f
+    private var viewRotation = 0f
+    private var panX = 0f
+    private var panY = 0f
+    private var gestureActive = false
+    private var prevFocus = Pt(0f, 0f)
+    private var prevSpan = 0f
+    private var prevAngle = 0f
+
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -120,6 +134,9 @@ class CanvasView @JvmOverloads constructor(
         NativeEngine.vectorOverlay(tool in vectorTools)
         canvas.drawColor(Color.parseColor("#FF212121"))
         updateRect(aspect)
+        rebuildViewMatrix()
+        canvas.save()
+        canvas.concat(viewMatrix)
         paper?.let { bmp ->
             NativeEngine.render(bmp, frameIndex)
             canvas.drawBitmap(bmp, canvasRect.left, canvasRect.top, null)
@@ -141,6 +158,90 @@ class CanvasView @JvmOverloads constructor(
         if (selectedIndex >= 0 || selectedVectorPath >= 0) {
             canvas.drawRect(canvasRect, selectionPaint)
         }
+        canvas.restore()
+    }
+
+    private fun rebuildViewMatrix() {
+        val cx = width / 2f
+        val cy = height / 2f
+        viewMatrix.reset()
+        viewMatrix.postTranslate(-cx, -cy)
+        viewMatrix.postScale(viewScale, viewScale)
+        viewMatrix.postRotate(viewRotation)
+        viewMatrix.postTranslate(cx + panX, cy + panY)
+    }
+
+    /** Maps a raw view-space point back into the untransformed (pre-gesture) space. */
+    private fun toBase(x: Float, y: Float): Pt {
+        rebuildViewMatrix()
+        inverseMatrix.set(viewMatrix)
+        inverseMatrix.invert(inverseMatrix)
+        val pts = floatArrayOf(x, y)
+        inverseMatrix.mapPoints(pts)
+        return Pt(pts[0], pts[1])
+    }
+
+    private fun focus(event: MotionEvent): Pt {
+        val x0 = event.getX(0); val y0 = event.getY(0)
+        val x1 = event.getX(1); val y1 = event.getY(1)
+        return Pt((x0 + x1) / 2f, (y0 + y1) / 2f)
+    }
+
+    private fun span(event: MotionEvent): Float =
+        hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
+
+    private fun angle(event: MotionEvent): Float =
+        Math.toDegrees(atan2((event.getY(1) - event.getY(0)).toDouble(),
+            (event.getX(1) - event.getX(0)).toDouble())).toFloat()
+
+    private fun beginGesture(event: MotionEvent) {
+        gestureActive = true
+        draft.clear()
+        vectorPreviewEnd = null
+        prevFocus = focus(event)
+        prevSpan = span(event).coerceAtLeast(1f)
+        prevAngle = angle(event)
+        invalidate()
+    }
+
+    private fun handleGesture(event: MotionEvent) {
+        if (event.pointerCount < 2) return
+        val f = focus(event)
+        val d = span(event)
+        val a = angle(event)
+        var dRot = a - prevAngle
+        while (dRot > 180f) dRot -= 360f
+        while (dRot < -180f) dRot += 360f
+        val factor = if (prevSpan > 1f) (d / prevSpan).coerceIn(0.5f, 2f) else 1f
+        applyGesture(prevFocus, f, factor, dRot)
+        prevFocus = f
+        prevSpan = if (d > 1f) d else prevSpan
+        prevAngle = a
+        invalidate()
+    }
+
+    /** Zooms/rotates around the pinch focus while keeping the touched point fixed. */
+    private fun applyGesture(oldFocus: Pt, newFocus: Pt, factor: Float, dRot: Float) {
+        val anchor = toBase(oldFocus.x, oldFocus.y)
+        panX += newFocus.x - oldFocus.x
+        panY += newFocus.y - oldFocus.y
+        viewScale = (viewScale * factor).coerceIn(0.2f, 8f)
+        viewRotation = (viewRotation + dRot) % 360f
+        rebuildViewMatrix()
+        val moved = floatArrayOf(anchor.x, anchor.y)
+        viewMatrix.mapPoints(moved)
+        panX += newFocus.x - moved[0]
+        panY += newFocus.y - moved[1]
+        rebuildViewMatrix()
+    }
+
+    fun resetView() {
+        viewScale = 1f
+        viewRotation = 0f
+        panX = 0f
+        panY = 0f
+        rebuildViewMatrix()
+        invalidate()
     }
 
     private var vectorPreviewEnd: Pt? = null
@@ -233,8 +334,33 @@ class CanvasView @JvmOverloads constructor(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         updateRect(aspect)
-        val x = ((event.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val y = ((event.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+        // Two fingers always drive the viewport. Starting a gesture cancels any
+        // in-progress stroke so a pinch never leaves a stray mark on the paper.
+        if (event.pointerCount >= 2) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN -> { beginGesture(event); return true }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!gestureActive) beginGesture(event)
+                    handleGesture(event)
+                    return true
+                }
+                MotionEvent.ACTION_POINTER_UP -> { gestureActive = true; return true }
+                else -> return true
+            }
+        }
+        if (gestureActive) {
+            if (event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                gestureActive = false
+                invalidate()
+            }
+            return true
+        }
+
+        val base = toBase(event.x, event.y)
+        val x = ((base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val y = ((base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 start = Pt(x, y); last = start
@@ -252,7 +378,14 @@ class CanvasView @JvmOverloads constructor(
                         onSelectionChanged?.invoke(selectedIndex)
                     }
                     Tool.FILL -> { NativeEngine.fill(ink()); onCommit?.invoke() }
-                    Tool.TEXT -> { NativeEngine.addText(textValue, x, y, textSize, ink()); onCommit?.invoke() }
+                    Tool.TEXT -> {
+                // Create a vector path anchor for text position
+                canvas.textValue = textValue
+                NativeEngine.vectorBeginPath(x, y, 1, textSize, true, true, ink(), ink())
+                NativeEngine.vectorAppendPoint(x, y, 0f, 0f, 0f, 0f, 1, textSize)
+                NativeEngine.vectorFinishPath(false)
+                onCommit?.invoke()
+            }
                     Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
                     Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> {
                         vectorPreviewEnd = start
@@ -319,9 +452,9 @@ class CanvasView @JvmOverloads constructor(
                             onCommit?.invoke()
                         }
                     }
-                    Tool.LINE -> NativeEngine.addLine(start.x, start.y, x, y, ink(), widthNorm())
-                    Tool.RECT -> NativeEngine.addRect(start.x, start.y, x, y, ink(), widthNorm(), false)
-                    Tool.ELLIPSE -> NativeEngine.addEllipse(start.x, start.y, x, y, ink(), widthNorm(), false)
+                    Tool.LINE -> NativeEngine.vectorAddPrimitive(0, start.x, start.y, x, y, widthNorm(), true, true, inkOf(fillColor), inkOf(strokeColor))
+                    Tool.RECT -> NativeEngine.vectorAddPrimitive(1, start.x, start.y, x, y, widthNorm(), true, true, inkOf(fillColor), inkOf(strokeColor))
+                    Tool.ELLIPSE -> NativeEngine.vectorAddPrimitive(2, start.x, start.y, x, y, widthNorm(), true, true, inkOf(fillColor), inkOf(strokeColor))
                     Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
                     Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> {
                         val end = constrain(start, vectorPreviewEnd ?: Pt(x, y),
