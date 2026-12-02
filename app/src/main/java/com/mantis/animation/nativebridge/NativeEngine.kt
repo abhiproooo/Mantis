@@ -42,4 +42,65 @@ object NativeEngine {
     external fun frameSvg(frameIndex: Int): String
     external fun animatedSvg(): String
     external fun framesEnvelope(): String
+
+    // Moho-style vector drawing tools. Geometry stays in C++; these are commands.
+    external fun vectorBeginPath(
+        x: Float, y: Float, curvature: Int, width: Float,
+        hasFill: Boolean, hasOutline: Boolean, fillColor: Int, strokeColor: Int
+    ): Int
+    external fun vectorAppendPoint(
+        x: Float, y: Float, inX: Float, inY: Float, outX: Float, outY: Float,
+        curvature: Int, width: Float
+    ): Int
+    external fun vectorFinishPath(closed: Boolean): Int
+    external fun vectorCancelPath()
+    external fun vectorAddPrimitive(
+        kind: Int, x1: Float, y1: Float, x2: Float, y2: Float, width: Float,
+        fill: Boolean, outline: Boolean, fillColor: Int, strokeColor: Int
+    ): Int
+    external fun vectorAddFreehand(
+        points: FloatArray, simplify: Int, sharpCorners: Boolean,
+        fill: Boolean, outline: Boolean, fillColor: Int, strokeColor: Int, width: Float
+    ): Int
+    external fun vectorSelectAt(
+        x: Float, y: Float, tolerance: Float, add: Boolean, shapeMode: Boolean
+    ): Int
+    external fun vectorClearSelection()
+    external fun vectorMoveSelected(dx: Float, dy: Float)
+    external fun vectorScaleSelected(factor: Float)
+    external fun vectorRotateSelected(degrees: Float)
+    external fun vectorInsertAnchor(
+        x: Float, y: Float, curvature: Int, fixedHandles: Boolean, tolerance: Float
+    ): Int
+    external fun vectorSetCurvature(pathId: Int, anchorId: Int, curvature: Int)
+    external fun vectorSetHandle(pathId: Int, anchorId: Int, which: Int, dx: Float, dy: Float)
+    external fun vectorCorrectHandles(pathId: Int, anchorId: Int)
+    external fun vectorEraseAt(x: Float, y: Float, radius: Float): Int
+    external fun vectorCreateShape(
+        fill: Boolean, outline: Boolean, fillColor: Int, strokeColor: Int, width: Float
+    ): Int
+    external fun vectorSetStyle(
+        pathId: Int, fillColor: Int, strokeColor: Int, width: Float,
+        hasFill: Boolean, hasOutline: Boolean
+    )
+    external fun vectorSetPointWidth(pathId: Int, anchorId: Int, width: Float)
+    external fun vectorSetPointColor(pathId: Int, anchorId: Int, color: Int)
+    external fun vectorSelectConnected()
+    external fun vectorFloodSelect(x: Float, y: Float, add: Boolean): Int
+    external fun vectorHideSelected()
+    external fun vectorShowAll()
+    external fun vectorSetSegmentOn(pathId: Int, segId: Int, on: Boolean)
+    external fun vectorDeleteSelectedAnchors()
+    external fun vectorEraseAtMode(
+        x: Float, y: Float, radius: Float, hideEdge: Boolean
+    ): Int
+    external fun vectorSplitSegment(pathId: Int, segId: Int, t: Float): Int
+    external fun vectorRoundCorners(pathId: Int, radius: Float): Int
+    external fun vectorMergeSelected(): Int
+    external fun vectorImportSvg(svg: String): Int
+    external fun vectorOverlay(enabled: Boolean)
+    external fun vectorPathCount(): Int
+    external fun vectorSelectedPath(): Int
+    external fun vectorSelectedAnchor(): Int
+    external fun vectorSelectedSegment(): Int
 }

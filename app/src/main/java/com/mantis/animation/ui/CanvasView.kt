@@ -8,16 +8,28 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import com.mantis.animation.nativebridge.NativeEngine
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.round
+import kotlin.math.sin
 
 /** Thin input/display surface. All geometry and rendering are done in C++. */
 class CanvasView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    enum class Tool { BRUSH, ERASER, LASSO, FILL, TEXT, SMUDGE, BLUR, LINE, RECT, ELLIPSE }
+    enum class Tool {
+        BRUSH, ERASER, LASSO, FILL, TEXT, SMUDGE, BLUR, LINE, RECT, ELLIPSE,
+        VECTOR_LINE, VECTOR_RECT, VECTOR_ELLIPSE, VECTOR_TRIANGLE, VECTOR_DIAMOND,
+        FREEHAND, BLOB_BRUSH, INSERT_POINT, CURVE, SELECT_POINT, TRANSFORM_POINTS,
+        CURVATURE, ERASE_EDGE, PAINT_BUCKET
+    }
 
     var frameIndex: Int = 0
     var aspect: Float = 16f / 9f
@@ -28,11 +40,18 @@ class CanvasView @JvmOverloads constructor(
     var fade: Float = 1f
     var threshold: Int = 50
     var ruler: Boolean = false
-    var autoFill: Boolean = true
+    var autoFill: Boolean = false
+    var autoOutline: Boolean = true
     var fillSelection: Boolean = false
     var textValue: String = "Text"
     var textSize: Float = 0.07f
     var textFont: String = "Arial"
+    var simplifyValue: Int = 35
+    var sharpCorners: Boolean = false
+    var vectorCurvature: Int = 1 // 0 peak, 1 smooth
+    var creationMode: Int = 0 // Paint Bucket+: 0 fill, 1 stroke, 2 both
+    var fillColor: Int = Color.BLACK
+    var strokeColor: Int = Color.BLACK
     var onCommit: (() -> Unit)? = null
     var onSelectionChanged: ((Int) -> Unit)? = null
 
@@ -44,6 +63,9 @@ class CanvasView @JvmOverloads constructor(
     private var last = Pt(0f, 0f)
     private var draft = mutableListOf<Pt>()
     private var selectedIndex = -1
+    private var activeVectorPath = -1
+    private var activeAnchor = -1
+    private var selectedVectorPath = -1
 
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -65,7 +87,9 @@ class CanvasView @JvmOverloads constructor(
     }
 
     private fun ink(): Int = (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+    private fun inkOf(value: Int): Int = (alpha.coerceIn(0, 255) shl 24) or (value and 0x00FFFFFF)
     private fun widthNorm(): Float = (brushSize / 1000f).coerceIn(0.001f, 0.2f)
+    private fun tolerance(): Float = (brushSize / paperW.coerceAtLeast(1) * 1.5f).coerceIn(0.008f, 0.05f)
 
     private fun updateRect(ratio: Float) {
         val density = resources.displayMetrics.density
@@ -84,30 +108,127 @@ class CanvasView @JvmOverloads constructor(
         }
     }
 
+    private val vectorTools = setOf(
+        Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE, Tool.VECTOR_TRIANGLE,
+        Tool.VECTOR_DIAMOND, Tool.FREEHAND, Tool.BLOB_BRUSH, Tool.INSERT_POINT,
+        Tool.CURVE, Tool.SELECT_POINT, Tool.TRANSFORM_POINTS, Tool.CURVATURE,
+        Tool.ERASE_EDGE, Tool.PAINT_BUCKET
+    )
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        NativeEngine.vectorOverlay(tool in vectorTools)
         canvas.drawColor(Color.parseColor("#FF212121"))
         updateRect(aspect)
         paper?.let { bmp ->
             NativeEngine.render(bmp, frameIndex)
             canvas.drawBitmap(bmp, canvasRect.left, canvasRect.top, null)
         }
-        if (draft.size >= 2) {
+        if (draft.size >= 2 || vectorDraftPreview().size >= 2) {
             previewPaint.color = ink()
             previewPaint.strokeWidth = (widthNorm() * paperW).coerceAtLeast(1f)
-            for (i in 1 until draft.size) {
+            val points = if (draft.size >= 2) draft else vectorDraftPreview()
+            for (i in 1 until points.size) {
                 canvas.drawLine(
-                    canvasRect.left + draft[i - 1].x * canvasRect.width(),
-                    canvasRect.top + draft[i - 1].y * canvasRect.height(),
-                    canvasRect.left + draft[i].x * canvasRect.width(),
-                    canvasRect.top + draft[i].y * canvasRect.height(),
+                    canvasRect.left + points[i - 1].x * canvasRect.width(),
+                    canvasRect.top + points[i - 1].y * canvasRect.height(),
+                    canvasRect.left + points[i].x * canvasRect.width(),
+                    canvasRect.top + points[i].y * canvasRect.height(),
                     previewPaint
                 )
             }
         }
-        if (selectedIndex >= 0) {
+        if (selectedIndex >= 0 || selectedVectorPath >= 0) {
             canvas.drawRect(canvasRect, selectionPaint)
         }
+    }
+
+    private var vectorPreviewEnd: Pt? = null
+    private fun vectorDraftPreview(): List<Pt> {
+        if (tool !in setOf(Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
+                Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND)) return emptyList()
+        val end = vectorPreviewEnd ?: return emptyList()
+        return listOf(start, constrain(start, end, false))
+    }
+
+    private fun constrain(a: Pt, b: Pt, shift: Boolean): Pt {
+        if (!shift) return b
+        if (tool == Tool.VECTOR_LINE || tool == Tool.LINE) {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val len = hypot(dx, dy)
+            if (len < 1e-5f) return b
+            val quarter = (Math.PI / 4).toFloat()
+            val angle = round(atan2(dy, dx) / quarter) * quarter
+            return Pt(a.x + cos(angle) * len, a.y + sin(angle) * len)
+        }
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val side = maxOf(abs(dx), abs(dy))
+        return Pt(a.x + if (dx < 0) -side else side, a.y + if (dy < 0) -side else side)
+    }
+
+    private fun refreshVectorSelection() {
+        selectedVectorPath = NativeEngine.vectorSelectedPath()
+        onSelectionChanged?.invoke(selectedVectorPath)
+    }
+
+    private fun sampleColor(x: Float, y: Float): Int {
+        val bmp = paper ?: return color
+        NativeEngine.render(bmp, frameIndex)
+        val px = (x * paperW).toInt().coerceIn(0, paperW - 1)
+        val py = (y * paperH).toInt().coerceIn(0, paperH - 1)
+        return bmp.getPixel(px, py)
+    }
+
+    private fun setPointHandles(pathId: Int, anchorId: Int, dx: Float, dy: Float) {
+        if (pathId < 0 || anchorId < 0) return
+        if (vectorCurvature == 1) NativeEngine.vectorSetHandle(pathId, anchorId, 0, -dx, -dy)
+        NativeEngine.vectorSetHandle(pathId, anchorId, 1, dx, dy)
+    }
+
+    private fun hasMeta(event: MotionEvent, mask: Int) = (event.metaState and mask) == mask
+
+    private fun paintBucket(x: Float, y: Float, event: MotionEvent) {
+        val ctrl = hasMeta(event, KeyEvent.META_CTRL_ON)
+        val alt = hasMeta(event, KeyEvent.META_ALT_ON)
+        val shift = hasMeta(event, KeyEvent.META_SHIFT_ON)
+        val mode = when {
+            ctrl && !alt && !shift -> 0
+            alt && !ctrl && !shift -> 1
+            shift && !ctrl && !alt -> 2
+            ctrl && alt && !shift -> 3
+            ctrl && shift && !alt -> 4
+            alt && shift && !ctrl -> 6
+            else -> 5
+        }
+        val sampled = sampleColor(x, y)
+        when (mode) {
+            0 -> { fillColor = sampled; strokeColor = sampled }
+            1 -> fillColor = sampled
+            2 -> strokeColor = sampled
+            3 -> { fillColor = sampled; createShapeFromBucket() }
+            5 -> createShapeFromBucket()
+            else -> Unit
+        }
+    }
+
+    private fun createShapeFromBucket() {
+        val fill = creationMode == 0 || creationMode == 2
+        val outline = creationMode == 1 || creationMode == 2
+        NativeEngine.vectorFloodSelect(last.x, last.y, false)
+        NativeEngine.vectorCreateShape(fill, outline, inkOf(fillColor), inkOf(strokeColor), widthNorm())
+        refreshVectorSelection()
+        onCommit?.invoke()
+    }
+
+    private fun primitiveKind(): Int = when (tool) {
+        Tool.VECTOR_LINE -> 0
+        Tool.VECTOR_RECT -> 1
+        Tool.VECTOR_ELLIPSE -> 2
+        Tool.VECTOR_TRIANGLE -> 3
+        Tool.VECTOR_DIAMOND -> 4
+        else -> -1
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -122,24 +243,67 @@ class CanvasView @JvmOverloads constructor(
                     Tool.ERASER -> {
                         selectedIndex = NativeEngine.hitTest(x, y)
                         if (selectedIndex >= 0) NativeEngine.deleteSelected()
+                        else NativeEngine.vectorEraseAtMode(x, y, tolerance(), false)
+                        refreshVectorSelection()
                         onSelectionChanged?.invoke(selectedIndex)
                     }
                     Tool.LASSO -> {
                         selectedIndex = NativeEngine.hitTest(x, y)
                         onSelectionChanged?.invoke(selectedIndex)
                     }
-                    Tool.FILL -> { NativeEngine.fill(color); onCommit?.invoke() }
+                    Tool.FILL -> { NativeEngine.fill(ink()); onCommit?.invoke() }
                     Tool.TEXT -> { NativeEngine.addText(textValue, x, y, textSize, ink()); onCommit?.invoke() }
+                    Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
+                    Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> {
+                        vectorPreviewEnd = start
+                    }
+                    Tool.FREEHAND, Tool.BLOB_BRUSH -> draft = mutableListOf(start)
+                    Tool.INSERT_POINT -> {
+                        activeAnchor = NativeEngine.vectorInsertAnchor(
+                            x, y, vectorCurvature, true, tolerance()
+                        )
+                        activeVectorPath = NativeEngine.vectorSelectedPath()
+                        refreshVectorSelection()
+                    }
+                    Tool.CURVE -> {
+                        if (activeVectorPath < 0) {
+                            activeVectorPath = NativeEngine.vectorBeginPath(x, y, vectorCurvature,
+                                widthNorm(), autoFill, autoOutline, inkOf(fillColor), inkOf(strokeColor))
+                            activeAnchor = 0
+                        } else {
+                            activeAnchor = NativeEngine.vectorAppendPoint(x, y, 0f, 0f, 0f, 0f,
+                                vectorCurvature, widthNorm())
+                        }
+                        refreshVectorSelection()
+                    }
+                    Tool.SELECT_POINT, Tool.TRANSFORM_POINTS, Tool.CURVATURE -> {
+                        NativeEngine.vectorSelectAt(
+                            x, y, tolerance(), hasMeta(event, KeyEvent.META_SHIFT_ON),
+                            hasMeta(event, KeyEvent.META_CTRL_ON)
+                        )
+                        refreshVectorSelection()
+                    }
+                    Tool.ERASE_EDGE -> NativeEngine.vectorEraseAtMode(x, y, tolerance(), true)
+                    Tool.PAINT_BUCKET -> paintBucket(x, y, event)
                     else -> Unit
                 }
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (tool == Tool.LASSO && selectedIndex >= 0) {
-                    NativeEngine.moveSelected(x - last.x, y - last.y)
-                } else if (draft.isNotEmpty()) {
-                    draft.add(Pt(x, y))
+                when (tool) {
+                    Tool.LASSO -> if (selectedIndex >= 0) NativeEngine.moveSelected(x - last.x, y - last.y)
+                    Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
+                    Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> vectorPreviewEnd = Pt(x, y)
+                    Tool.BRUSH, Tool.SMUDGE, Tool.BLUR, Tool.FREEHAND, Tool.BLOB_BRUSH -> draft.add(Pt(x, y))
+                    Tool.INSERT_POINT, Tool.CURVE -> setPointHandles(activeVectorPath, activeAnchor,
+                        x - start.x, y - start.y)
+                    Tool.SELECT_POINT, Tool.TRANSFORM_POINTS -> NativeEngine.vectorMoveSelected(x - last.x, y - last.y)
+                    Tool.CURVATURE -> if (NativeEngine.vectorSelectedAnchor() >= 0)
+                        setPointHandles(NativeEngine.vectorSelectedPath(), NativeEngine.vectorSelectedAnchor(),
+                            x - start.x, y - start.y)
+                    Tool.ERASE_EDGE -> NativeEngine.vectorEraseAtMode(x, y, tolerance(), true)
+                    else -> Unit
                 }
                 last = Pt(x, y)
                 invalidate()
@@ -158,6 +322,40 @@ class CanvasView @JvmOverloads constructor(
                     Tool.LINE -> NativeEngine.addLine(start.x, start.y, x, y, ink(), widthNorm())
                     Tool.RECT -> NativeEngine.addRect(start.x, start.y, x, y, ink(), widthNorm(), false)
                     Tool.ELLIPSE -> NativeEngine.addEllipse(start.x, start.y, x, y, ink(), widthNorm(), false)
+                    Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
+                    Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> {
+                        val end = constrain(start, vectorPreviewEnd ?: Pt(x, y),
+                            hasMeta(event, KeyEvent.META_SHIFT_ON))
+                        val kind = primitiveKind()
+                        val fill = autoFill || creationMode == 0 || creationMode == 2
+                        val outline = autoOutline || creationMode == 1 || creationMode == 2
+                        NativeEngine.vectorAddPrimitive(kind, start.x, start.y, end.x, end.y,
+                            widthNorm(), fill, outline, inkOf(fillColor), inkOf(strokeColor))
+                        vectorPreviewEnd = null
+                        refreshVectorSelection()
+                        onCommit?.invoke()
+                    }
+                    Tool.FREEHAND -> {
+                        if (draft.size >= 2) {
+                            NativeEngine.vectorAddFreehand(draft.flatMap { listOf(it.x, it.y) }.toFloatArray(),
+                                simplifyValue, sharpCorners, autoFill, autoOutline,
+                                inkOf(fillColor), inkOf(strokeColor), widthNorm())
+                            draft.clear()
+                            refreshVectorSelection()
+                            onCommit?.invoke()
+                        }
+                    }
+                    Tool.BLOB_BRUSH -> {
+                        if (draft.size >= 2) {
+                            NativeEngine.vectorAddFreehand(draft.flatMap { listOf(it.x, it.y) }.toFloatArray(),
+                                simplifyValue, sharpCorners, true, false, ink(), ink(),
+                                widthNorm() * 6f)
+                            draft.clear()
+                            refreshVectorSelection()
+                            onCommit?.invoke()
+                        }
+                    }
+                    Tool.INSERT_POINT -> { activeAnchor = -1; refreshVectorSelection() }
                     else -> Unit
                 }
                 if (tool == Tool.LINE || tool == Tool.RECT || tool == Tool.ELLIPSE) onCommit?.invoke()
@@ -167,6 +365,83 @@ class CanvasView @JvmOverloads constructor(
             }
         }
         return true
+    }
+
+    fun finishVectorPath(closed: Boolean = false) {
+        if (activeVectorPath >= 0) NativeEngine.vectorFinishPath(closed)
+        activeVectorPath = -1
+        activeAnchor = -1
+        refreshVectorSelection()
+        onCommit?.invoke()
+        invalidate()
+    }
+
+    fun cancelVectorPath() {
+        if (activeVectorPath >= 0) NativeEngine.vectorCancelPath()
+        activeVectorPath = -1
+        activeAnchor = -1
+        refreshVectorSelection()
+        invalidate()
+    }
+
+    fun selectConnectedPoints() {
+        NativeEngine.vectorSelectConnected()
+        refreshVectorSelection(); invalidate()
+    }
+
+    fun hideSelectedPoints() {
+        NativeEngine.vectorHideSelected()
+        refreshVectorSelection(); invalidate()
+    }
+
+    fun showAllPoints() {
+        NativeEngine.vectorShowAll()
+        invalidate()
+    }
+
+    fun deleteSelectedPoints() {
+        NativeEngine.vectorDeleteSelectedAnchors()
+        refreshVectorSelection(); invalidate(); onCommit?.invoke()
+    }
+
+    fun splitSelectedSegment() {
+        val path = NativeEngine.vectorSelectedPath()
+        val segment = NativeEngine.vectorSelectedSegment()
+        if (path >= 0 && segment >= 0) NativeEngine.vectorSplitSegment(path, segment, 0.5f)
+        refreshVectorSelection(); invalidate(); onCommit?.invoke()
+    }
+
+    fun roundSelectedCorners(radius: Float) {
+        val path = NativeEngine.vectorSelectedPath()
+        if (path >= 0) NativeEngine.vectorRoundCorners(path, radius)
+        invalidate(); onCommit?.invoke()
+    }
+
+    fun mergeSelectedPaths() {
+        NativeEngine.vectorMergeSelected()
+        refreshVectorSelection(); invalidate(); onCommit?.invoke()
+    }
+
+    fun applySelectedStyle(fill: Boolean, outline: Boolean) {
+        val path = NativeEngine.vectorSelectedPath()
+        if (path >= 0) NativeEngine.vectorSetStyle(
+            path, inkOf(fillColor), inkOf(strokeColor), widthNorm(), fill, outline
+        )
+        invalidate(); onCommit?.invoke()
+    }
+
+    fun applySelectedPointWidth(width: Float) {
+        val path = NativeEngine.vectorSelectedPath()
+        val anchor = NativeEngine.vectorSelectedAnchor()
+        if (path >= 0 && anchor >= 0) NativeEngine.vectorSetPointWidth(path, anchor, width)
+        invalidate(); onCommit?.invoke()
+    }
+
+    fun applySelectedPointColor(value: Int) {
+        val path = NativeEngine.vectorSelectedPath()
+        val anchor = NativeEngine.vectorSelectedAnchor()
+        if (path >= 0 && anchor >= 0) NativeEngine.vectorSetPointColor(path, anchor, inkOf(value))
+        invalidate(); onCommit?.invoke()
     }
 
     fun undo() { NativeEngine.undo(); invalidate(); onCommit?.invoke() }
