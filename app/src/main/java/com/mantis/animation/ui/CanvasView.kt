@@ -8,6 +8,7 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import com.mantis.animation.nativebridge.NativeEngine
@@ -157,7 +158,8 @@ class CanvasView @JvmOverloads constructor(
             val dy = b.y - a.y
             val len = hypot(dx, dy)
             if (len < 1e-5f) return b
-            val angle = round(atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+            val quarter = (Math.PI / 4).toFloat()
+            val angle = round(atan2(dy, dx) / quarter) * quarter
             return Pt(a.x + cos(angle) * len, a.y + sin(angle) * len)
         }
         val dx = b.x - a.x
@@ -185,10 +187,12 @@ class CanvasView @JvmOverloads constructor(
         NativeEngine.vectorSetHandle(pathId, anchorId, 1, dx, dy)
     }
 
+    private fun hasMeta(event: MotionEvent, mask: Int) = (event.metaState and mask) == mask
+
     private fun paintBucket(x: Float, y: Float, event: MotionEvent) {
-        val ctrl = event.isCtrlPressed
-        val alt = event.isAltPressed
-        val shift = event.isShiftPressed
+        val ctrl = hasMeta(event, KeyEvent.META_CTRL_ON)
+        val alt = hasMeta(event, KeyEvent.META_ALT_ON)
+        val shift = hasMeta(event, KeyEvent.META_SHIFT_ON)
         val mode = when {
             ctrl && !alt && !shift -> 0
             alt && !ctrl && !shift -> 1
@@ -274,7 +278,8 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.SELECT_POINT, Tool.TRANSFORM_POINTS, Tool.CURVATURE -> {
                         NativeEngine.vectorSelectAt(
-                            x, y, tolerance(), event.isShiftPressed, event.isCtrlPressed
+                            x, y, tolerance(), hasMeta(event, KeyEvent.META_SHIFT_ON),
+                            hasMeta(event, KeyEvent.META_CTRL_ON)
                         )
                         refreshVectorSelection()
                     }
@@ -319,7 +324,8 @@ class CanvasView @JvmOverloads constructor(
                     Tool.ELLIPSE -> NativeEngine.addEllipse(start.x, start.y, x, y, ink(), widthNorm(), false)
                     Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
                     Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> {
-                        val end = constrain(start, vectorPreviewEnd ?: Pt(x, y), event.isShiftPressed)
+                        val end = constrain(start, vectorPreviewEnd ?: Pt(x, y),
+                            hasMeta(event, KeyEvent.META_SHIFT_ON))
                         val kind = primitiveKind()
                         val fill = autoFill || creationMode == 0 || creationMode == 2
                         val outline = autoOutline || creationMode == 1 || creationMode == 2
