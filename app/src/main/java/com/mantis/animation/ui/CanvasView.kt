@@ -378,14 +378,7 @@ class CanvasView @JvmOverloads constructor(
                         onSelectionChanged?.invoke(selectedIndex)
                     }
                     Tool.FILL -> { NativeEngine.fill(ink()); onCommit?.invoke() }
-                    Tool.TEXT -> {
-                // Create a vector path anchor for text position
-                canvas.textValue = textValue
-                NativeEngine.vectorBeginPath(x, y, 1, textSize, true, true, ink(), ink())
-                NativeEngine.vectorAppendPoint(x, y, 0f, 0f, 0f, 0f, 1, textSize)
-                NativeEngine.vectorFinishPath(false)
-                onCommit?.invoke()
-            }
+                    Tool.TEXT -> { NativeEngine.addText(textValue, x, y, textSize, ink()); onCommit?.invoke() }
                     Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
                     Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> {
                         vectorPreviewEnd = start

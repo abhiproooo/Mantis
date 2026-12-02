@@ -221,12 +221,12 @@ class EditorActivity : Activity() {
             setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 6), 0, 0)
             gravity = Gravity.CENTER_VERTICAL
         }
-        actions.addView(iconLabel("Undo", IconButton.Icon.UNDO) { canvas.undo() })
-        actions.addView(iconLabel("Redo", IconButton.Icon.REDO) { toast("Redo is not implemented yet") })
-        actions.addView(iconLabel("Copy", IconButton.Icon.COPY) { canvas.copySelected(); toast("Copied") })
-        actions.addView(iconLabel("Paste", IconButton.Icon.PASTE) { canvas.pasteSelected() })
-        actions.addView(iconLabel("Image/Video", IconButton.Icon.IMAGE) { toast("Media import arrives in a later phase") })
-        actions.addView(iconLabel("Select", IconButton.Icon.SELECT) { selectTool(CanvasView.Tool.LASSO) })
+        actions.addView(icon(IconButton.Icon.UNDO) { canvas.undo() })
+        actions.addView(icon(IconButton.Icon.REDO) { toast("Redo is not implemented yet") })
+        actions.addView(icon(IconButton.Icon.COPY) { canvas.copySelected(); toast("Copied") })
+        actions.addView(icon(IconButton.Icon.PASTE) { canvas.pasteSelected() })
+        actions.addView(icon(IconButton.Icon.IMAGE) { toast("Media import arrives in a later phase") })
+        actions.addView(icon(IconButton.Icon.SELECT) { selectTool(CanvasView.Tool.LASSO) })
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
 
         setContentView(root)
