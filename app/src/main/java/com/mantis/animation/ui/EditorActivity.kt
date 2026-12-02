@@ -34,9 +34,6 @@ class EditorActivity : Activity() {
     private lateinit var frameRow: LinearLayout
     private lateinit var layerRow: LinearLayout
     private lateinit var audioRow: LinearLayout
-    private lateinit var toolBar: LinearLayout
-    private lateinit var shapeTray: HorizontalScrollView
-    private lateinit var shapeAddButton: IconButton
     private lateinit var timeView: TextView
     private lateinit var playIcon: IconButton
     private var name: String = "Untitled"
@@ -44,7 +41,6 @@ class EditorActivity : Activity() {
     private var playing = false
     private val handler = Handler(Looper.getMainLooper())
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
-    private val shapeButtons = mutableMapOf<CanvasView.Tool, IconButton>()
     private val brushNames = arrayOf(
         "Pen", "Pen (Soft)", "Pen (Choppy)", "Sketch", "Airbrush", "Crayon", "Pencil",
         "Pencil H", "Pencil HB", "Pencil B", "Brush", "Highlighter", "Ink", "Marker",
@@ -89,98 +85,64 @@ class EditorActivity : Activity() {
             onCommit = { renderTimeline(); renderTracks() }
         }
 
-        // One horizontal draw toolbar. Icon-only, grouped, no vertical dock and
-        // no text labels under the tools.
-        val top = Ui.row(this).apply {
+        // Draw toolbar: horizontal grid, 6 icon-only tools per row, matching the
+        // Moho Draw section. Close on the left, OPTIONS/MORE on the right.
+        val topBar = Ui.column(this).apply {
             setBackgroundColor(Color.parseColor("#FF1A1A1A"))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 56))
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        top.addView(icon(IconButton.Icon.CLOSE) { finish() })
 
-        toolBar = Ui.row(this).apply {
+        // Row 1: draw tools from the Moho Draw section (6 per row).
+        val row1 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
-        top.addView(HorizontalScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        row1.addView(icon(IconButton.Icon.CLOSE) { finish() })
+        listOf(
+            CanvasView.Tool.BRUSH to IconButton.Icon.BRUSH,
+            CanvasView.Tool.ERASER to IconButton.Icon.ERASER,
+            CanvasView.Tool.LASSO to IconButton.Icon.LASSO,
+            CanvasView.Tool.TEXT to IconButton.Icon.TEXT,
+            CanvasView.Tool.CURVE to IconButton.Icon.CURVE,
+            CanvasView.Tool.INSERT_POINT to IconButton.Icon.POINT_ADD
+        ).forEach { (tool, ic) ->
+            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            toolButtons[tool] = b
+            row1.addView(b)
+        }
+        row1.addView(icon(IconButton.Icon.OPTIONS) { showToolOptions() })
+        row1.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
+        topBar.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
-            addView(toolBar)
+            addView(row1)
         })
 
-        fun divider() {
-            toolBar.addView(View(this).apply {
-                setBackgroundColor(Color.parseColor("#33FFFFFF"))
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 1),
-                    Ui.dp(this@EditorActivity, 24)).apply {
-                    setMargins(Ui.dp(this@EditorActivity, 4), 0, Ui.dp(this@EditorActivity, 4), 0)
-                }
-            })
-        }
-
-        fun tool(t: CanvasView.Tool) {
-            val b = icon(toolIcon(t), t == canvas.tool) { selectTool(t) }
-            toolButtons[t] = b
-            toolBar.addView(b)
-        }
-
-        // Draw
-        tool(CanvasView.Tool.BRUSH)
-        tool(CanvasView.Tool.ERASER)
-        tool(CanvasView.Tool.FREEHAND)
-        tool(CanvasView.Tool.BLOB_BRUSH)
-        divider()
-        // Shape button expands into the five vector primitives; the buttons that
-        // follow edit existing vector data.
-        shapeAddButton = icon(IconButton.Icon.SHAPE_ADD) { toggleShapeTray() }
-        toolBar.addView(shapeAddButton)
-        tool(CanvasView.Tool.INSERT_POINT)
-        tool(CanvasView.Tool.CURVE)
-        tool(CanvasView.Tool.SELECT_POINT)
-        tool(CanvasView.Tool.TRANSFORM_POINTS)
-        tool(CanvasView.Tool.CURVATURE)
-        tool(CanvasView.Tool.ERASE_EDGE)
-        divider()
-        // Paint
-        tool(CanvasView.Tool.FILL)
-        tool(CanvasView.Tool.PAINT_BUCKET)
-        divider()
-        // Text and selection
-        tool(CanvasView.Tool.TEXT)
-        tool(CanvasView.Tool.LASSO)
-
-        top.addView(icon(IconButton.Icon.OPTIONS) { showToolOptions() })
-        top.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
-        root.addView(top)
-
-        // Shape chooser, revealed by the shape button.
-        shapeTray = HorizontalScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 52))
-            setBackgroundColor(Color.parseColor("#FF1A1A1A"))
-            isHorizontalScrollBarEnabled = false
-            visibility = View.GONE
-        }
-        val shapeBar = Ui.row(this).apply {
+        // Row 2: vector shape tools (6 per row).
+        val row2 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(this@EditorActivity, 12), 0, Ui.dp(this@EditorActivity, 12), 0)
+            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         listOf(
             CanvasView.Tool.VECTOR_LINE to IconButton.Icon.SHAPE_LINE,
             CanvasView.Tool.VECTOR_RECT to IconButton.Icon.SHAPE_RECT,
             CanvasView.Tool.VECTOR_ELLIPSE to IconButton.Icon.SHAPE_ELLIPSE,
             CanvasView.Tool.VECTOR_TRIANGLE to IconButton.Icon.SHAPE_TRIANGLE,
-            CanvasView.Tool.VECTOR_DIAMOND to IconButton.Icon.SHAPE_DIAMOND
-        ).forEach { (t, ic) ->
-            val b = icon(ic, t == canvas.tool) { selectTool(t) }
-            shapeButtons[t] = b
-            shapeBar.addView(b)
+            CanvasView.Tool.VECTOR_DIAMOND to IconButton.Icon.SHAPE_DIAMOND,
+            CanvasView.Tool.FREEHAND to IconButton.Icon.FREEHAND
+        ).forEach { (tool, ic) ->
+            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            toolButtons[tool] = b
+            row2.addView(b)
         }
-        shapeTray.addView(shapeBar)
-        root.addView(shapeTray)
+        topBar.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(row2)
+        })
+
+        root.addView(topBar)
 
         val stage = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -268,32 +230,9 @@ class EditorActivity : Activity() {
         else -> IconButton.Icon.SELECT
     }
 
-    private fun isShapeTool(tool: CanvasView.Tool): Boolean = tool == CanvasView.Tool.VECTOR_LINE ||
-        tool == CanvasView.Tool.VECTOR_RECT || tool == CanvasView.Tool.VECTOR_ELLIPSE ||
-        tool == CanvasView.Tool.VECTOR_TRIANGLE || tool == CanvasView.Tool.VECTOR_DIAMOND
-
-    private fun toggleShapeTray() {
-        val show = shapeTray.visibility != View.VISIBLE
-        shapeTray.visibility = if (show) View.VISIBLE else View.GONE
-        if (show || !isShapeTool(canvas.tool)) shapeAddButton.icon = IconButton.Icon.SHAPE_ADD
-        else shapeAddButton.icon = toolIcon(canvas.tool)
-        shapeAddButton.active = show || isShapeTool(canvas.tool)
-        shapeAddButton.invalidate()
-    }
-
     private fun selectTool(tool: CanvasView.Tool) {
         canvas.tool = tool
         toolButtons.forEach { (t, b) -> b.active = (t == tool) }
-        shapeButtons.forEach { (t, b) -> b.active = (t == tool) }
-        if (isShapeTool(tool)) {
-            shapeAddButton.icon = toolIcon(tool)
-            shapeAddButton.active = true
-            shapeTray.visibility = View.GONE
-        } else {
-            shapeAddButton.icon = IconButton.Icon.SHAPE_ADD
-            shapeAddButton.active = shapeTray.visibility == View.VISIBLE
-        }
-        shapeAddButton.invalidate()
     }
 
     private fun showToolOptions() {
