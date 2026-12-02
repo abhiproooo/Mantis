@@ -3,16 +3,47 @@
 #include <android/log.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 
 struct Pt { float x; float y; };
+struct V2 { float x = 0.0f; float y = 0.0f; };
+
+struct Anchor {
+    V2 pos;
+    V2 inHandle;    // relative to pos; points backward along the curve
+    V2 outHandle;   // relative to pos; points forward along the curve
+    int curvature = 0; // 0 = peak/sharp, 1 = smooth
+    float width = 0.005f;
+    bool selected = false;
+    bool hidden = false; // LK_SelectPoints fHidden / Shy group
+    int color = 0;       // point.fColor override; 0 = inherit path stroke
+};
+
+struct Segment {
+    bool on = true; // Moho curve:SetSegmentOn(segID, false) hides an edge
+};
+
+struct Path {
+    std::vector<Anchor> anchors;
+    std::vector<Segment> segments;
+    bool closed = false;
+    bool hasFill = false;
+    bool hasOutline = true;
+    int fillColor = 0xFF000000;
+    int strokeColor = 0xFF000000;
+    float strokeWidth = 0.005f;
+    bool selected = false;
+};
 
 struct Shape {
     int type = 0;              // 0 stroke, 1 line, 2 rect, 3 ellipse, 4 text, 5 fill
@@ -25,7 +56,8 @@ struct Shape {
 };
 
 struct Frame {
-    std::vector<Shape> shapes;
+    std::vector<Shape> shapes; // legacy raster/frame shapes, kept for old projects
+    std::vector<Path> paths;   // new Moho-style vector paths
     long durationMs = 83;
 };
 
@@ -38,11 +70,19 @@ struct Project {
     int current = 0;
     int selected = -1;
     std::vector<Shape> clipboard;
+    std::vector<Path> pathClipboard;
     bool ruler = false;
     int background = 0xFFFFFFFF;
+    int activePath = -1;       // path currently being drawn
+    int selectedPath = -1;
+    int selectedAnchor = -1;
+    int selectedSegment = -1;
+    bool showHandles = false;
 };
 
 Project g;
+
+Frame& currentFrame();
 
 float distanceToSegment(const Pt& p, const Pt& a, const Pt& b) {
     float dx = b.x - a.x;
@@ -69,17 +109,130 @@ void simplifyRdp(const std::vector<Pt>& pts, int first, int last, float eps,
     }
 }
 
-std::vector<Pt> simplify(const std::vector<Pt>& pts) {
+std::vector<Pt> simplifyWithEpsilon(const std::vector<Pt>& pts, float eps) {
     if (pts.size() < 3) return pts;
     std::vector<int> keep;
     keep.push_back(0);
-    simplifyRdp(pts, 0, static_cast<int>(pts.size()) - 1, 0.003f, keep);
+    simplifyRdp(pts, 0, static_cast<int>(pts.size()) - 1, eps, keep);
     keep.push_back(static_cast<int>(pts.size()) - 1);
     std::sort(keep.begin(), keep.end());
     keep.erase(std::unique(keep.begin(), keep.end()), keep.end());
     std::vector<Pt> out;
     for (int i : keep) out.push_back(pts[i]);
     return out;
+}
+
+std::vector<Pt> simplify(const std::vector<Pt>& pts) {
+    return simplifyWithEpsilon(pts, 0.003f);
+}
+
+V2 v2(float x, float y) { return V2{x, y}; }
+V2 operator+(const V2& a, const V2& b) { return v2(a.x + b.x, a.y + b.y); }
+V2 operator-(const V2& a, const V2& b) { return v2(a.x - b.x, a.y - b.y); }
+V2 operator*(const V2& a, float s) { return v2(a.x * s, a.y * s); }
+float length(const V2& a) { return std::hypot(a.x, a.y); }
+
+V2 normalized(const V2& a) {
+    float n = length(a);
+    return n > 1e-8f ? a * (1.0f / n) : v2(1.0f, 0.0f);
+}
+
+V2 lerpV2(const V2& a, const V2& b, float t) {
+    return v2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+}
+
+float distanceV2(const V2& a, const V2& b) { return length(a - b); }
+
+float distanceToSegmentV2(const V2& p, const V2& a, const V2& b, float& tOut) {
+    V2 ab = b - a;
+    float denom = ab.x * ab.x + ab.y * ab.y;
+    float t = denom > 1e-10f ? ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / denom : 0.0f;
+    t = std::max(0.0f, std::min(1.0f, t));
+    tOut = t;
+    return distanceV2(p, a + ab * t);
+}
+
+V2 cubicPoint(const V2& p0, const V2& p1, const V2& p2, const V2& p3, float t) {
+    float u = 1.0f - t;
+    float a = u * u * u, b = 3.0f * u * u * t, c = 3.0f * u * t * t, d = t * t * t;
+    return v2(p0.x * a + p1.x * b + p2.x * c + p3.x * d,
+              p0.y * a + p1.y * b + p2.y * c + p3.y * d);
+}
+
+V2 segmentStartHandle(const Anchor& a) { return a.pos + a.outHandle; }
+V2 segmentEndHandle(const Anchor& a) { return a.pos + a.inHandle; }
+
+int segmentCount(const Path& p) {
+    if (p.anchors.size() < 2) return 0;
+    return p.closed ? static_cast<int>(p.anchors.size()) : static_cast<int>(p.anchors.size()) - 1;
+}
+
+void rebuildSegments(Path& p) {
+    int count = segmentCount(p);
+    if (static_cast<int>(p.segments.size()) < count) p.segments.resize(count);
+    if (p.segments.size() > static_cast<size_t>(count)) p.segments.resize(count);
+}
+
+void clearVectorSelection(Frame& f) {
+    for (Path& p : f.paths) {
+        p.selected = false;
+        for (Anchor& a : p.anchors) a.selected = false;
+    }
+    g.selectedPath = -1;
+    g.selectedAnchor = -1;
+    g.selectedSegment = -1;
+}
+
+void correctAnchorHandles(Anchor& a, bool smooth) {
+    if (!smooth) return;
+    float li = length(a.inHandle), lo = length(a.outHandle);
+    float half = (li + lo) * 0.5f;
+    V2 dir;
+    if (li + lo > 1e-8f) dir = normalized(a.outHandle - a.inHandle);
+    else dir = v2(1.0f, 0.0f);
+    a.inHandle = dir * -half;
+    a.outHandle = dir * half;
+}
+
+Path* activePathPtr() {
+    Frame& f = currentFrame();
+    if (g.activePath < 0 || g.activePath >= static_cast<int>(f.paths.size())) return nullptr;
+    return &f.paths[g.activePath];
+}
+
+std::vector<V2> samplePath(const Path& p, int stepsPerSegment = 16) {
+    std::vector<V2> out;
+    int count = segmentCount(p);
+    if (count <= 0) return out;
+    out.reserve(static_cast<size_t>(count) * stepsPerSegment + 1);
+    for (int i = 0; i < count; ++i) {
+        int j = (i + 1) % static_cast<int>(p.anchors.size());
+        const Anchor& a = p.anchors[i];
+        const Anchor& b = p.anchors[j];
+        if (!p.closed && i == count - 1) break;
+        if (i < static_cast<int>(p.segments.size()) && !p.segments[i].on) continue;
+        if (a.hidden || b.hidden) continue;
+        V2 p0 = a.pos, p1 = segmentStartHandle(a), p2 = segmentEndHandle(b), p3 = b.pos;
+        for (int s = 0; s <= stepsPerSegment; ++s) {
+            if (i > 0 && s == 0) continue;
+            float t = static_cast<float>(s) / stepsPerSegment;
+            out.push_back(cubicPoint(p0, p1, p2, p3, t));
+        }
+    }
+    return out;
+}
+
+V2 selectionCenter(const Frame& f) {
+    int count = 0;
+    V2 sum;
+    for (const Path& p : f.paths) {
+        if (p.selected) {
+            for (const Anchor& a : p.anchors) if (!a.hidden) { sum = sum + a.pos; ++count; }
+        } else {
+            for (const Anchor& a : p.anchors) if (a.selected && !a.hidden) { sum = sum + a.pos; ++count; }
+        }
+    }
+    return count > 0 ? sum * (1.0f / static_cast<float>(count)) : v2(0.5f, 0.5f);
 }
 
 std::vector<std::string> split(const std::string& s, char delim) {
@@ -95,7 +248,7 @@ std::vector<std::string> split(const std::string& s, char delim) {
 
 std::string sanitize(const std::string& s) {
     std::string out;
-    for (char c : s) out.push_back((c == ';' || c == '|') ? '_' : c);
+    for (char c : s) out.push_back((c == ';' || c == '|' || c == ',' || c == '/') ? '_' : c);
     if (out.empty()) out = "Untitled";
     return out;
 }
@@ -221,6 +374,85 @@ void drawShape(uint32_t* px, int w, int h, const Shape& s) {
     }
 }
 
+void fillPolygon(uint32_t* px, int w, int h, const std::vector<V2>& pts, uint32_t color) {
+    if (pts.size() < 3) return;
+    float minY = pts[0].y, maxY = pts[0].y;
+    for (const V2& p : pts) { minY = std::min(minY, p.y); maxY = std::max(maxY, p.y); }
+    int y0 = std::max(0, static_cast<int>(std::floor(minY * h)));
+    int y1 = std::min(h - 1, static_cast<int>(std::ceil(maxY * h)));
+    for (int y = y0; y <= y1; ++y) {
+        float sy = (static_cast<float>(y) + 0.5f) / h;
+        std::vector<float> xs;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const V2& a = pts[i];
+            const V2& b = pts[(i + 1) % pts.size()];
+            bool crosses = (a.y <= sy && b.y > sy) || (b.y <= sy && a.y > sy);
+            if (!crosses) continue;
+            float t = (sy - a.y) / (b.y - a.y);
+            xs.push_back(a.x + (b.x - a.x) * t);
+        }
+        std::sort(xs.begin(), xs.end());
+        for (size_t i = 0; i + 1 < xs.size(); i += 2) {
+            int xa = std::max(0, static_cast<int>(std::floor(xs[i] * w)));
+            int xb = std::min(w - 1, static_cast<int>(std::ceil(xs[i + 1] * w)));
+            for (int x = xa; x <= xb; ++x) blend(&px[static_cast<size_t>(y * w + x)], color);
+        }
+    }
+}
+
+void drawSampledOutline(uint32_t* px, int w, int h, const std::vector<V2>& pts,
+                        uint32_t color, float thickness, bool closed) {
+    for (size_t i = 1; i < pts.size(); ++i)
+        drawLine(px, w, h, pts[i - 1].x * w, pts[i - 1].y * h, pts[i].x * w, pts[i].y * h,
+                 color, thickness);
+    if (closed && pts.size() > 2)
+        drawLine(px, w, h, pts.back().x * w, pts.back().y * h, pts[0].x * w, pts[0].y * h,
+                 color, thickness);
+}
+
+void drawVectorPath(uint32_t* px, int w, int h, const Path& p) {
+    if (p.anchors.empty()) return;
+    if (p.hasFill && p.closed) {
+        std::vector<V2> pts = samplePath(p);
+        if (!pts.empty()) fillPolygon(px, w, h, pts, static_cast<uint32_t>(p.fillColor));
+    }
+    if (!p.hasOutline) return;
+    int count = segmentCount(p);
+    for (int i = 0; i < count; ++i) {
+        if (i < static_cast<int>(p.segments.size()) && !p.segments[i].on) continue;
+        int j = (i + 1) % static_cast<int>(p.anchors.size());
+        const Anchor& a = p.anchors[i];
+        const Anchor& b = p.anchors[j];
+        if (a.hidden || b.hidden) continue;
+        V2 p0 = a.pos, p1 = segmentStartHandle(a), p2 = segmentEndHandle(b), p3 = b.pos;
+        std::vector<V2> pts;
+        pts.reserve(17);
+        for (int s = 0; s <= 16; ++s) pts.push_back(cubicPoint(p0, p1, p2, p3, static_cast<float>(s) / 16.0f));
+        uint32_t color = a.color ? static_cast<uint32_t>(a.color) : static_cast<uint32_t>(p.strokeColor);
+        float thickness = std::max(1.0f, (a.width > 0.0f ? a.width : p.strokeWidth) * w);
+        drawSampledOutline(px, w, h, pts, color, thickness, false);
+    }
+}
+
+void drawVectorOverlay(uint32_t* px, int w, int h, const Frame& f) {
+    if (!g.showHandles) return;
+    for (const Path& p : f.paths) {
+        for (size_t i = 0; i < p.anchors.size(); ++i) {
+            const Anchor& a = p.anchors[i];
+            if (a.hidden) continue;
+            uint32_t anchorColor = a.selected ? 0xFFFF4081u : 0xFF00E5FFu;
+            drawDisc(px, w, h, a.pos.x * w, a.pos.y * h, a.selected ? 4.0f : 3.0f, anchorColor);
+            if (!a.selected && !p.selected) continue;
+            V2 in = a.pos + a.inHandle;
+            V2 out = a.pos + a.outHandle;
+            drawLine(px, w, h, in.x * w, in.y * h, a.pos.x * w, a.pos.y * h, 0xFF8BC34Au, 1.0f);
+            drawLine(px, w, h, a.pos.x * w, a.pos.y * h, out.x * w, out.y * h, 0xFF8BC34Au, 1.0f);
+            drawDisc(px, w, h, in.x * w, in.y * h, 2.0f, 0xFFFFEB3Bu);
+            drawDisc(px, w, h, out.x * w, out.y * h, 2.0f, 0xFFFFEB3Bu);
+        }
+    }
+}
+
 std::string hexColor(int color) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "#%06X", color & 0x00FFFFFF);
@@ -261,18 +493,112 @@ std::string shapeSvg(const Shape& s, int w, int h) {
     return o.str();
 }
 
+std::string pathSvg(const Path& p, int w, int h) {
+    std::ostringstream d;
+    bool move = true;
+    int count = segmentCount(p);
+    for (int i = 0; i < count; ++i) {
+        int j = (i + 1) % static_cast<int>(p.anchors.size());
+        if (i < static_cast<int>(p.segments.size()) && !p.segments[i].on) { move = true; continue; }
+        const Anchor& a = p.anchors[i];
+        const Anchor& b = p.anchors[j];
+        if (move) {
+            d << "M " << a.pos.x * w << " " << a.pos.y * h << " ";
+            move = false;
+        }
+        V2 c1 = segmentStartHandle(a);
+        V2 c2 = segmentEndHandle(b);
+        if (length(a.outHandle) < 1e-6f && length(b.inHandle) < 1e-6f) {
+            d << "L " << b.pos.x * w << " " << b.pos.y * h << " ";
+        } else {
+            d << "C " << c1.x * w << " " << c1.y * h << " " << c2.x * w << " " << c2.y * h
+              << " " << b.pos.x * w << " " << b.pos.y * h << " ";
+        }
+    }
+    if (p.closed && !move) d << "Z";
+    std::ostringstream o;
+    o << "<path d=\"" << d.str() << "\" fill=\""
+      << (p.hasFill ? hexColor(p.fillColor) : "none") << "\" stroke=\""
+      << (p.hasOutline ? hexColor(p.strokeColor) : "none") << "\" stroke-width=\""
+      << std::max(1.0f, p.strokeWidth * w) << "\"/>";
+    return o.str();
+}
+
 std::string frameSvg(const Frame& frame) {
     std::ostringstream o;
     o << "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " << g.width << " " << g.height
       << "\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>";
     for (const Shape& s : frame.shapes) o << shapeSvg(s, g.width, g.height);
+    for (const Path& p : frame.paths) o << pathSvg(p, g.width, g.height);
     o << "</svg>";
     return o.str();
 }
 
+std::string serializePath(const Path& p) {
+    std::ostringstream o;
+    o << "V" << (p.closed ? 1 : 0) << "|" << (p.hasFill ? 1 : 0) << "|" << (p.hasOutline ? 1 : 0)
+      << "|" << p.fillColor << "|" << p.strokeColor << "|" << p.strokeWidth << "|"
+      << p.anchors.size() << "|" << p.segments.size();
+    for (const Anchor& a : p.anchors) {
+        o << "/A" << a.pos.x << "," << a.pos.y << "," << a.inHandle.x << "," << a.inHandle.y
+          << "," << a.outHandle.x << "," << a.outHandle.y << "," << a.curvature << ","
+          << a.width << "," << (a.selected ? 1 : 0) << "," << (a.hidden ? 1 : 0)
+          << "," << a.color;
+    }
+    o << "/S";
+    for (size_t i = 0; i < p.segments.size(); ++i) o << (i ? "," : "") << (p.segments[i].on ? 1 : 0);
+    return o.str();
+}
+
+bool parsePathToken(const std::string& token, Path& p) {
+    if (token.empty() || token[0] != 'V') return false;
+    std::vector<std::string> pieces = split(token.substr(1), '/');
+    if (pieces.empty()) return false;
+    std::vector<std::string> head = split(pieces[0], '|');
+    if (head.size() < 8) return false;
+    p.closed = std::atoi(head[0].c_str()) != 0;
+    p.hasFill = std::atoi(head[1].c_str()) != 0;
+    p.hasOutline = std::atoi(head[2].c_str()) != 0;
+    p.fillColor = std::atoi(head[3].c_str());
+    p.strokeColor = std::atoi(head[4].c_str());
+    p.strokeWidth = static_cast<float>(std::atof(head[5].c_str()));
+    int anchorCount = std::atoi(head[6].c_str());
+    int segmentCountValue = std::atoi(head[7].c_str());
+    for (size_t i = 1; i < pieces.size(); ++i) {
+        if (pieces[i].size() < 2 || pieces[i][0] == 'S') {
+            if (pieces[i].size() >= 2 && pieces[i][0] == 'S') {
+                std::vector<std::string> flags = split(pieces[i].substr(1), ',');
+                for (int k = 0; k < segmentCountValue && k < static_cast<int>(flags.size()); ++k) {
+                    Segment seg;
+                    seg.on = std::atoi(flags[k].c_str()) != 0;
+                    p.segments.push_back(seg);
+                }
+            }
+            continue;
+        }
+        if (pieces[i][0] != 'A') continue;
+        std::vector<std::string> a = split(pieces[i].substr(1), ',');
+        if (a.size() < 9) continue;
+        Anchor anchor;
+        anchor.pos = v2(static_cast<float>(std::atof(a[0].c_str())), static_cast<float>(std::atof(a[1].c_str())));
+        anchor.inHandle = v2(static_cast<float>(std::atof(a[2].c_str())), static_cast<float>(std::atof(a[3].c_str())));
+        anchor.outHandle = v2(static_cast<float>(std::atof(a[4].c_str())), static_cast<float>(std::atof(a[5].c_str())));
+        anchor.curvature = std::atoi(a[6].c_str());
+        anchor.width = static_cast<float>(std::atof(a[7].c_str()));
+        anchor.selected = std::atoi(a[8].c_str()) != 0;
+        anchor.hidden = a.size() > 9 && std::atoi(a[9].c_str()) != 0;
+        anchor.color = a.size() > 10 ? std::atoi(a[10].c_str()) : 0;
+        p.anchors.push_back(anchor);
+    }
+    if (static_cast<int>(p.anchors.size()) < anchorCount) return false;
+    rebuildSegments(p);
+    return true;
+}
+
 std::string serialize() {
     std::ostringstream o;
-    o << "MANTIS1;" << sanitize(g.name) << ";" << g.width << ";" << g.height << ";" << g.fps << ";F" << g.frames.size() << ";";
+    o << "MANTIS2;" << sanitize(g.name) << ";" << g.width << ";" << g.height << ";" << g.fps
+      << ";F" << g.frames.size() << ";";
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -282,13 +608,16 @@ std::string serialize() {
             if (s.type == 4) o << "," << sanitize(s.text);
             o << ";";
         }
+        o << "P" << f.paths.size() << ";";
+        for (const Path& p : f.paths) o << serializePath(p) << ";";
     }
     return o.str();
 }
 
 void load(const std::string& data) {
     std::vector<std::string> t = split(data, ';');
-    if (t.size() < 6 || t[0] != "MANTIS1") return;
+    if (t.size() < 6 || (t[0] != "MANTIS1" && t[0] != "MANTIS2")) return;
+    bool hasPaths = t[0] == "MANTIS2";
     Project next;
     next.name = t[1];
     next.width = std::atoi(t[2].c_str());
@@ -322,10 +651,324 @@ void load(const std::string& data) {
             if (s.type == 4 && p.size() > 5 + static_cast<size_t>(n) * 2) s.text = p[5 + n * 2];
             f.shapes.push_back(s);
         }
+        if (hasPaths && index < t.size() && t[index].size() > 1 && t[index][0] == 'P') {
+            int pathCount = std::atoi(t[index].substr(1).c_str());
+            ++index;
+            for (int pi = 0; pi < pathCount && index < t.size(); ++pi, ++index) {
+                Path path;
+                if (parsePathToken(t[index], path)) f.paths.push_back(path);
+            }
+        }
         next.frames.push_back(f);
     }
     if (next.frames.empty()) next.frames.push_back(Frame());
     g = next;
+    g.activePath = -1;
+    g.selectedPath = -1;
+    g.selectedAnchor = -1;
+    g.selectedSegment = -1;
+}
+
+Path makePrimitivePath(int kind, float x1, float y1, float x2, float y2,
+                       float width, bool fill, bool outline, int fillColor, int strokeColor) {
+    Path p;
+    p.strokeWidth = width;
+    p.hasFill = fill;
+    p.hasOutline = outline;
+    p.fillColor = fillColor;
+    p.strokeColor = strokeColor;
+    auto add = [&](float x, float y, int curvature = 0) {
+        Anchor a;
+        a.pos = v2(x, y);
+        a.curvature = curvature;
+        a.width = width;
+        p.anchors.push_back(a);
+    };
+    float left = std::min(x1, x2), right = std::max(x1, x2);
+    float top = std::min(y1, y2), bottom = std::max(y1, y2);
+    if (kind == 0) { // line
+        p.closed = false;
+        p.hasFill = false;
+        add(x1, y1); add(x2, y2);
+    } else if (kind == 1) { // rectangle
+        p.closed = true;
+        add(left, top); add(right, top); add(right, bottom); add(left, bottom);
+    } else if (kind == 2) { // ellipse, four cubic anchors
+        constexpr float k = 0.55228475f;
+        float cx = (left + right) * 0.5f, cy = (top + bottom) * 0.5f;
+        float rx = (right - left) * 0.5f, ry = (bottom - top) * 0.5f;
+        add(cx + rx, cy, 1); add(cx, cy + ry, 1);
+        add(cx - rx, cy, 1); add(cx, cy - ry, 1);
+        p.anchors[0].inHandle = v2(0.0f, -k * ry);
+        p.anchors[0].outHandle = v2(0.0f, k * ry);
+        p.anchors[1].inHandle = v2(k * rx, 0.0f);
+        p.anchors[1].outHandle = v2(-k * rx, 0.0f);
+        p.anchors[2].inHandle = v2(0.0f, k * ry);
+        p.anchors[2].outHandle = v2(0.0f, -k * ry);
+        p.anchors[3].inHandle = v2(-k * rx, 0.0f);
+        p.anchors[3].outHandle = v2(k * rx, 0.0f);
+        p.closed = true;
+    } else if (kind == 3) { // triangle
+        p.closed = true;
+        add((x1 + x2) * 0.5f, y1); add(x2, y2); add(x1, y2);
+    } else if (kind == 4) { // diamond
+        p.closed = true;
+        add((x1 + x2) * 0.5f, y1); add(x2, (y1 + y2) * 0.5f);
+        add((x1 + x2) * 0.5f, y2); add(x1, (y1 + y2) * 0.5f);
+    }
+    rebuildSegments(p);
+    return p;
+}
+
+Path pathFromPolyline(const std::vector<V2>& raw, int simplifyValue, bool sharpCorners,
+                      bool fill, bool outline, int fillColor, int strokeColor, float width) {
+    float epsilon = 0.0002f + static_cast<float>(std::max(0, std::min(100, simplifyValue))) * 0.00012f;
+    std::vector<Pt> legacy;
+    for (const V2& p : raw) legacy.push_back(Pt{p.x, p.y});
+    std::vector<Pt> reduced = simplifyWithEpsilon(legacy, epsilon);
+    Path p;
+    p.hasFill = fill;
+    p.hasOutline = outline;
+    p.fillColor = fillColor;
+    p.strokeColor = strokeColor;
+    p.strokeWidth = width;
+    p.closed = false;
+    for (const Pt& pt : reduced) {
+        Anchor a;
+        a.pos = v2(pt.x, pt.y);
+        a.width = width;
+        p.anchors.push_back(a);
+    }
+    for (size_t i = 1; i + 1 < p.anchors.size(); ++i) {
+        V2 prev = p.anchors[i - 1].pos;
+        V2 cur = p.anchors[i].pos;
+        V2 next = p.anchors[i + 1].pos;
+        V2 incoming = cur - prev;
+        V2 outgoing = next - cur;
+        float turn = std::abs(incoming.x * outgoing.y - incoming.y * outgoing.x);
+        float denom = length(incoming) * length(outgoing);
+        bool corner = sharpCorners && denom > 1e-8f && turn / denom > 0.34f;
+        if (corner) {
+            p.anchors[i].curvature = 0;
+            p.anchors[i].inHandle = incoming * 0.18f;
+            p.anchors[i].outHandle = outgoing * 0.18f;
+        } else {
+            p.anchors[i].curvature = 1;
+            V2 tangent = (next - prev) * (1.0f / 6.0f);
+            p.anchors[i].inHandle = tangent * -1.0f;
+            p.anchors[i].outHandle = tangent;
+        }
+    }
+    if (!p.anchors.empty()) {
+        p.anchors.front().curvature = 0;
+        p.anchors.back().curvature = 0;
+        p.anchors.front().outHandle = (p.anchors.size() > 1 ? p.anchors[1].pos - p.anchors[0].pos : V2{}) * (1.0f / 3.0f);
+        p.anchors.back().inHandle = (p.anchors.size() > 1 ? p.anchors.back().pos - p.anchors[p.anchors.size() - 2].pos : V2{}) * (1.0f / 3.0f);
+    }
+    rebuildSegments(p);
+    return p;
+}
+
+bool nearestPathSegment(const Path& p, const V2& hit, int& segOut, float& tOut, float& distOut) {
+    int count = segmentCount(p);
+    bool found = false;
+    distOut = 1e9f;
+    for (int i = 0; i < count; ++i) {
+        if (i < static_cast<int>(p.segments.size()) && !p.segments[i].on) continue;
+        int j = (i + 1) % static_cast<int>(p.anchors.size());
+        const Anchor& a = p.anchors[i];
+        const Anchor& b = p.anchors[j];
+        if (a.hidden || b.hidden) continue;
+        V2 p0 = a.pos, p1 = segmentStartHandle(a), p2 = segmentEndHandle(b), p3 = b.pos;
+        V2 prev = p0;
+        for (int s = 1; s <= 16; ++s) {
+            float t = static_cast<float>(s) / 16.0f;
+            V2 cur = cubicPoint(p0, p1, p2, p3, t);
+            float segT = 0.0f;
+            float d = distanceToSegmentV2(hit, prev, cur, segT);
+            if (d < distOut) {
+                distOut = d;
+                segOut = i;
+                tOut = (static_cast<float>(s - 1) + segT) / 16.0f;
+                found = true;
+            }
+            prev = cur;
+        }
+    }
+    return found;
+}
+
+int splitPathSegment(Path& p, int segId, float t) {
+    int count = segmentCount(p);
+    if (segId < 0 || segId >= count) return -1;
+    t = std::max(0.02f, std::min(0.98f, t));
+    int j = (segId + 1) % static_cast<int>(p.anchors.size());
+    Anchor& a = p.anchors[segId];
+    Anchor& b = p.anchors[j];
+    V2 p0 = a.pos, p1 = segmentStartHandle(a), p2 = segmentEndHandle(b), p3 = b.pos;
+    V2 p01 = lerpV2(p0, p1, t), p12 = lerpV2(p1, p2, t), p23 = lerpV2(p2, p3, t);
+    V2 p012 = lerpV2(p01, p12, t), p123 = lerpV2(p12, p23, t), mid = lerpV2(p012, p123, t);
+    Anchor inserted;
+    inserted.pos = mid;
+    inserted.inHandle = p012 - mid;
+    inserted.outHandle = p123 - mid;
+    inserted.curvature = 1;
+    inserted.width = (a.width + b.width) * 0.5f;
+    a.outHandle = p01 - p0;
+    b.inHandle = p23 - p3;
+    p.anchors.insert(p.anchors.begin() + segId + 1, inserted);
+    p.segments.insert(p.segments.begin() + segId + 1, Segment{true});
+    rebuildSegments(p);
+    return segId + 1;
+}
+
+bool pointInPolygon(const V2& p, const std::vector<V2>& poly) {
+    bool inside = false;
+    for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+        const V2& a = poly[i];
+        const V2& b = poly[j];
+        if (((a.y > p.y) != (b.y > p.y)) &&
+            (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)) inside = !inside;
+    }
+    return inside;
+}
+
+std::vector<Path> importSvgSubset(const std::string& svg) {
+    std::vector<Path> out;
+    size_t dPos = svg.find(" d=\"");
+    if (dPos == std::string::npos) dPos = svg.find(" d='");
+    if (dPos == std::string::npos) return out;
+    char quote = svg[dPos + 3];
+    size_t start = dPos + 4;
+    size_t end = svg.find(quote, start);
+    if (end == std::string::npos) return out;
+    std::string d = svg.substr(start, end - start);
+
+    float viewX = 0.0f, viewY = 0.0f;
+    float viewW = static_cast<float>(g.width), viewH = static_cast<float>(g.height);
+    size_t vb = svg.find("viewBox");
+    if (vb != std::string::npos) {
+        size_t q1 = svg.find_first_of("\"'", vb);
+        size_t q2 = q1 == std::string::npos ? std::string::npos : svg.find(svg[q1], q1 + 1);
+        if (q2 != std::string::npos) {
+            std::vector<std::string> nums = split(svg.substr(q1 + 1, q2 - q1 - 1), ' ');
+            nums.erase(std::remove_if(nums.begin(), nums.end(), [](const std::string& s) { return s.empty(); }), nums.end());
+            if (nums.size() >= 4) {
+                viewX = static_cast<float>(std::atof(nums[0].c_str()));
+                viewY = static_cast<float>(std::atof(nums[1].c_str()));
+                float w = std::atof(nums[2].c_str()), h = std::atof(nums[3].c_str());
+                if (w > 0) viewW = w;
+                if (h > 0) viewH = h;
+            }
+        }
+    }
+
+    // Each number keeps the command that introduced it. Repeated coordinate
+    // groups therefore stay implicit (M x y x y => M then L).
+    std::vector<std::pair<char, float>> cmds;
+    char current = 0;
+    std::string number;
+    auto flush = [&]() {
+        if (number.empty()) return;
+        if (current) cmds.push_back({current, static_cast<float>(std::atof(number.c_str()))});
+        number.clear();
+    };
+    for (char c : d) {
+        if (std::isspace(static_cast<unsigned char>(c)) || c == ',') { flush(); continue; }
+        if (std::isalpha(static_cast<unsigned char>(c))) {
+            flush();
+            char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            if (upper == 'M' || upper == 'L' || upper == 'C' || upper == 'Z') {
+                current = c;
+                if (upper == 'Z') cmds.push_back({c, 0.0f});
+            } else current = 0;
+        } else if (current && (c == '-' || c == '+' || c == '.' || std::isdigit(static_cast<unsigned char>(c)))) {
+            if ((c == '-' || c == '+') && !number.empty()) flush();
+            number.push_back(c);
+        }
+    }
+    flush();
+
+    Path p;
+    V2 cursor, subpathStart;
+    bool havePath = false;
+    auto norm = [&](V2 v) { return v2((v.x - viewX) / viewW, (v.y - viewY) / viewH); };
+    auto resetPath = [&]() {
+        p = Path();
+        p.hasOutline = true;
+        p.strokeColor = 0xFF000000;
+        p.fillColor = 0xFF000000;
+        p.strokeWidth = 0.005f;
+        havePath = true;
+    };
+    auto appendAnchor = [&](V2 pos) {
+        Anchor a;
+        a.pos = norm(pos);
+        a.curvature = 0;
+        a.width = p.strokeWidth;
+        p.anchors.push_back(a);
+    };
+    auto finishPath = [&]() {
+        if (havePath && p.anchors.size() > 1) {
+            rebuildSegments(p);
+            out.push_back(p);
+        }
+        havePath = false;
+    };
+
+    for (size_t i = 0; i < cmds.size();) {
+        char cmd = cmds[i].first;
+        bool rel = std::islower(static_cast<unsigned char>(cmd)) != 0;
+        char op = static_cast<char>(std::toupper(static_cast<unsigned char>(cmd)));
+        std::vector<float> vals;
+        while (i < cmds.size() && cmds[i].first == cmd) vals.push_back(cmds[i++].second);
+        auto pointAt = [&](float x, float y) { return rel ? cursor + v2(x, y) : v2(x, y); };
+
+        if (op == 'Z') {
+            if (havePath && p.anchors.size() > 1) {
+                p.closed = true;
+                if (distanceV2(p.anchors.front().pos, p.anchors.back().pos) < 0.002f) p.anchors.pop_back();
+                finishPath();
+            }
+            cursor = subpathStart;
+            continue;
+        }
+        if (op == 'M') {
+            finishPath();
+            resetPath();
+            for (size_t k = 0; k + 1 < vals.size(); k += 2) {
+                V2 target = pointAt(vals[k], vals[k + 1]);
+                if (k == 0) {
+                    subpathStart = target;
+                    appendAnchor(target);
+                } else appendAnchor(target);
+                cursor = target;
+            }
+            continue;
+        }
+        if (op == 'L') {
+            if (!havePath) resetPath();
+            for (size_t k = 0; k + 1 < vals.size(); k += 2) {
+                cursor = pointAt(vals[k], vals[k + 1]);
+                appendAnchor(cursor);
+            }
+            continue;
+        }
+        if (op == 'C') {
+            if (!havePath) resetPath();
+            for (size_t k = 0; k + 5 < vals.size(); k += 6) {
+                V2 c1 = pointAt(vals[k], vals[k + 1]);
+                V2 c2 = pointAt(vals[k + 2], vals[k + 3]);
+                cursor = pointAt(vals[k + 4], vals[k + 5]);
+                if (!p.anchors.empty()) p.anchors.back().outHandle = norm(c1) - p.anchors.back().pos;
+                appendAnchor(cursor);
+                p.anchors.back().inHandle = norm(c2) - p.anchors.back().pos;
+                p.anchors.back().curvature = 1;
+            }
+        }
+    }
+    finishPath();
+    return out;
 }
 
 }  // namespace
@@ -499,6 +1142,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
         }
     }
     for (const Shape& s : g.frames[index].shapes) drawShape(tmp.data(), w, h, s);
+    for (const Path& p : g.frames[index].paths) drawVectorPath(tmp.data(), w, h, p);
+    drawVectorOverlay(tmp.data(), w, h, g.frames[index]);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
     AndroidBitmap_unlockPixels(env, bitmap);
@@ -590,6 +1235,25 @@ Java_com_mantis_animation_nativebridge_NativeEngine_framesEnvelope(JNIEnv* env, 
             if (s.type == 4) o << ",\"text\":\"" << sanitize(s.text) << "\"";
             o << "}";
         }
+        o << "],\"paths\":[";
+        for (size_t j = 0; j < g.frames[i].paths.size(); ++j) {
+            if (j) o << ",";
+            const Path& p = g.frames[i].paths[j];
+            o << "{\"closed\":" << (p.closed ? "true" : "false")
+              << ",\"hasFill\":" << (p.hasFill ? "true" : "false")
+              << ",\"hasOutline\":" << (p.hasOutline ? "true" : "false")
+              << ",\"fillColor\":" << p.fillColor << ",\"strokeColor\":" << p.strokeColor
+              << ",\"width\":" << p.strokeWidth << ",\"anchors\":[";
+            for (size_t k = 0; k < p.anchors.size(); ++k) {
+                if (k) o << ",";
+                const Anchor& a = p.anchors[k];
+                o << "{\"x\":" << a.pos.x << ",\"y\":" << a.pos.y
+                  << ",\"in\":[" << a.inHandle.x << "," << a.inHandle.y << "]"
+                  << ",\"out\":[" << a.outHandle.x << "," << a.outHandle.y << "]"
+                  << ",\"curvature\":" << a.curvature << ",\"width\":" << a.width << "}";
+            }
+            o << "]}";
+        }
         o << "]}";
     }
     o << "]}";
@@ -629,6 +1293,608 @@ Java_com_mantis_animation_nativebridge_NativeEngine_animatedSvg(JNIEnv* env, jcl
     }
     o << "</svg>";
     return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorBeginPath(
+        JNIEnv*, jclass, jfloat x, jfloat y, jint curvature, jfloat width,
+        jboolean hasFill, jboolean hasOutline, jint fillColor, jint strokeColor) {
+    Frame& f = currentFrame();
+    Path p;
+    p.hasFill = hasFill == JNI_TRUE;
+    p.hasOutline = hasOutline == JNI_TRUE;
+    p.fillColor = fillColor;
+    p.strokeColor = strokeColor;
+    p.strokeWidth = width;
+    Anchor a;
+    a.pos = v2(x, y);
+    a.curvature = curvature;
+    a.width = width;
+    p.anchors.push_back(a);
+    rebuildSegments(p);
+    f.paths.push_back(p);
+    g.activePath = static_cast<int>(f.paths.size()) - 1;
+    g.selectedPath = g.activePath;
+    g.selectedAnchor = 0;
+    g.selectedSegment = -1;
+    return g.activePath;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorAppendPoint(
+        JNIEnv*, jclass, jfloat x, jfloat y, jfloat inX, jfloat inY,
+        jfloat outX, jfloat outY, jint curvature, jfloat width) {
+    Path* p = activePathPtr();
+    if (!p) return -1;
+    Anchor a;
+    a.pos = v2(x, y);
+    a.inHandle = v2(inX, inY);
+    a.outHandle = v2(outX, outY);
+    a.curvature = curvature;
+    a.width = width;
+    p->anchors.push_back(a);
+    rebuildSegments(*p);
+    g.selectedAnchor = static_cast<int>(p->anchors.size()) - 1;
+    return g.selectedAnchor;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorFinishPath(
+        JNIEnv*, jclass, jboolean closed) {
+    Path* p = activePathPtr();
+    if (!p) return -1;
+    p->closed = closed == JNI_TRUE;
+    rebuildSegments(*p);
+    int id = g.activePath;
+    g.activePath = -1;
+    return id;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorCancelPath(JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    if (g.activePath >= 0 && g.activePath < static_cast<int>(f.paths.size())) {
+        f.paths.erase(f.paths.begin() + g.activePath);
+    }
+    g.activePath = -1;
+    g.selectedPath = -1;
+    g.selectedAnchor = -1;
+    g.selectedSegment = -1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddPrimitive(
+        JNIEnv*, jclass, jint kind, jfloat x1, jfloat y1, jfloat x2, jfloat y2,
+        jfloat width, jboolean fill, jboolean outline, jint fillColor, jint strokeColor) {
+    Frame& f = currentFrame();
+    Path p = makePrimitivePath(kind, x1, y1, x2, y2, width, fill == JNI_TRUE,
+                               outline == JNI_TRUE, fillColor, strokeColor);
+    if (p.anchors.empty()) return -1;
+    f.paths.push_back(p);
+    int id = static_cast<int>(f.paths.size()) - 1;
+    clearVectorSelection(f);
+    g.selectedPath = id;
+    return id;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddFreehand(
+        JNIEnv* env, jclass, jfloatArray points, jint simplifyValue, jboolean sharpCorners,
+        jboolean fill, jboolean outline, jint fillColor, jint strokeColor, jfloat width) {
+    std::vector<Pt> flat = pointsFromArray(env, points);
+    std::vector<V2> raw;
+    for (const Pt& p : flat) raw.push_back(v2(p.x, p.y));
+    if (raw.size() < 2) return -1;
+    Path p = pathFromPolyline(raw, simplifyValue, sharpCorners == JNI_TRUE,
+                              fill == JNI_TRUE, outline == JNI_TRUE, fillColor, strokeColor, width);
+    Frame& f = currentFrame();
+    f.paths.push_back(p);
+    int id = static_cast<int>(f.paths.size()) - 1;
+    clearVectorSelection(f);
+    g.selectedPath = id;
+    return id;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectAt(
+        JNIEnv*, jclass, jfloat x, jfloat y, jfloat tolerance,
+        jboolean add, jboolean shapeMode) {
+    Frame& f = currentFrame();
+    bool adding = add == JNI_TRUE;
+    bool shape = shapeMode == JNI_TRUE;
+    if (!adding) clearVectorSelection(f);
+    V2 hit = v2(x, y);
+    float bestDist = tolerance;
+    int bestPath = -1, bestAnchor = -1, bestSegment = -1;
+
+    // LK_SelectPoints single-click order: point, edge/curve, shape. Ctrl sets
+    // the point hit to -1, which forces the edge/shape branch.
+    if (!shape) {
+        for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
+            Path& p = f.paths[pi];
+            for (size_t ai = 0; ai < p.anchors.size(); ++ai) {
+                if (p.anchors[ai].hidden) continue;
+                float d = distanceV2(hit, p.anchors[ai].pos);
+                if (d <= bestDist) {
+                    bestDist = d; bestPath = pi;
+                    bestAnchor = static_cast<int>(ai); bestSegment = -1;
+                }
+            }
+        }
+    }
+    if (bestAnchor < 0) {
+        bestDist = tolerance;
+        for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
+            int seg = -1; float t = 0.0f, d = 0.0f;
+            if (nearestPathSegment(f.paths[pi], hit, seg, t, d) && d <= bestDist) {
+                bestDist = d; bestPath = pi; bestSegment = seg; bestAnchor = -1;
+            }
+        }
+    }
+    if (bestPath < 0) {
+        for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
+            const Path& p = f.paths[pi];
+            if (!p.closed || !p.hasFill) continue;
+            if (pointInPolygon(hit, samplePath(p))) { bestPath = pi; break; }
+        }
+    }
+    if (bestPath < 0) return 0;
+
+    g.selectedPath = bestPath;
+    Path& selected = f.paths[bestPath];
+    selected.selected = true;
+    if (bestAnchor >= 0) {
+        Anchor& a = selected.anchors[bestAnchor];
+        a.selected = adding ? !a.selected : true;
+        g.selectedAnchor = bestAnchor;
+        g.selectedSegment = -1;
+        return 1;
+    }
+    for (Anchor& a : selected.anchors) if (!a.hidden) a.selected = true;
+    g.selectedAnchor = -1;
+    g.selectedSegment = bestSegment;
+    return 2;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorClearSelection(JNIEnv*, jclass) {
+    clearVectorSelection(currentFrame());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorMoveSelected(
+        JNIEnv*, jclass, jfloat dx, jfloat dy) {
+    Frame& f = currentFrame();
+    V2 delta = v2(dx, dy);
+    bool moved = false;
+    for (Path& p : f.paths) {
+        if (p.selected) {
+            for (Anchor& a : p.anchors) if (!a.hidden) { a.pos = a.pos + delta; }
+            moved = true;
+        } else {
+            for (Anchor& a : p.anchors) if (a.selected && !a.hidden) {
+                a.pos = a.pos + delta;
+                moved = true;
+            }
+        }
+    }
+    (void)moved;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorScaleSelected(
+        JNIEnv*, jclass, jfloat factor) {
+    Frame& f = currentFrame();
+    V2 center = selectionCenter(f);
+    for (Path& p : f.paths) {
+        for (Anchor& a : p.anchors) {
+            if (!a.hidden && (p.selected || a.selected)) {
+                a.pos = center + (a.pos - center) * factor;
+                a.inHandle = a.inHandle * factor;
+                a.outHandle = a.outHandle * factor;
+            }
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorRotateSelected(
+        JNIEnv*, jclass, jfloat degrees) {
+    Frame& f = currentFrame();
+    float r = degrees * 3.14159265f / 180.0f;
+    float c = std::cos(r), s = std::sin(r);
+    V2 center = selectionCenter(f);
+    auto rotate = [&](V2 v) { return v2(v.x * c - v.y * s, v.x * s + v.y * c); };
+    for (Path& p : f.paths) {
+        for (Anchor& a : p.anchors) {
+            if (a.hidden || (!p.selected && !a.selected)) continue;
+            a.pos = center + rotate(a.pos - center);
+            a.inHandle = rotate(a.inHandle);
+            a.outHandle = rotate(a.outHandle);
+        }
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorInsertAnchor(
+        JNIEnv*, jclass, jfloat x, jfloat y, jint curvature,
+        jboolean fixedHandles, jfloat tolerance) {
+    Frame& f = currentFrame();
+    V2 hit = v2(x, y);
+    int bestPath = -1, bestSeg = -1;
+    float bestT = 0.0f, bestDist = tolerance;
+    for (int pi = 0; pi < static_cast<int>(f.paths.size()); ++pi) {
+        int seg = -1; float t = 0.0f, d = 0.0f;
+        if (nearestPathSegment(f.paths[pi], hit, seg, t, d) && d <= bestDist) {
+            bestDist = d; bestPath = pi; bestSeg = seg; bestT = t;
+        }
+    }
+    clearVectorSelection(f);
+    if (bestPath >= 0 && bestSeg >= 0) {
+        Path& p = f.paths[bestPath];
+        int inserted = splitPathSegment(p, bestSeg, bestT);
+        if (inserted >= 0) {
+            Anchor& a = p.anchors[inserted];
+            a.curvature = curvature;
+            if (fixedHandles != JNI_TRUE) {
+                if (curvature == 0) { a.inHandle = V2{}; a.outHandle = V2{}; }
+                else correctAnchorHandles(a, true);
+            }
+            a.selected = true;
+            p.selected = true;
+            g.selectedPath = bestPath;
+            g.selectedAnchor = inserted;
+            g.selectedSegment = -1;
+        }
+        return inserted;
+    }
+
+    // SS_LM_AddPoint fallback: mesh:AddPoint(vec, -1, frame) with no edge hit.
+    int pathId = -1;
+    if (g.activePath >= 0 && g.activePath < static_cast<int>(f.paths.size())) pathId = g.activePath;
+    else if (g.selectedPath >= 0 && g.selectedPath < static_cast<int>(f.paths.size())) pathId = g.selectedPath;
+    if (pathId < 0) {
+        f.paths.push_back(Path());
+        pathId = static_cast<int>(f.paths.size()) - 1;
+        g.activePath = pathId;
+    }
+    Path& p = f.paths[pathId];
+    Anchor a;
+    a.pos = hit;
+    a.curvature = curvature;
+    a.width = p.strokeWidth;
+    p.anchors.push_back(a);
+    rebuildSegments(p);
+    int inserted = static_cast<int>(p.anchors.size()) - 1;
+    p.anchors[inserted].selected = true;
+    p.selected = true;
+    g.selectedPath = pathId;
+    g.selectedAnchor = inserted;
+    g.selectedSegment = -1;
+    return inserted;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetCurvature(
+        JNIEnv*, jclass, jint pathId, jint anchorId, jint curvature) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
+    p.anchors[anchorId].curvature = curvature;
+    correctAnchorHandles(p.anchors[anchorId], curvature == 1);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetHandle(
+        JNIEnv*, jclass, jint pathId, jint anchorId, jint which, jfloat dx, jfloat dy) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
+    Anchor& a = p.anchors[anchorId];
+    if (which == 0) a.inHandle = v2(dx, dy);
+    else a.outHandle = v2(dx, dy);
+    if (a.curvature == 1) correctAnchorHandles(a, true);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorCorrectHandles(
+        JNIEnv*, jclass, jint pathId, jint anchorId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
+    Anchor& a = p.anchors[anchorId];
+    a.curvature = 1;
+    correctAnchorHandles(a, true);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorEraseAt(
+        JNIEnv*, jclass, jfloat x, jfloat y, jfloat radius) {
+    Frame& f = currentFrame();
+    float best = radius;
+    int bestPath = -1, bestSeg = -1;
+    for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
+        int seg = -1; float t = 0.0f, d = 0.0f;
+        if (nearestPathSegment(f.paths[pi], v2(x, y), seg, t, d) && d <= best) {
+            best = d; bestPath = pi; bestSeg = seg;
+        }
+    }
+    if (bestPath < 0 || bestSeg < 0) return -1;
+    if (bestSeg < static_cast<int>(f.paths[bestPath].segments.size()))
+        f.paths[bestPath].segments[bestSeg].on = false;
+    return bestPath;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorCreateShape(
+        JNIEnv*, jclass, jboolean fill, jboolean outline, jint fillColor,
+        jint strokeColor, jfloat width) {
+    Frame& f = currentFrame();
+    int id = g.selectedPath;
+    if (id < 0 || id >= static_cast<int>(f.paths.size())) id = g.activePath;
+    if (id < 0 || id >= static_cast<int>(f.paths.size())) return -1;
+    Path& p = f.paths[id];
+    p.hasFill = fill == JNI_TRUE;
+    p.hasOutline = outline == JNI_TRUE;
+    p.fillColor = fillColor;
+    p.strokeColor = strokeColor;
+    p.strokeWidth = width;
+    p.selected = true;
+    return id;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetStyle(
+        JNIEnv*, jclass, jint pathId, jint fillColor, jint strokeColor, jfloat width,
+        jboolean hasFill, jboolean hasOutline) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    p.fillColor = fillColor;
+    p.strokeColor = strokeColor;
+    p.strokeWidth = width;
+    p.hasFill = hasFill == JNI_TRUE;
+    p.hasOutline = hasOutline == JNI_TRUE;
+    for (Anchor& a : p.anchors) a.width = width;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetPointWidth(
+        JNIEnv*, jclass, jint pathId, jint anchorId, jfloat width) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
+    p.anchors[anchorId].width = width;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSplitSegment(
+        JNIEnv*, jclass, jint pathId, jint segId, jfloat t) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return -1;
+    return splitPathSegment(f.paths[pathId], segId, t);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorRoundCorners(
+        JNIEnv*, jclass, jint pathId, jfloat radius) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return -1;
+    Path& src = f.paths[pathId];
+    if (src.anchors.size() < 3) return -1;
+    Path out;
+    out.closed = src.closed;
+    out.hasFill = src.hasFill;
+    out.hasOutline = src.hasOutline;
+    out.fillColor = src.fillColor;
+    out.strokeColor = src.strokeColor;
+    out.strokeWidth = src.strokeWidth;
+    size_t n = src.anchors.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Anchor& a = src.anchors[i];
+        bool corner = a.curvature == 0 && length(a.inHandle) < 1e-6f && length(a.outHandle) < 1e-6f;
+        if (!corner || !src.closed) { out.anchors.push_back(a); continue; }
+        const Anchor& prev = src.anchors[(i + n - 1) % n];
+        const Anchor& next = src.anchors[(i + 1) % n];
+        V2 d0 = normalized(a.pos - prev.pos);
+        V2 d1 = normalized(next.pos - a.pos);
+        float r = std::min(radius, std::min(distanceV2(prev.pos, a.pos) * 0.4f,
+                                            distanceV2(a.pos, next.pos) * 0.4f));
+        if (r < 1e-5f) { out.anchors.push_back(a); continue; }
+        Anchor first;
+        first.pos = a.pos - d0 * r;
+        first.curvature = 1;
+        first.width = a.width;
+        first.outHandle = d0 * (r * 0.45f);
+        Anchor second;
+        second.pos = a.pos + d1 * r;
+        second.curvature = 1;
+        second.width = a.width;
+        second.inHandle = d1 * -r * 0.45f;
+        out.anchors.push_back(first);
+        out.anchors.push_back(second);
+    }
+    if (out.anchors.size() < 2) return -1;
+    rebuildSegments(out);
+    f.paths[pathId] = out;
+    return static_cast<jint>(out.anchors.size());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorMergeSelected(JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    std::vector<int> ids;
+    for (int i = 0; i < static_cast<int>(f.paths.size()); ++i) if (f.paths[i].selected) ids.push_back(i);
+    if (ids.size() < 2) return -1;
+    int first = ids[0];
+    for (size_t k = 1; k < ids.size(); ++k) {
+        Path& dst = f.paths[first];
+        Path& src = f.paths[ids[k]];
+        for (const Anchor& a : src.anchors) dst.anchors.push_back(a);
+        for (const Segment& seg : src.segments) dst.segments.push_back(seg);
+        src.anchors.clear();
+        src.segments.clear();
+    }
+    rebuildSegments(f.paths[first]);
+    return first;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorImportSvg(
+        JNIEnv* env, jclass, jstring svg) {
+    const char* chars = env->GetStringUTFChars(svg, nullptr);
+    if (!chars) return 0;
+    std::vector<Path> imported = importSvgSubset(chars);
+    Frame& f = currentFrame();
+    for (Path& p : imported) f.paths.push_back(p);
+    env->ReleaseStringUTFChars(svg, chars);
+    return static_cast<jint>(imported.size());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorOverlay(
+        JNIEnv*, jclass, jboolean enabled) {
+    g.showHandles = enabled == JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorPathCount(JNIEnv*, jclass) {
+    return static_cast<jint>(currentFrame().paths.size());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectedPath(JNIEnv*, jclass) {
+    return static_cast<jint>(g.selectedPath);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectedAnchor(JNIEnv*, jclass) {
+    return static_cast<jint>(g.selectedAnchor);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectedSegment(JNIEnv*, jclass) {
+    return static_cast<jint>(g.selectedSegment);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectConnected(JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    if (g.selectedPath < 0 || g.selectedPath >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[g.selectedPath];
+    p.selected = true;
+    for (Anchor& a : p.anchors) if (!a.hidden) a.selected = true;
+    g.selectedAnchor = -1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorFloodSelect(
+        JNIEnv*, jclass, jfloat x, jfloat y, jboolean add) {
+    Frame& f = currentFrame();
+    if (add != JNI_TRUE) clearVectorSelection(f);
+    for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
+        Path& p = f.paths[pi];
+        if (!p.closed || !p.hasFill) continue;
+        if (!pointInPolygon(v2(x, y), samplePath(p))) continue;
+        p.selected = true;
+        for (Anchor& a : p.anchors) if (!a.hidden) a.selected = true;
+        g.selectedPath = pi;
+        g.selectedAnchor = -1;
+        return pi;
+    }
+    return -1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorHideSelected(JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    for (Path& p : f.paths) {
+        if (p.selected) {
+            for (Anchor& a : p.anchors) a.hidden = true;
+        } else {
+            for (Anchor& a : p.anchors) if (a.selected) a.hidden = true;
+        }
+    }
+    clearVectorSelection(f);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorShowAll(JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    for (Path& p : f.paths) {
+        for (Anchor& a : p.anchors) a.hidden = false;
+        for (Segment& s : p.segments) s.on = true;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetSegmentOn(
+        JNIEnv*, jclass, jint pathId, jint segId, jboolean on) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (segId < 0 || segId >= static_cast<int>(p.segments.size())) return;
+    p.segments[segId].on = on == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetPointColor(
+        JNIEnv*, jclass, jint pathId, jint anchorId, jint color) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
+    p.anchors[anchorId].color = color;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorDeleteSelectedAnchors(JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    for (Path& p : f.paths) {
+        if (p.selected) {
+            p.anchors.clear();
+            p.segments.clear();
+            continue;
+        }
+        std::vector<Anchor> kept;
+        for (const Anchor& a : p.anchors) if (!a.selected) kept.push_back(a);
+        p.anchors.swap(kept);
+        rebuildSegments(p);
+    }
+    clearVectorSelection(f);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorEraseAtMode(
+        JNIEnv*, jclass, jfloat x, jfloat y, jfloat radius, jboolean hideEdge) {
+    Frame& f = currentFrame();
+    float best = radius;
+    int bestPath = -1, bestSeg = -1, bestAnchor = -1;
+    float bestT = 0.0f;
+    for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
+        int seg = -1; float t = 0.0f, d = 0.0f;
+        if (nearestPathSegment(f.paths[pi], v2(x, y), seg, t, d) && d <= best) {
+            best = d; bestPath = pi; bestSeg = seg; bestT = t;
+        }
+    }
+    if (bestPath < 0 || bestSeg < 0) return -1;
+    Path& p = f.paths[bestPath];
+    if (hideEdge == JNI_TRUE) {
+        if (bestSeg < static_cast<int>(p.segments.size())) p.segments[bestSeg].on = false;
+        return bestPath;
+    }
+    int j = (bestSeg + 1) % static_cast<int>(p.anchors.size());
+    bestAnchor = bestT < 0.5f ? bestSeg : j;
+    if (bestAnchor >= 0 && bestAnchor < static_cast<int>(p.anchors.size())) {
+        p.anchors.erase(p.anchors.begin() + bestAnchor);
+        rebuildSegments(p);
+    }
+    clearVectorSelection(f);
+    return bestPath;
 }
 
 }  // extern "C"

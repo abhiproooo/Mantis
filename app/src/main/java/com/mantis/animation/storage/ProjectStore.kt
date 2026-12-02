@@ -23,7 +23,7 @@ object ProjectStore {
 
     fun meta(data: String): ProjectMeta? {
         val p = data.split(';')
-        if (p.size < 5 || p[0] != "MANTIS1") return null
+        if (p.size < 5 || (p[0] != "MANTIS1" && p[0] != "MANTIS2")) return null
         return ProjectMeta(
             p[1],
             p[2].toIntOrNull() ?: 1280,

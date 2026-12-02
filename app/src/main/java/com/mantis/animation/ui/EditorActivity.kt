@@ -270,6 +270,59 @@ class EditorActivity : Activity() {
                 add("Size", IconButton.Icon.SIZE) { seekDialog("Text size", 2, 30, (canvas.textSize * 100).toInt()) { canvas.textSize = it / 100f } }
                 add("Color", IconButton.Icon.COLOR) { colorDialog() }
             }
+            CanvasView.Tool.VECTOR_LINE, CanvasView.Tool.VECTOR_RECT,
+            CanvasView.Tool.VECTOR_ELLIPSE, CanvasView.Tool.VECTOR_TRIANGLE,
+            CanvasView.Tool.VECTOR_DIAMOND -> {
+                add("Size", IconButton.Icon.SIZE) { seekDialog("Line width", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Fill", IconButton.Icon.FILL) { canvas.autoFill = !canvas.autoFill; toast("Auto fill ${if (canvas.autoFill) "on" else "off"}") }
+                add("Stroke", IconButton.Icon.BRUSH) { canvas.autoOutline = !canvas.autoOutline; toast("Auto outline ${if (canvas.autoOutline) "on" else "off"}") }
+                add("Color", IconButton.Icon.COLOR) { colorDialog() }
+                add("To Fill", IconButton.Icon.FILL) { canvas.applySelectedStyle(true, false) }
+                add("To Outline", IconButton.Icon.BRUSH) { canvas.applySelectedStyle(false, true) }
+            }
+            CanvasView.Tool.FREEHAND, CanvasView.Tool.BLOB_BRUSH -> {
+                add("Simplify", IconButton.Icon.THRESHOLD) { seekDialog("Point reduction", 0, 100, canvas.simplifyValue) { canvas.simplifyValue = it } }
+                add("Sharp", IconButton.Icon.HANDLE) { canvas.sharpCorners = !canvas.sharpCorners; toast("Sharp corners ${if (canvas.sharpCorners) "on" else "off"}") }
+                add("Fill", IconButton.Icon.FILL) { canvas.autoFill = !canvas.autoFill; toast("Auto fill ${if (canvas.autoFill) "on" else "off"}") }
+                add("Color", IconButton.Icon.COLOR) { colorDialog() }
+            }
+            CanvasView.Tool.INSERT_POINT, CanvasView.Tool.CURVE -> {
+                add("Peak", IconButton.Icon.HANDLE) { canvas.vectorCurvature = 0; toast("Curvature: peak") }
+                add("Smooth", IconButton.Icon.HANDLE) { canvas.vectorCurvature = 1; toast("Curvature: smooth") }
+                add("Finish", IconButton.Icon.PLUS_CIRCLE) { canvas.finishVectorPath(false) }
+                add("Close", IconButton.Icon.PLUS_CIRCLE) { canvas.finishVectorPath(true) }
+                add("Cancel", IconButton.Icon.DELETE) { canvas.cancelVectorPath() }
+            }
+            CanvasView.Tool.SELECT_POINT, CanvasView.Tool.TRANSFORM_POINTS -> {
+                add("Connect", IconButton.Icon.SELECT) { canvas.selectConnectedPoints() }
+                add("Scale+", IconButton.Icon.SIZE) { NativeEngine.vectorScaleSelected(1.1f); canvas.invalidate() }
+                add("Scale-", IconButton.Icon.SIZE) { NativeEngine.vectorScaleSelected(0.9f); canvas.invalidate() }
+                add("Rotate", IconButton.Icon.MOVE) { NativeEngine.vectorRotateSelected(15f); canvas.invalidate() }
+                add("Width", IconButton.Icon.SIZE) { seekDialog("Point width", 1, 100, canvas.brushSize.toInt()) { canvas.applySelectedPointWidth(it / 1000f) } }
+                add("Color", IconButton.Icon.COLOR) { colorDialog { canvas.applySelectedPointColor(it) } }
+                add("Hide", IconButton.Icon.HANDLE) { canvas.hideSelectedPoints() }
+                add("Show", IconButton.Icon.HANDLE) { canvas.showAllPoints() }
+                add("Delete", IconButton.Icon.DELETE) { canvas.deleteSelectedPoints() }
+                add("Split", IconButton.Icon.HANDLE) { canvas.splitSelectedSegment() }
+                add("Round", IconButton.Icon.HANDLE) { seekDialog("Round radius", 1, 50, 8) { canvas.roundSelectedCorners(it / 1000f) } }
+                add("Merge", IconButton.Icon.PLUS_CIRCLE) { canvas.mergeSelectedPaths() }
+                add("Clear", IconButton.Icon.DELETE) { NativeEngine.vectorClearSelection(); canvas.invalidate() }
+            }
+            CanvasView.Tool.CURVATURE -> {
+                add("Peak", IconButton.Icon.HANDLE) { applyCurvature(0) }
+                add("Smooth", IconButton.Icon.HANDLE) { applyCurvature(1) }
+                add("Correct", IconButton.Icon.SELECT) { applyCurvature(1) }
+                add("Clear", IconButton.Icon.DELETE) { NativeEngine.vectorClearSelection(); canvas.invalidate() }
+            }
+            CanvasView.Tool.ERASE_EDGE -> {
+                add("Size", IconButton.Icon.SIZE) { seekDialog("Erase radius", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+            }
+            CanvasView.Tool.PAINT_BUCKET -> {
+                add("Fill", IconButton.Icon.FILL) { canvas.creationMode = 0; toast("Paint mode: fill") }
+                add("Stroke", IconButton.Icon.BRUSH) { canvas.creationMode = 1; toast("Paint mode: stroke") }
+                add("Both", IconButton.Icon.COLOR) { canvas.creationMode = 2; toast("Paint mode: both") }
+                add("Color", IconButton.Icon.COLOR) { colorDialog() }
+            }
             else -> {
                 add("Size", IconButton.Icon.SIZE) { seekDialog("Size", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
                 add("Color", IconButton.Icon.COLOR) { colorDialog() }
@@ -296,11 +349,26 @@ class EditorActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Font").setItems(fonts) { _, i -> canvas.textFont = fonts[i] }.show()
     }
 
-    private fun colorDialog() {
+    private fun applyCurvature(value: Int) {
+        val path = NativeEngine.vectorSelectedPath()
+        val anchor = NativeEngine.vectorSelectedAnchor()
+        if (path >= 0 && anchor >= 0) {
+            NativeEngine.vectorSetCurvature(path, anchor, value)
+            if (value == 1) NativeEngine.vectorCorrectHandles(path, anchor)
+            canvas.invalidate()
+        } else toast("Select a point first")
+    }
+
+    private fun colorDialog(onPick: ((Int) -> Unit)? = null) {
         val names = arrayOf("Black", "White", "Red", "Green", "Blue", "Pink", "Cyan", "Yellow")
         val colors = intArrayOf(Color.BLACK, Color.WHITE, Color.RED, Color.GREEN, Color.BLUE,
             Color.parseColor("#FFE91E63"), Color.CYAN, Color.YELLOW)
-        AlertDialog.Builder(this).setTitle("Color").setItems(names) { _, i -> canvas.color = colors[i] }.show()
+        AlertDialog.Builder(this).setTitle("Color").setItems(names) { _, i ->
+            canvas.color = colors[i]
+            canvas.fillColor = colors[i]
+            canvas.strokeColor = colors[i]
+            onPick?.invoke(colors[i])
+        }.show()
     }
 
     private fun seekDialog(title: String, min: Int, max: Int, start: Int, onchange: (Int) -> Unit) {
@@ -314,17 +382,26 @@ class EditorActivity : Activity() {
     }
 
     private fun showMoreTools() {
-        AlertDialog.Builder(this).setTitle("More tools")
-            .setItems(arrayOf("Smudge", "Blur", "Line", "Rectangle", "Ellipse", "Pen tool")) { _, which ->
-                when (which) {
-                    0 -> selectTool(CanvasView.Tool.SMUDGE)
-                    1 -> selectTool(CanvasView.Tool.BLUR)
-                    2 -> selectTool(CanvasView.Tool.LINE)
-                    3 -> selectTool(CanvasView.Tool.RECT)
-                    4 -> selectTool(CanvasView.Tool.ELLIPSE)
-                    5 -> selectTool(CanvasView.Tool.BRUSH)
-                }
-            }.show()
+        val labels = arrayOf(
+            "Smudge", "Blur", "Legacy Line", "Legacy Rectangle", "Legacy Ellipse",
+            "Vector Line", "Vector Rectangle", "Vector Ellipse", "Triangle", "Diamond",
+            "Freehand", "Blob Brush", "Insert Point", "Curve", "Select Points",
+            "Transform Points", "Curvature", "Erase Edge", "Paint Bucket +"
+        )
+        val tools = arrayOf(
+            CanvasView.Tool.SMUDGE, CanvasView.Tool.BLUR, CanvasView.Tool.LINE,
+            CanvasView.Tool.RECT, CanvasView.Tool.ELLIPSE,
+            CanvasView.Tool.VECTOR_LINE, CanvasView.Tool.VECTOR_RECT,
+            CanvasView.Tool.VECTOR_ELLIPSE, CanvasView.Tool.VECTOR_TRIANGLE,
+            CanvasView.Tool.VECTOR_DIAMOND, CanvasView.Tool.FREEHAND,
+            CanvasView.Tool.BLOB_BRUSH, CanvasView.Tool.INSERT_POINT,
+            CanvasView.Tool.CURVE, CanvasView.Tool.SELECT_POINT,
+            CanvasView.Tool.TRANSFORM_POINTS, CanvasView.Tool.CURVATURE,
+            CanvasView.Tool.ERASE_EDGE, CanvasView.Tool.PAINT_BUCKET
+        )
+        AlertDialog.Builder(this).setTitle("More tools").setItems(labels) { _, which ->
+            selectTool(tools[which])
+        }.show()
     }
 
     private fun showMoreMenu() {
