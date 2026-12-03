@@ -89,14 +89,15 @@ class EditorActivity : Activity() {
         }
 
         // Draw toolbar: horizontal grid, icon-only, matching Moho's Draw section.
-        // Shape primitives are NOT on the main toolbar — they expand from Draw Shape.
+        // At least 5 tools per row. Shape primitives are NOT on the main toolbar —
+        // they expand from Draw Shape.
         val topBar = Ui.column(this).apply {
             setBackgroundColor(Color.parseColor("#FF1A1A1A"))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // Row 1: Select Points, Transform Points, Add Point, Curvature
+        // Row 1: Select Points, Transform Points, Add Point, Curvature, Brush
         val row1 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
@@ -106,7 +107,8 @@ class EditorActivity : Activity() {
             CanvasView.Tool.SELECT_POINT to IconButton.Icon.POINT_SELECT,
             CanvasView.Tool.TRANSFORM_POINTS to IconButton.Icon.TRANSFORM,
             CanvasView.Tool.INSERT_POINT to IconButton.Icon.POINT_ADD,
-            CanvasView.Tool.CURVATURE to IconButton.Icon.CURVATURE
+            CanvasView.Tool.CURVATURE to IconButton.Icon.CURVATURE,
+            CanvasView.Tool.BRUSH to IconButton.Icon.BRUSH
         ).forEach { (tool, ic) ->
             val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
@@ -120,13 +122,14 @@ class EditorActivity : Activity() {
             addView(row1)
         })
 
-        // Row 2: Freehand, Draw Shape (expandable), Delete Edge, Magnet
+        // Row 2: Freehand, Blob Brush, Draw Shape (expandable), Delete Edge, Magnet
         val row2 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         listOf(
             CanvasView.Tool.FREEHAND to IconButton.Icon.FREEHAND,
+            CanvasView.Tool.BLOB_BRUSH to IconButton.Icon.BLOB,
             CanvasView.Tool.ERASE_EDGE to IconButton.Icon.ERASE_EDGE,
             CanvasView.Tool.MAGNET to IconButton.Icon.MAGNET
         ).forEach { (tool, ic) ->
@@ -143,16 +146,17 @@ class EditorActivity : Activity() {
             addView(row2)
         })
 
-        // Row 3: Blob Brush, Eraser, Point Reduction, Scatter Brush
+        // Row 3: Eraser, Point Reduction, Scatter Brush, Fill, Paint Bucket
         val row3 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         listOf(
-            CanvasView.Tool.BLOB_BRUSH to IconButton.Icon.BLOB,
             CanvasView.Tool.ERASER to IconButton.Icon.ERASER,
             CanvasView.Tool.POINT_REDUCTION to IconButton.Icon.POINT_REDUCTION,
-            CanvasView.Tool.SCATTER_BRUSH to IconButton.Icon.SCATTER_BRUSH
+            CanvasView.Tool.SCATTER_BRUSH to IconButton.Icon.SCATTER_BRUSH,
+            CanvasView.Tool.FILL to IconButton.Icon.FILL,
+            CanvasView.Tool.PAINT_BUCKET to IconButton.Icon.PAINT_BUCKET
         ).forEach { (tool, ic) ->
             val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
@@ -164,12 +168,13 @@ class EditorActivity : Activity() {
             addView(row3)
         })
 
-        // Row 4: Perspective Points, Shear Points, Bend Points, Noise
+        // Row 4: Lasso, Perspective Points, Shear Points, Bend Points, Noise
         val row4 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         listOf(
+            CanvasView.Tool.LASSO to IconButton.Icon.LASSO,
             CanvasView.Tool.PERSPECTIVE_POINTS to IconButton.Icon.PERSPECTIVE_POINTS,
             CanvasView.Tool.SHEAR_POINTS to IconButton.Icon.SHEAR_POINTS,
             CanvasView.Tool.BEND_POINTS to IconButton.Icon.BEND_POINTS,

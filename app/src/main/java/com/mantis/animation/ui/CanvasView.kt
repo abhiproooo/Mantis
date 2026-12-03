@@ -12,6 +12,7 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.widget.Toast
 import com.mantis.animation.nativebridge.NativeEngine
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -105,6 +106,10 @@ class CanvasView @JvmOverloads constructor(
     private fun inkOf(value: Int): Int = (alpha.coerceIn(0, 255) shl 24) or (value and 0x00FFFFFF)
     private fun widthNorm(): Float = (brushSize / 1000f).coerceIn(0.001f, 0.2f)
     private fun tolerance(): Float = (brushSize / paperW.coerceAtLeast(1) * 1.5f).coerceIn(0.008f, 0.05f)
+
+    private fun toast(msg: String) {
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
 
     private fun updateRect(ratio: Float) {
         val density = resources.displayMetrics.density
@@ -412,6 +417,13 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.ERASE_EDGE -> NativeEngine.vectorEraseAtMode(x, y, tolerance(), true)
                     Tool.PAINT_BUCKET -> paintBucket(x, y, event)
+                    Tool.MAGNET -> toast("Magnet: tap points to pull")
+                    Tool.POINT_REDUCTION -> toast("Point Reduction: tap to simplify")
+                    Tool.SCATTER_BRUSH -> toast("Scatter Brush: drag to stamp")
+                    Tool.PERSPECTIVE_POINTS -> toast("Perspective Points: drag corner")
+                    Tool.SHEAR_POINTS -> toast("Shear Points: drag to slant")
+                    Tool.BEND_POINTS -> toast("Bend Points: drag to curve")
+                    Tool.NOISE -> toast("Noise: tap to jitter")
                     else -> Unit
                 }
                 invalidate()
