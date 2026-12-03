@@ -49,10 +49,14 @@ class CanvasView @JvmOverloads constructor(
     var textValue: String = "Text"
     var textSize: Float = 0.07f
     var textFont: String = "Arial"
-    var simplifyValue: Int = 35
+    // Freehand options, mirroring the reference Freehand tool: "Pixel
+    // tolerance" is the minimum distance between captured points, and
+    // "Angle tolerance" (simplifyValue) removes points that barely deviate.
+    var simplifyValue: Int = 45
+    var freehandTolerance: Int = 8
     var sharpCorners: Boolean = false
     var vectorCurvature: Int = 1 // 0 peak, 1 smooth
-    var fillColor: Int = Color.BLACK
+    var fillColor: Int = Color.WHITE
     var strokeColor: Int = Color.BLACK
     // Paint Bucket + creation mode: 0 fill, 1 stroke, 2 both.
     var creationMode: Int = 2
@@ -60,6 +64,9 @@ class CanvasView @JvmOverloads constructor(
     // path/points; these control how much of that skeleton is visible.
     var showPathOverlay: Boolean = true
     var showHandles: Boolean = true
+    // Eyedropper mode used by the Style panel: the next tap samples the paper.
+    var pickColorMode: Boolean = false
+    var onColorPicked: ((Int) -> Unit)? = null
     var onCommit: (() -> Unit)? = null
     var onSelectionChanged: ((Int) -> Unit)? = null
 
@@ -124,6 +131,20 @@ class CanvasView @JvmOverloads constructor(
     private fun widthNorm(): Float = (brushSize / 1000f).coerceIn(0.001f, 0.2f)
     private fun tolerance(): Float =
         (brushSize / paperW.coerceAtLeast(1) * 3.0f).coerceIn(0.018f, 0.07f)
+
+    /**
+     * Freehand "Pixel tolerance": ignore touch samples that are closer to the
+     * previous point than the configured distance. This is what keeps a single
+     * stroke from producing a point for every touch event.
+     */
+    private fun addDraftPoint(x: Float, y: Float) {
+        val last = draft.lastOrNull()
+        val minStep = (freehandTolerance.toFloat() / paperW.coerceAtLeast(1))
+            .coerceIn(0.002f, 0.05f)
+        if (last == null || hypot(x - last.x, y - last.y) >= minStep) {
+            draft.add(Pt(x, y))
+        }
+    }
 
     private fun toast(msg: String) {
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -242,7 +263,10 @@ class CanvasView @JvmOverloads constructor(
                     val p = viewPoint(ax, ay)
                     val inP = viewPoint(ax + inX, ay + inY)
                     val outP = viewPoint(ax + outX, ay + outY)
-                    if (showHandles && (anchorSelected || pathSelected)) {
+                    // Only the selected point shows its Bezier handles. Showing
+                    // handles on every anchor makes a normal stroke look like it
+                    // has twice as many points as it really does.
+                    if (showHandles && anchorSelected) {
                         canvas.drawLine(p.x, p.y, inP.x, inP.y, handleLinePaint)
                         canvas.drawLine(p.x, p.y, outP.x, outP.y, handleLinePaint)
                         anchorFillPaint.color = Color.parseColor("#FFFFEB3B")
@@ -489,6 +513,16 @@ class CanvasView @JvmOverloads constructor(
         val base = toBase(event.x, event.y)
         val x = ((base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
         val y = ((base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+        // Style panel eyedropper: consume the next tap as a color sample.
+        if (pickColorMode && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val picked = sampleColor(x, y)
+            pickColorMode = false
+            onColorPicked?.invoke(picked)
+            invalidate()
+            return true
+        }
+
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 start = Pt(x, y); last = start
@@ -569,14 +603,23 @@ class CanvasView @JvmOverloads constructor(
                     Tool.LASSO -> if (selectedIndex >= 0) NativeEngine.moveSelected(x - last.x, y - last.y)
                     Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
                     Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> vectorPreviewEnd = Pt(x, y)
-                    Tool.BRUSH, Tool.SMUDGE, Tool.BLUR, Tool.FREEHAND, Tool.BLOB_BRUSH -> draft.add(Pt(x, y))
+                    Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft.add(Pt(x, y))
+                    Tool.FREEHAND, Tool.BLOB_BRUSH -> addDraftPoint(x, y)
                     Tool.INSERT_POINT, Tool.CURVE -> setPointHandles(activeVectorPath, activeAnchor,
                         x - start.x, y - start.y)
                     // Select Points only selects. Transform Points and Magnet
                     // move the selected point(s); this is the LK_SelectPoints /
                     // AE_TransformPoints split in the Lua tools.
-                    Tool.TRANSFORM_POINTS, Tool.MAGNET ->
-                        NativeEngine.vectorMoveSelected(x - last.x, y - last.y)
+                    Tool.TRANSFORM_POINTS, Tool.MAGNET -> {
+                        var dx = x - last.x
+                        var dy = y - last.y
+                        // Shift constrains the move to one axis, as in the
+                        // reference Translate Points tool.
+                        if (hasMeta(event, KeyEvent.META_SHIFT_ON)) {
+                            if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dy = 0f else dx = 0f
+                        }
+                        NativeEngine.vectorMoveSelected(dx, dy)
+                    }
                     Tool.SHEAR_POINTS -> NativeEngine.vectorTransformSelected(0, x - last.x)
                     Tool.PERSPECTIVE_POINTS -> NativeEngine.vectorTransformSelected(1, x - last.x)
                     Tool.BEND_POINTS -> NativeEngine.vectorTransformSelected(2, x - last.x)

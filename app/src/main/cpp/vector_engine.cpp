@@ -722,7 +722,13 @@ Path makePrimitivePath(int kind, float x1, float y1, float x2, float y2,
 
 Path pathFromPolyline(const std::vector<V2>& raw, int simplifyValue, bool sharpCorners,
                       bool fill, bool outline, int fillColor, int strokeColor, float width) {
-    float epsilon = 0.0002f + static_cast<float>(std::max(0, std::min(100, simplifyValue))) * 0.00012f;
+    // Freehand "Angle tolerance": points that deviate less than this are
+    // removed. The previous mapping was far too fine and kept almost every
+    // touch sample, which is why freehand strokes had too many points.
+    float tolerance = static_cast<float>(std::max(0, std::min(100, simplifyValue)));
+    // Tolerance 0 keeps every captured point, as the reference Freehand option
+    // promises.
+    float epsilon = tolerance <= 0.0f ? 0.00001f : (0.0005f + tolerance * 0.00022f);
     std::vector<Pt> legacy;
     for (const V2& p : raw) legacy.push_back(Pt{p.x, p.y});
     std::vector<Pt> reduced = simplifyWithEpsilon(legacy, epsilon);
@@ -1374,8 +1380,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddPrimitive(
     int id = static_cast<int>(f.paths.size()) - 1;
     clearVectorSelection(f);
     g.selectedPath = id;
+    // Select the new shape, not every point. Handles are only shown for
+    // individually selected points, so this keeps a fresh stroke clean.
     f.paths[id].selected = true;
-    for (Anchor& a : f.paths[id].anchors) if (!a.hidden) a.selected = true;
     return id;
 }
 
@@ -1394,8 +1401,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddFreehand(
     int id = static_cast<int>(f.paths.size()) - 1;
     clearVectorSelection(f);
     g.selectedPath = id;
+    // Select the new shape, not every point. Handles are only shown for
+    // individually selected points, so this keeps a fresh stroke clean.
     f.paths[id].selected = true;
-    for (Anchor& a : f.paths[id].anchors) if (!a.hidden) a.selected = true;
     return id;
 }
 
@@ -1457,8 +1465,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectAt(
         g.selectedSegment = -1;
         return 1;
     }
+    // Whole-shape selection: keep the points unselected so the overlay does
+    // not draw a handle on every anchor.
     selected.selected = true;
-    for (Anchor& a : selected.anchors) if (!a.hidden) a.selected = true;
     g.selectedAnchor = -1;
     g.selectedSegment = bestSegment;
     return 2;
@@ -2012,9 +2021,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAdjustCurvature(
         return;
     }
 
-    a.curvature = 1;
     int n = static_cast<int>(p.anchors.size());
     V2 tangent = v2(1.0f, 0.0f);
+    float baseLen = 0.06f;
     if (n > 1) {
         int prev = (anchorId - 1 + n) % n;
         int next = (anchorId + 1) % n;
@@ -2025,14 +2034,33 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAdjustCurvature(
         else if (haveNext) dir = p.anchors[next].pos - a.pos;
         else if (havePrev) dir = a.pos - p.anchors[prev].pos;
         if (length(dir) > 1e-8f) tangent = normalized(dir);
+
+        // Scale the handles to the surrounding segment length, so the same
+        // drag feels consistent on small and large shapes.
+        float dPrev = havePrev ? distanceV2(a.pos, p.anchors[prev].pos) : 0.0f;
+        float dNext = haveNext ? distanceV2(a.pos, p.anchors[next].pos) : 0.0f;
+        float avg = (dPrev + dNext) * 0.5f;
+        if (avg > 1e-5f) baseLen = avg * 0.33f;
     }
     if (constrain == JNI_TRUE) {
         V2 current = a.outHandle;
         if (length(current) < 1e-8f) current = tangent;
         tangent = normalized(current);
     }
-    float len = std::abs(amount);
-    len = std::max(0.001f, std::min(0.5f, len));
+
+    // Curvature is directional, as in the reference tool: drag right to make
+    // the curve rounder, drag left to flatten it. A strong drag to the left
+    // collapses the handles and produces a peaked corner.
+    float factor = 1.0f + amount * 2.0f;
+    factor = std::max(0.0f, std::min(2.5f, factor));
+    if (factor < 0.06f) {
+        a.curvature = 0;
+        a.inHandle = v2(0.0f, 0.0f);
+        a.outHandle = v2(0.0f, 0.0f);
+        return;
+    }
+    a.curvature = 1;
+    float len = std::max(0.0005f, std::min(0.5f, baseLen * factor));
     a.inHandle = tangent * -len;
     a.outHandle = tangent * len;
 }
