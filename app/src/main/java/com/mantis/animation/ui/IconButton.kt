@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.BlurMaskFilter
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -57,7 +56,6 @@ class IconButton @JvmOverloads constructor(
             val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#80E91E63")
                 style = Paint.Style.FILL
-                maskBlur = BlurMaskFilter(10f, BlurMaskFilter.Blur.SOLID)
             }
             canvas.drawCircle(cx, cy, r, glow)
             canvas.drawRoundRect(RectF(w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r), r * 0.35f, r * 0.35f, bgPaint)
