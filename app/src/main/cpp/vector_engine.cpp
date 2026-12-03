@@ -30,7 +30,7 @@ struct Anchor {
 };
 
 struct Segment {
-    bool on = true; // Moho curve:SetSegmentOn(segID, false) hides an edge
+    bool on = true; // setSegmentOn(segID, false) hides an edge
 };
 
 struct Path {
@@ -57,7 +57,7 @@ struct Shape {
 
 struct Frame {
     std::vector<Shape> shapes; // legacy raster/frame shapes, kept for old projects
-    std::vector<Path> paths;   // new Moho-style vector paths
+    std::vector<Path> paths;   // vector paths
     long durationMs = 83;
 };
 
@@ -722,7 +722,13 @@ Path makePrimitivePath(int kind, float x1, float y1, float x2, float y2,
 
 Path pathFromPolyline(const std::vector<V2>& raw, int simplifyValue, bool sharpCorners,
                       bool fill, bool outline, int fillColor, int strokeColor, float width) {
-    float epsilon = 0.0002f + static_cast<float>(std::max(0, std::min(100, simplifyValue))) * 0.00012f;
+    // Freehand "Angle tolerance": points that deviate less than this are
+    // removed. The previous mapping was far too fine and kept almost every
+    // touch sample, which is why freehand strokes had too many points.
+    float tolerance = static_cast<float>(std::max(0, std::min(100, simplifyValue)));
+    // Tolerance 0 keeps every captured point, as the reference Freehand option
+    // promises.
+    float epsilon = tolerance <= 0.0f ? 0.00001f : (0.0005f + tolerance * 0.00022f);
     std::vector<Pt> legacy;
     for (const V2& p : raw) legacy.push_back(Pt{p.x, p.y});
     std::vector<Pt> reduced = simplifyWithEpsilon(legacy, epsilon);
@@ -1374,6 +1380,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddPrimitive(
     int id = static_cast<int>(f.paths.size()) - 1;
     clearVectorSelection(f);
     g.selectedPath = id;
+    // Select the new shape, not every point. Handles are only shown for
+    // individually selected points, so this keeps a fresh stroke clean.
+    f.paths[id].selected = true;
     return id;
 }
 
@@ -1392,6 +1401,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddFreehand(
     int id = static_cast<int>(f.paths.size()) - 1;
     clearVectorSelection(f);
     g.selectedPath = id;
+    // Select the new shape, not every point. Handles are only shown for
+    // individually selected points, so this keeps a fresh stroke clean.
+    f.paths[id].selected = true;
     return id;
 }
 
@@ -1442,15 +1454,20 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectAt(
 
     g.selectedPath = bestPath;
     Path& selected = f.paths[bestPath];
-    selected.selected = true;
     if (bestAnchor >= 0) {
+        // Point selection is point-level only. Keeping path.selected false is
+        // what makes Transform Points move just the selected point instead of
+        // the whole shape.
+        selected.selected = false;
         Anchor& a = selected.anchors[bestAnchor];
         a.selected = adding ? !a.selected : true;
         g.selectedAnchor = bestAnchor;
         g.selectedSegment = -1;
         return 1;
     }
-    for (Anchor& a : selected.anchors) if (!a.hidden) a.selected = true;
+    // Whole-shape selection: keep the points unselected so the overlay does
+    // not draw a handle on every anchor.
+    selected.selected = true;
     g.selectedAnchor = -1;
     g.selectedSegment = bestSegment;
     return 2;
@@ -1895,6 +1912,228 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorEraseAtMode(
     }
     clearVectorSelection(f);
     return bestPath;
+}
+
+// ---------------------------------------------------------------------------
+// Read-only geometry for the editor overlay.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorAnchorData(
+        JNIEnv* env, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) {
+        return env->NewFloatArray(0);
+    }
+    const Path& p = f.paths[pathId];
+    std::vector<float> data;
+    data.reserve(p.anchors.size() * 8);
+    for (const Anchor& a : p.anchors) {
+        data.push_back(a.pos.x);
+        data.push_back(a.pos.y);
+        data.push_back(a.inHandle.x);
+        data.push_back(a.inHandle.y);
+        data.push_back(a.outHandle.x);
+        data.push_back(a.outHandle.y);
+        data.push_back(a.selected ? 1.0f : 0.0f);
+        data.push_back(a.hidden ? 1.0f : 0.0f);
+    }
+    jfloatArray result = env->NewFloatArray(static_cast<jsize>(data.size()));
+    if (result && !data.empty()) {
+        env->SetFloatArrayRegion(result, 0, static_cast<jsize>(data.size()), data.data());
+    }
+    return result;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSamplePath(
+        JNIEnv* env, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) {
+        return env->NewFloatArray(0);
+    }
+    std::vector<V2> pts = samplePath(f.paths[pathId]);
+    std::vector<float> data;
+    data.reserve(pts.size() * 2);
+    for (const V2& p : pts) {
+        data.push_back(p.x);
+        data.push_back(p.y);
+    }
+    jfloatArray result = env->NewFloatArray(static_cast<jsize>(data.size()));
+    if (result && !data.empty()) {
+        env->SetFloatArrayRegion(result, 0, static_cast<jsize>(data.size()), data.data());
+    }
+    return result;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorPathBounds(
+        JNIEnv* env, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) {
+        return env->NewFloatArray(0);
+    }
+    const Path& p = f.paths[pathId];
+    std::vector<V2> pts = samplePath(p);
+    if (pts.empty()) {
+        for (const Anchor& a : p.anchors) if (!a.hidden) pts.push_back(a.pos);
+    }
+    if (pts.empty()) return env->NewFloatArray(0);
+    float minX = pts[0].x, maxX = pts[0].x;
+    float minY = pts[0].y, maxY = pts[0].y;
+    for (const V2& v : pts) {
+        minX = std::min(minX, v.x);
+        maxX = std::max(maxX, v.x);
+        minY = std::min(minY, v.y);
+        maxY = std::max(maxY, v.y);
+    }
+    float data[4] = { minX, minY, maxX, maxY };
+    jfloatArray result = env->NewFloatArray(4);
+    if (result) env->SetFloatArrayRegion(result, 0, 4, data);
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorPathSelected(
+        JNIEnv*, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return JNI_FALSE;
+    return f.paths[pathId].selected ? JNI_TRUE : JNI_FALSE;
+}
+
+// LK_Curvature behaviour: drag side-to-side to change the curvature through a
+// selected point. Alt keeps the point peaked; Shift constrains the handle
+// direction to the existing one. No points are ever created here.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorAdjustCurvature(
+        JNIEnv*, jclass, jint pathId, jint anchorId, jfloat amount,
+        jboolean peaked, jboolean constrain) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
+    Anchor& a = p.anchors[anchorId];
+
+    if (peaked == JNI_TRUE) {
+        a.curvature = 0;
+        a.inHandle = v2(0.0f, 0.0f);
+        a.outHandle = v2(0.0f, 0.0f);
+        return;
+    }
+
+    int n = static_cast<int>(p.anchors.size());
+    V2 tangent = v2(1.0f, 0.0f);
+    float baseLen = 0.06f;
+    if (n > 1) {
+        int prev = (anchorId - 1 + n) % n;
+        int next = (anchorId + 1) % n;
+        bool havePrev = p.closed || anchorId > 0;
+        bool haveNext = p.closed || anchorId < n - 1;
+        V2 dir = v2(0.0f, 0.0f);
+        if (havePrev && haveNext) dir = p.anchors[next].pos - p.anchors[prev].pos;
+        else if (haveNext) dir = p.anchors[next].pos - a.pos;
+        else if (havePrev) dir = a.pos - p.anchors[prev].pos;
+        if (length(dir) > 1e-8f) tangent = normalized(dir);
+
+        // Scale the handles to the surrounding segment length, so the same
+        // drag feels consistent on small and large shapes.
+        float dPrev = havePrev ? distanceV2(a.pos, p.anchors[prev].pos) : 0.0f;
+        float dNext = haveNext ? distanceV2(a.pos, p.anchors[next].pos) : 0.0f;
+        float avg = (dPrev + dNext) * 0.5f;
+        if (avg > 1e-5f) baseLen = avg * 0.33f;
+    }
+    if (constrain == JNI_TRUE) {
+        V2 current = a.outHandle;
+        if (length(current) < 1e-8f) current = tangent;
+        tangent = normalized(current);
+    }
+
+    // Curvature is directional, as in the reference tool: drag right to make
+    // the curve rounder, drag left to flatten it. A strong drag to the left
+    // collapses the handles and produces a peaked corner.
+    float factor = 1.0f + amount * 2.0f;
+    factor = std::max(0.0f, std::min(2.5f, factor));
+    if (factor < 0.06f) {
+        a.curvature = 0;
+        a.inHandle = v2(0.0f, 0.0f);
+        a.outHandle = v2(0.0f, 0.0f);
+        return;
+    }
+    a.curvature = 1;
+    float len = std::max(0.0005f, std::min(0.5f, baseLen * factor));
+    a.inHandle = tangent * -len;
+    a.outHandle = tangent * len;
+}
+
+// Point-deformation tools (Perspective / Shear / Bend / Noise). They operate
+// on the current selection and never change the point count.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorTransformSelected(
+        JNIEnv*, jclass, jint mode, jfloat amount) {
+    Frame& f = currentFrame();
+    V2 c = selectionCenter(f);
+    for (Path& p : f.paths) {
+        bool pathSelected = p.selected;
+        for (Anchor& a : p.anchors) {
+            if (a.hidden) continue;
+            if (!pathSelected && !a.selected) continue;
+            float dy = a.pos.y - c.y;
+            if (mode == 0) {                 // shear
+                a.pos.x += amount * dy;
+            } else if (mode == 1) {          // perspective
+                a.pos.x = c.x + (a.pos.x - c.x) * (1.0f + amount * dy * 2.0f);
+            } else if (mode == 2) {          // bend
+                a.pos.x += amount * std::sin(dy * 3.14159265f);
+            } else if (mode == 3) {          // noise
+                a.pos.x += amount * (static_cast<float>(std::rand() % 200 - 100) / 100.0f);
+                a.pos.y += amount * (static_cast<float>(std::rand() % 200 - 100) / 100.0f);
+            }
+        }
+    }
+}
+
+// Remove nearly-collinear points from the selection (Point Reduction).
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorReduceSelected(
+        JNIEnv*, jclass, jfloat epsilon) {
+    Frame& f = currentFrame();
+    int removed = 0;
+    for (Path& p : f.paths) {
+        if (p.anchors.size() < 3) continue;
+        bool pathSelected = p.selected;
+        std::vector<Anchor> keep;
+        keep.reserve(p.anchors.size());
+        for (size_t i = 0; i < p.anchors.size(); ++i) {
+            const Anchor& a = p.anchors[i];
+            bool endpoint = !p.closed && (i == 0 || i + 1 == p.anchors.size());
+            bool selected = pathSelected || a.selected;
+            if (!selected || endpoint || keep.empty()) {
+                keep.push_back(a);
+                continue;
+            }
+            const V2& prev = keep.back().pos;
+            const V2& next = p.anchors[(i + 1) % p.anchors.size()].pos;
+            V2 ab = next - prev;
+            float len2 = ab.x * ab.x + ab.y * ab.y;
+            float t = 0.0f;
+            if (len2 > 1e-9f) {
+                t = ((a.pos.x - prev.x) * ab.x + (a.pos.y - prev.y) * ab.y) / len2;
+                t = std::max(0.0f, std::min(1.0f, t));
+            }
+            V2 proj = prev + ab * t;
+            float d = length(a.pos - proj);
+            if (d < epsilon) {
+                ++removed;
+            } else {
+                keep.push_back(a);
+            }
+        }
+        if (keep.size() >= 2) {
+            p.anchors = keep;
+            rebuildSegments(p);
+        }
+    }
+    return removed;
 }
 
 }  // extern "C"

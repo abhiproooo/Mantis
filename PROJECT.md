@@ -37,23 +37,23 @@ They are recorded here so they are not rebuilt.
 | Per-frame SVG + animated SMIL SVG export | DONE | `NativeEngine.frameSvg`, `animatedSvg`. |
 | Project JSON/SMIL agent envelope | DONE | `NativeEngine.serializeProject`, `loadProject`, `framesEnvelope`. |
 | FPS cap 30 | DONE | `EditorActivity` clamps FPS to `1..30`. |
-| Moho vector research notes | DONE | `/sdcard/lua scripts moho/MOHO_VECTOR_WORKSPACE_RESEARCH_2026-12-01.md`. |
-| Moho Lua workspace/vector script additions | DONE | `/sdcard/lua scripts moho/from_mohoscripts/workspace_vector_additions_2026-12-01/` (14 bundles, 23 Lua files, download report). |
+| Vector-tool research notes | DONE | Local reference notes from the vector-tool study. |
+| Vector reference scripts reviewed | DONE | Local reference scripts used only for behavior notes; no script is copied into the app. |
 
 ## Research sources
 
-Official Moho tutorials used as behavior references:
+Public drawing-tool tutorials used as behavior references:
 
-- Drawing tools improvements — Moho 14.5 Tutorial: https://youtu.be/GfE_vk3D1QY
-- New Points & Shapes Selection — Moho 14.5 Tutorial: https://youtu.be/Sixq7t6gzq0
-- New Paint Bucket — Moho 14.5 Tutorial: https://youtu.be/r9VHRdwcdTw
+- Drawing tools improvements: https://youtu.be/GfE_vk3D1QY
+- New Points & Shapes Selection: https://youtu.be/Sixq7t6gzq0
+- New Paint Bucket: https://youtu.be/r9VHRdwcdTw
 - Part 16/38 Drawing shapes tools + Freehand tools: https://youtu.be/k5OJCS8g8ow
 - Part 17/38 Add and edit points: https://youtu.be/GE2074GOyVo
 - Part 18/38 Fill tools: https://youtu.be/iv9szThByhw
 - Official course playlist: https://www.youtube.com/playlist?list=PLynyD-7entJ2giKWS9ReviR-exwJ3UJ3T
 
-Local Lua references are under `/sdcard/lua scripts moho/from_mohoscripts/`.
-They are reference material only; no Lua is copied into the app.
+Local reference scripts are kept outside the repository.
+They are reference material only; no script is copied into the app.
 
 ## Phase map
 
@@ -92,10 +92,10 @@ This section is updated as the Lua interaction pass completes.
 
 Status: IN PROGRESS
 
-Required state observed in Moho Lua:
+Required state observed in the reference scripts:
 
 - anchors are 2D positions with cubic control handles
-- curvature is explicit (`MOHO.PEAKED`, `MOHO.SMOOTH`, numeric curvature)
+- curvature is explicit (`PEAKED`, `SMOOTH`, numeric curvature)
 - curves have closed/open state (`curve.fClosed`)
 - shapes own fill and outline flags (`shape.fHasFill`, `shape.fHasOutline`)
 - segments can be on/off (`curve:SetSegmentOn(segID, false)`)
