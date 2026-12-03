@@ -88,122 +88,107 @@ class EditorActivity : Activity() {
             onCommit = { renderTimeline(); renderTracks() }
         }
 
-        // Draw toolbar: horizontal grid, icon-only, matching Moho's Draw section.
-        // At least 5 tools per row. Shape primitives are NOT on the main toolbar —
-        // they expand from Draw Shape.
+        // Draw toolbar: horizontal, icon-only, at least five tools per row.
+        // Every row is weight-distributed, so the icons fill the width and there
+        // is no empty strip on the right. Shape primitives stay inside the
+        // Draw Shape tray and never appear on the main bar.
         val topBar = Ui.column(this).apply {
             setBackgroundColor(Color.parseColor("#FF1A1A1A"))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // Row 1: Select Points, Transform Points, Add Point, Curvature, Brush
-        val row1 = Ui.row(this).apply {
+        fun barRow(): LinearLayout = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 46))
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
-        row1.addView(icon(IconButton.Icon.CLOSE) { finish() })
+
+        // Row 1: Close, Select Points, Transform Points, Add Point, Curvature, Options, More
+        val row1 = barRow()
+        row1.addView(barButton(IconButton.Icon.CLOSE) { finish() })
         listOf(
             CanvasView.Tool.SELECT_POINT to IconButton.Icon.POINT_SELECT,
             CanvasView.Tool.TRANSFORM_POINTS to IconButton.Icon.TRANSFORM,
             CanvasView.Tool.INSERT_POINT to IconButton.Icon.POINT_ADD,
-            CanvasView.Tool.CURVATURE to IconButton.Icon.CURVATURE,
-            CanvasView.Tool.BRUSH to IconButton.Icon.BRUSH
+            CanvasView.Tool.CURVATURE to IconButton.Icon.CURVATURE
         ).forEach { (tool, ic) ->
-            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            val b = barButton(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
             row1.addView(b)
         }
-        row1.addView(icon(IconButton.Icon.OPTIONS) { showToolOptions() })
-        row1.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
-        topBar.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            addView(row1)
-        })
+        row1.addView(barButton(IconButton.Icon.OPTIONS) { showToolOptions() })
+        row1.addView(barButton(IconButton.Icon.MORE) { showMoreMenu() })
+        topBar.addView(row1)
 
-        // Row 2: Freehand, Blob Brush, Draw Shape (expandable), Delete Edge, Magnet
-        val row2 = Ui.row(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
+        // Row 2: Freehand, Draw Shape (expandable), Delete Edge, Magnet, Brush
+        val row2 = barRow()
+        val freehandButton = barButton(IconButton.Icon.FREEHAND, canvas.tool == CanvasView.Tool.FREEHAND) {
+            selectTool(CanvasView.Tool.FREEHAND)
         }
+        toolButtons[CanvasView.Tool.FREEHAND] = freehandButton
+        row2.addView(freehandButton)
+        shapeAddButton = barButton(IconButton.Icon.SHAPE_ADD) { toggleShapeTray() }
+        row2.addView(shapeAddButton)
         listOf(
-            CanvasView.Tool.FREEHAND to IconButton.Icon.FREEHAND,
-            CanvasView.Tool.BLOB_BRUSH to IconButton.Icon.BLOB,
             CanvasView.Tool.ERASE_EDGE to IconButton.Icon.ERASE_EDGE,
-            CanvasView.Tool.MAGNET to IconButton.Icon.MAGNET
+            CanvasView.Tool.MAGNET to IconButton.Icon.MAGNET,
+            CanvasView.Tool.BRUSH to IconButton.Icon.BRUSH
         ).forEach { (tool, ic) ->
-            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            val b = barButton(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
             row2.addView(b)
         }
-        // Draw Shape button — expands to show shape primitives (Line, Rect, Ellipse, Triangle, Diamond)
-        shapeAddButton = icon(IconButton.Icon.SHAPE_ADD) { toggleShapeTray() }
-        row2.addView(shapeAddButton)
-        topBar.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            addView(row2)
-        })
+        topBar.addView(row2)
 
-        // Row 3: Eraser, Point Reduction, Scatter Brush, Fill, Paint Bucket
-        val row3 = Ui.row(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
-        }
+        // Row 3: Blob Brush, Eraser, Point Reduction, Scatter Brush, Paint Bucket
+        val row3 = barRow()
         listOf(
+            CanvasView.Tool.BLOB_BRUSH to IconButton.Icon.BLOB,
             CanvasView.Tool.ERASER to IconButton.Icon.ERASER,
             CanvasView.Tool.POINT_REDUCTION to IconButton.Icon.POINT_REDUCTION,
             CanvasView.Tool.SCATTER_BRUSH to IconButton.Icon.SCATTER_BRUSH,
-            CanvasView.Tool.FILL to IconButton.Icon.FILL,
             CanvasView.Tool.PAINT_BUCKET to IconButton.Icon.PAINT_BUCKET
         ).forEach { (tool, ic) ->
-            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            val b = barButton(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
             row3.addView(b)
         }
-        topBar.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            addView(row3)
-        })
+        topBar.addView(row3)
 
-        // Row 4: Lasso, Perspective Points, Shear Points, Bend Points, Noise
-        val row4 = Ui.row(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
-        }
+        // Row 4: Perspective Points, Shear Points, Bend Points, Noise, Lasso
+        val row4 = barRow()
         listOf(
-            CanvasView.Tool.LASSO to IconButton.Icon.LASSO,
             CanvasView.Tool.PERSPECTIVE_POINTS to IconButton.Icon.PERSPECTIVE_POINTS,
             CanvasView.Tool.SHEAR_POINTS to IconButton.Icon.SHEAR_POINTS,
             CanvasView.Tool.BEND_POINTS to IconButton.Icon.BEND_POINTS,
-            CanvasView.Tool.NOISE to IconButton.Icon.NOISE
+            CanvasView.Tool.NOISE to IconButton.Icon.NOISE,
+            CanvasView.Tool.LASSO to IconButton.Icon.LASSO
         ).forEach { (tool, ic) ->
-            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            val b = barButton(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
             row4.addView(b)
         }
-        topBar.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            addView(row4)
-        })
+        topBar.addView(row4)
 
         root.addView(topBar)
 
-        // Shape chooser tray — revealed by Draw Shape button.
-        // Contains only the 5 vector shape primitives; not on the main toolbar.
+        // Shape chooser tray — revealed by Draw Shape button. The primitives
+        // live here only; they are not part of the main toolbar.
         shapeTray = HorizontalScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 52))
             setBackgroundColor(Color.parseColor("#FF1A1A1A"))
             isHorizontalScrollBarEnabled = false
+            isFillViewport = true
             visibility = View.GONE
         }
         val shapeBar = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(this@EditorActivity, 12), 0, Ui.dp(this@EditorActivity, 12), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 52))
+            setPadding(Ui.dp(this@EditorActivity, 6), 0, Ui.dp(this@EditorActivity, 6), 0)
         }
         listOf(
             CanvasView.Tool.VECTOR_LINE to IconButton.Icon.SHAPE_LINE,
@@ -212,7 +197,7 @@ class EditorActivity : Activity() {
             CanvasView.Tool.VECTOR_TRIANGLE to IconButton.Icon.SHAPE_TRIANGLE,
             CanvasView.Tool.VECTOR_DIAMOND to IconButton.Icon.SHAPE_DIAMOND
         ).forEach { (t, ic) ->
-            val b = icon(ic, t == canvas.tool) { selectTool(t) }
+            val b = barButton(ic, t == canvas.tool) { selectTool(t) }
             shapeButtons[t] = b
             shapeBar.addView(b)
         }
@@ -282,6 +267,15 @@ class EditorActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 44), Ui.dp(this@EditorActivity, 44))
         }
 
+    /** Toolbar button that shares the row width instead of leaving a gap on the right. */
+    private fun barButton(type: IconButton.Icon, selected: Boolean = false, onClick: () -> Unit): IconButton =
+        IconButton(this).apply {
+            icon = type
+            active = selected
+            this.onClick = onClick
+            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 46), 1f)
+        }
+
     private fun toolIcon(tool: CanvasView.Tool): IconButton.Icon = when (tool) {
         CanvasView.Tool.BRUSH -> IconButton.Icon.BRUSH
         CanvasView.Tool.ERASER -> IconButton.Icon.ERASER
@@ -327,7 +321,16 @@ class EditorActivity : Activity() {
 
     private fun selectTool(tool: CanvasView.Tool) {
         canvas.tool = tool
-        toolButtons.forEach { (t, b) -> b.active = (t == tool) }
+        // Repaint every button: setting `active` alone does not invalidate a
+        // custom View, which is why only the initially selected tool glowed.
+        toolButtons.forEach { (t, b) ->
+            b.active = (t == tool)
+            b.invalidate()
+        }
+        shapeButtons.forEach { (t, b) ->
+            b.active = (t == tool)
+            b.invalidate()
+        }
         if (isShapeTool(tool)) {
             shapeAddButton.icon = toolIcon(tool)
             shapeAddButton.active = true
@@ -380,18 +383,24 @@ class EditorActivity : Activity() {
             CanvasView.Tool.VECTOR_LINE, CanvasView.Tool.VECTOR_RECT,
             CanvasView.Tool.VECTOR_ELLIPSE, CanvasView.Tool.VECTOR_TRIANGLE,
             CanvasView.Tool.VECTOR_DIAMOND -> {
-                add("Width") { seekDialog("Line width", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
-                add("Fill") { canvas.autoFill = !canvas.autoFill; toast("Auto fill ${if (canvas.autoFill) "on" else "off"}") }
-                add("Outline") { canvas.autoOutline = !canvas.autoOutline; toast("Auto outline ${if (canvas.autoOutline) "on" else "off"}") }
-                add("Color") { colorDialog() }
-                add("Style: fill") { canvas.applySelectedStyle(true, false) }
-                add("Style: outline") { canvas.applySelectedStyle(false, true) }
+                add("Shape style…") { showStyleDialog() }
+                add("Fill color") { colorDialog("Fill color") { canvas.fillColor = it } }
+                add("Outline color") { colorDialog("Outline color") { canvas.strokeColor = it } }
+                add("Line width") { seekDialog("Line width", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+                add("Fill on/off") { canvas.autoFill = !canvas.autoFill; toast("Fill ${if (canvas.autoFill) "on" else "off"}") }
+                add("Outline on/off") { canvas.autoOutline = !canvas.autoOutline; toast("Outline ${if (canvas.autoOutline) "on" else "off"}") }
+                add("Apply style") { canvas.applySelectedStyle(canvas.autoFill, canvas.autoOutline) }
+                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
             }
             CanvasView.Tool.FREEHAND, CanvasView.Tool.BLOB_BRUSH -> {
+                add("Shape style…") { showStyleDialog() }
                 add("Simplify") { seekDialog("Point reduction", 0, 100, canvas.simplifyValue) { canvas.simplifyValue = it } }
                 add("Sharp corners") { canvas.sharpCorners = !canvas.sharpCorners; toast("Sharp corners ${if (canvas.sharpCorners) "on" else "off"}") }
-                add("Fill") { canvas.autoFill = !canvas.autoFill; toast("Auto fill ${if (canvas.autoFill) "on" else "off"}") }
-                add("Color") { colorDialog() }
+                add("Fill on/off") { canvas.autoFill = !canvas.autoFill; toast("Fill ${if (canvas.autoFill) "on" else "off"}") }
+                add("Outline on/off") { canvas.autoOutline = !canvas.autoOutline; toast("Outline ${if (canvas.autoOutline) "on" else "off"}") }
+                add("Fill color") { colorDialog("Fill color") { canvas.fillColor = it } }
+                add("Outline color") { colorDialog("Outline color") { canvas.strokeColor = it } }
+                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
             }
             CanvasView.Tool.INSERT_POINT, CanvasView.Tool.CURVE -> {
                 add("Peak") { canvas.vectorCurvature = 0; toast("Curvature: peak") }
@@ -401,6 +410,8 @@ class EditorActivity : Activity() {
                 add("Cancel") { canvas.cancelVectorPath() }
             }
             CanvasView.Tool.SELECT_POINT, CanvasView.Tool.TRANSFORM_POINTS -> {
+                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
+                add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate() }
                 add("Connect") { canvas.selectConnectedPoints() }
                 add("Scale up") { NativeEngine.vectorScaleSelected(1.1f); canvas.invalidate() }
                 add("Scale down") { NativeEngine.vectorScaleSelected(0.9f); canvas.invalidate() }
@@ -416,6 +427,7 @@ class EditorActivity : Activity() {
                 add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate() }
             }
             CanvasView.Tool.CURVATURE -> {
+                add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate() }
                 add("Peak") { applyCurvature(0) }
                 add("Smooth") { applyCurvature(1) }
                 add("Correct") { applyCurvature(1) }
@@ -470,15 +482,56 @@ class EditorActivity : Activity() {
         } else toast("Select a point first")
     }
 
-    private fun colorDialog(onPick: ((Int) -> Unit)? = null) {
-        val names = arrayOf("Black", "White", "Red", "Green", "Blue", "Pink", "Cyan", "Yellow")
+    private fun colorDialog(title: String = "Color", onPick: ((Int) -> Unit)? = null) {
+        val names = arrayOf("Black", "White", "Red", "Green", "Blue", "Pink", "Cyan", "Yellow",
+            "Orange", "Purple", "Grey", "Brown")
         val colors = intArrayOf(Color.BLACK, Color.WHITE, Color.RED, Color.GREEN, Color.BLUE,
-            Color.parseColor("#FFE91E63"), Color.CYAN, Color.YELLOW)
-        AlertDialog.Builder(this).setTitle("Color").setItems(names) { _, i ->
-            canvas.color = colors[i]
-            canvas.fillColor = colors[i]
-            canvas.strokeColor = colors[i]
-            onPick?.invoke(colors[i])
+            Color.parseColor("#FFE91E63"), Color.CYAN, Color.YELLOW,
+            Color.parseColor("#FFFF9800"), Color.parseColor("#FF9C27B0"),
+            Color.parseColor("#FF9E9E9E"), Color.parseColor("#FF795548"))
+        AlertDialog.Builder(this).setTitle(title).setItems(names) { _, i ->
+            if (onPick != null) {
+                onPick(colors[i])
+            } else {
+                canvas.color = colors[i]
+                canvas.fillColor = colors[i]
+                canvas.strokeColor = colors[i]
+            }
+        }.show()
+    }
+
+    /** Shape style: fill and outline are independent switches. */
+    private fun showStyleDialog() {
+        val items = arrayOf(
+            "Fill: ${if (canvas.autoFill) "on" else "off"}",
+            "Outline: ${if (canvas.autoOutline) "on" else "off"}",
+            "Fill color",
+            "Outline color",
+            "Line width",
+            "Apply to selected shape"
+        )
+        AlertDialog.Builder(this).setTitle("Shape style").setItems(items) { _, i ->
+            when (i) {
+                0 -> {
+                    canvas.autoFill = !canvas.autoFill
+                    toast("Fill ${if (canvas.autoFill) "on" else "off"}")
+                    showStyleDialog()
+                }
+                1 -> {
+                    canvas.autoOutline = !canvas.autoOutline
+                    toast("Outline ${if (canvas.autoOutline) "on" else "off"}")
+                    showStyleDialog()
+                }
+                2 -> colorDialog("Fill color") { canvas.fillColor = it }
+                3 -> colorDialog("Outline color") { canvas.strokeColor = it }
+                4 -> seekDialog("Line width", 1, 100, canvas.brushSize.toInt()) {
+                    canvas.brushSize = it.toFloat()
+                }
+                5 -> {
+                    canvas.applySelectedStyle(canvas.autoFill, canvas.autoOutline)
+                    toast("Style applied to selected shape")
+                }
+            }
         }.show()
     }
 

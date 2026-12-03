@@ -31,6 +31,7 @@ class IconButton @JvmOverloads constructor(
     var active: Boolean = false
     var tint: Int = Color.WHITE
     var onClick: (() -> Unit)? = null
+    private var pressed: Boolean = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -42,6 +43,10 @@ class IconButton @JvmOverloads constructor(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFE91E63") }
     private val bgClear = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.TRANSPARENT }
+    private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#33FFFFFF")
+        style = Paint.Style.FILL
+    }
 
     init {
         setWillNotDraw(false)
@@ -54,6 +59,11 @@ class IconButton @JvmOverloads constructor(
         val s = minOf(w, h) * 0.28f
         paint.color = if (active) Color.WHITE else tint
         fillPaint.color = if (active) Color.WHITE else tint
+        if (pressed && !active) {
+            val r = minOf(w, h) * 0.46f
+            canvas.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r),
+                r * 0.35f, r * 0.35f, pressPaint)
+        }
         if (active) {
             // Glow halo behind the active icon so selection is obvious
             val r = minOf(w, h) * 0.55f
@@ -434,9 +444,37 @@ class IconButton @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val inside = event.x >= 0f && event.y >= 0f &&
+            event.x <= width.toFloat() && event.y <= height.toFloat()
         when (event.actionMasked) {
-            MotionEvent.ACTION_UP -> { onClick?.invoke(); performClick(); return true }
+            MotionEvent.ACTION_DOWN -> {
+                pressed = true
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (pressed != inside) {
+                    pressed = inside
+                    invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val fire = pressed && inside
+                pressed = false
+                invalidate()
+                if (fire) {
+                    onClick?.invoke()
+                    performClick()
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pressed = false
+                invalidate()
+                return true
+            }
         }
-        return true
+        return super.onTouchEvent(event)
     }
 }
