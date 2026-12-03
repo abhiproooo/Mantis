@@ -120,17 +120,15 @@ class EditorActivity : Activity() {
             addView(row1)
         })
 
-        // Row 2: Freehand, Draw Shape (expandable), Delete Edge, Magnet, Blob Brush, Eraser
+        // Row 2: Freehand, Draw Shape (expandable), Delete Edge, Magnet
         val row2 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         listOf(
             CanvasView.Tool.FREEHAND to IconButton.Icon.FREEHAND,
-            CanvasView.Tool.BLOB_BRUSH to IconButton.Icon.BLOB,
             CanvasView.Tool.ERASE_EDGE to IconButton.Icon.ERASE_EDGE,
-            CanvasView.Tool.MAGNET to IconButton.Icon.MAGNET,
-            CanvasView.Tool.ERASER to IconButton.Icon.ERASER
+            CanvasView.Tool.MAGNET to IconButton.Icon.MAGNET
         ).forEach { (tool, ic) ->
             val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
@@ -145,18 +143,16 @@ class EditorActivity : Activity() {
             addView(row2)
         })
 
-        // Row 3: Point Reduction, Scatter Brush, Perspective Points, Shear Points, Bend Points, Noise
+        // Row 3: Blob Brush, Eraser, Point Reduction, Scatter Brush
         val row3 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         listOf(
+            CanvasView.Tool.BLOB_BRUSH to IconButton.Icon.BLOB,
+            CanvasView.Tool.ERASER to IconButton.Icon.ERASER,
             CanvasView.Tool.POINT_REDUCTION to IconButton.Icon.POINT_REDUCTION,
-            CanvasView.Tool.SCATTER_BRUSH to IconButton.Icon.SCATTER_BRUSH,
-            CanvasView.Tool.PERSPECTIVE_POINTS to IconButton.Icon.PERSPECTIVE_POINTS,
-            CanvasView.Tool.SHEAR_POINTS to IconButton.Icon.SHEAR_POINTS,
-            CanvasView.Tool.BEND_POINTS to IconButton.Icon.BEND_POINTS,
-            CanvasView.Tool.NOISE to IconButton.Icon.NOISE
+            CanvasView.Tool.SCATTER_BRUSH to IconButton.Icon.SCATTER_BRUSH
         ).forEach { (tool, ic) ->
             val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
@@ -166,6 +162,27 @@ class EditorActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             addView(row3)
+        })
+
+        // Row 4: Perspective Points, Shear Points, Bend Points, Noise
+        val row4 = Ui.row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
+        }
+        listOf(
+            CanvasView.Tool.PERSPECTIVE_POINTS to IconButton.Icon.PERSPECTIVE_POINTS,
+            CanvasView.Tool.SHEAR_POINTS to IconButton.Icon.SHEAR_POINTS,
+            CanvasView.Tool.BEND_POINTS to IconButton.Icon.BEND_POINTS,
+            CanvasView.Tool.NOISE to IconButton.Icon.NOISE
+        ).forEach { (tool, ic) ->
+            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            toolButtons[tool] = b
+            row4.addView(b)
+        }
+        topBar.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(row4)
         })
 
         root.addView(topBar)
