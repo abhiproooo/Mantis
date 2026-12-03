@@ -67,6 +67,7 @@ class CanvasView @JvmOverloads constructor(
     // Eyedropper mode used by the Style panel: the next tap samples the paper.
     var pickColorMode: Boolean = false
     var onColorPicked: ((Int) -> Unit)? = null
+    private var swallowGesture = false
     var onCommit: (() -> Unit)? = null
     var onSelectionChanged: ((Int) -> Unit)? = null
 
@@ -510,6 +511,16 @@ class CanvasView @JvmOverloads constructor(
             return true
         }
 
+        // Swallow the rest of an eyedropper tap so it cannot also start a
+        // stroke or create a zero-size shape on release.
+        if (swallowGesture) {
+            if (event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                swallowGesture = false
+            }
+            return true
+        }
+
         val base = toBase(event.x, event.y)
         val x = ((base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
         val y = ((base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -518,6 +529,7 @@ class CanvasView @JvmOverloads constructor(
         if (pickColorMode && event.actionMasked == MotionEvent.ACTION_DOWN) {
             val picked = sampleColor(x, y)
             pickColorMode = false
+            swallowGesture = true
             onColorPicked?.invoke(picked)
             invalidate()
             return true
