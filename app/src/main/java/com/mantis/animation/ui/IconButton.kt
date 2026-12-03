@@ -50,6 +50,10 @@ class IconButton @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat(); val h = height.toFloat()
+        val cx = w / 2; val cy = h / 2
+        val s = minOf(w, h) * 0.28f
+        paint.color = if (active) Color.WHITE else tint
+        fillPaint.color = if (active) Color.WHITE else tint
         if (active) {
             // Glow halo behind the active icon so selection is obvious
             val r = minOf(w, h) * 0.55f
@@ -60,10 +64,6 @@ class IconButton @JvmOverloads constructor(
             canvas.drawCircle(cx, cy, r, glow)
             canvas.drawRoundRect(RectF(w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r), r * 0.35f, r * 0.35f, bgPaint)
         }
-        val cx = w / 2; val cy = h / 2
-        val s = minOf(w, h) * 0.28f
-        paint.color = if (active) Color.WHITE else tint
-        fillPaint.color = if (active) Color.WHITE else tint
         when (icon) {
             Icon.CLOSE -> {
                 canvas.drawLine(cx - s, cy - s, cx + s, cy + s, paint)
