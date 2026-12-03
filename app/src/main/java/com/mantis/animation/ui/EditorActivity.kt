@@ -41,6 +41,9 @@ class EditorActivity : Activity() {
     private var playing = false
     private val handler = Handler(Looper.getMainLooper())
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
+    private val shapeButtons = mutableMapOf<CanvasView.Tool, IconButton>()
+    private lateinit var shapeTray: HorizontalScrollView
+    private lateinit var shapeAddButton: IconButton
     private val brushNames = arrayOf(
         "Pen", "Pen (Soft)", "Pen (Choppy)", "Sketch", "Airbrush", "Crayon", "Pencil",
         "Pencil H", "Pencil HB", "Pencil B", "Brush", "Highlighter", "Ink", "Marker",
@@ -85,27 +88,25 @@ class EditorActivity : Activity() {
             onCommit = { renderTimeline(); renderTracks() }
         }
 
-        // Draw toolbar: horizontal grid, 6 icon-only tools per row, matching the
-        // Moho Draw section. Close on the left, OPTIONS/MORE on the right.
+        // Draw toolbar: horizontal grid, icon-only, matching Moho's Draw section.
+        // Shape primitives are NOT on the main toolbar — they expand from Draw Shape.
         val topBar = Ui.column(this).apply {
             setBackgroundColor(Color.parseColor("#FF1A1A1A"))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // Row 1: draw tools from the Moho Draw section (6 per row).
+        // Row 1: Select Points, Transform Points, Add Point, Curvature
         val row1 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         row1.addView(icon(IconButton.Icon.CLOSE) { finish() })
         listOf(
-            CanvasView.Tool.BRUSH to IconButton.Icon.BRUSH,
-            CanvasView.Tool.ERASER to IconButton.Icon.ERASER,
-            CanvasView.Tool.LASSO to IconButton.Icon.LASSO,
-            CanvasView.Tool.TEXT to IconButton.Icon.TEXT,
-            CanvasView.Tool.CURVE to IconButton.Icon.CURVE,
-            CanvasView.Tool.INSERT_POINT to IconButton.Icon.POINT_ADD
+            CanvasView.Tool.SELECT_POINT to IconButton.Icon.POINT_SELECT,
+            CanvasView.Tool.TRANSFORM_POINTS to IconButton.Icon.TRANSFORM,
+            CanvasView.Tool.INSERT_POINT to IconButton.Icon.POINT_ADD,
+            CanvasView.Tool.CURVATURE to IconButton.Icon.CURVATURE
         ).forEach { (tool, ic) ->
             val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
@@ -119,30 +120,82 @@ class EditorActivity : Activity() {
             addView(row1)
         })
 
-        // Row 2: vector shape tools (6 per row).
+        // Row 2: Freehand, Draw Shape (expandable), Delete Edge, Magnet, Blob Brush, Eraser
         val row2 = Ui.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
         }
         listOf(
-            CanvasView.Tool.VECTOR_LINE to IconButton.Icon.SHAPE_LINE,
-            CanvasView.Tool.VECTOR_RECT to IconButton.Icon.SHAPE_RECT,
-            CanvasView.Tool.VECTOR_ELLIPSE to IconButton.Icon.SHAPE_ELLIPSE,
-            CanvasView.Tool.VECTOR_TRIANGLE to IconButton.Icon.SHAPE_TRIANGLE,
-            CanvasView.Tool.VECTOR_DIAMOND to IconButton.Icon.SHAPE_DIAMOND,
-            CanvasView.Tool.FREEHAND to IconButton.Icon.FREEHAND
+            CanvasView.Tool.FREEHAND to IconButton.Icon.FREEHAND,
+            CanvasView.Tool.BLOB_BRUSH to IconButton.Icon.BLOB,
+            CanvasView.Tool.ERASE_EDGE to IconButton.Icon.ERASE_EDGE,
+            CanvasView.Tool.MAGNET to IconButton.Icon.MAGNET,
+            CanvasView.Tool.ERASER to IconButton.Icon.ERASER
         ).forEach { (tool, ic) ->
             val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
             toolButtons[tool] = b
             row2.addView(b)
         }
+        // Draw Shape button — expands to show shape primitives (Line, Rect, Ellipse, Triangle, Diamond)
+        shapeAddButton = icon(IconButton.Icon.SHAPE_ADD) { toggleShapeTray() }
+        row2.addView(shapeAddButton)
         topBar.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             addView(row2)
         })
 
+        // Row 3: Point Reduction, Scatter Brush, Perspective Points, Shear Points, Bend Points, Noise
+        val row3 = Ui.row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
+        }
+        listOf(
+            CanvasView.Tool.POINT_REDUCTION to IconButton.Icon.POINT_REDUCTION,
+            CanvasView.Tool.SCATTER_BRUSH to IconButton.Icon.SCATTER_BRUSH,
+            CanvasView.Tool.PERSPECTIVE_POINTS to IconButton.Icon.PERSPECTIVE_POINTS,
+            CanvasView.Tool.SHEAR_POINTS to IconButton.Icon.SHEAR_POINTS,
+            CanvasView.Tool.BEND_POINTS to IconButton.Icon.BEND_POINTS,
+            CanvasView.Tool.NOISE to IconButton.Icon.NOISE
+        ).forEach { (tool, ic) ->
+            val b = icon(ic, tool == canvas.tool) { selectTool(tool) }
+            toolButtons[tool] = b
+            row3.addView(b)
+        }
+        topBar.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(row3)
+        })
+
         root.addView(topBar)
+
+        // Shape chooser tray — revealed by Draw Shape button.
+        // Contains only the 5 vector shape primitives; not on the main toolbar.
+        shapeTray = HorizontalScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 52))
+            setBackgroundColor(Color.parseColor("#FF1A1A1A"))
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+        }
+        val shapeBar = Ui.row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 12), 0, Ui.dp(this@EditorActivity, 12), 0)
+        }
+        listOf(
+            CanvasView.Tool.VECTOR_LINE to IconButton.Icon.SHAPE_LINE,
+            CanvasView.Tool.VECTOR_RECT to IconButton.Icon.SHAPE_RECT,
+            CanvasView.Tool.VECTOR_ELLIPSE to IconButton.Icon.SHAPE_ELLIPSE,
+            CanvasView.Tool.VECTOR_TRIANGLE to IconButton.Icon.SHAPE_TRIANGLE,
+            CanvasView.Tool.VECTOR_DIAMOND to IconButton.Icon.SHAPE_DIAMOND
+        ).forEach { (t, ic) ->
+            val b = icon(ic, t == canvas.tool) { selectTool(t) }
+            shapeButtons[t] = b
+            shapeBar.addView(b)
+        }
+        shapeTray.addView(shapeBar)
+        root.addView(shapeTray)
 
         val stage = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -192,7 +245,7 @@ class EditorActivity : Activity() {
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
 
         setContentView(root)
-        selectTool(CanvasView.Tool.BRUSH)
+        selectTool(CanvasView.Tool.SELECT_POINT)
         renderTimeline(); renderTracks(); updateTime()
         handleDeepLink()
     }
@@ -227,12 +280,41 @@ class EditorActivity : Activity() {
         CanvasView.Tool.TRANSFORM_POINTS -> IconButton.Icon.TRANSFORM
         CanvasView.Tool.CURVATURE -> IconButton.Icon.CURVATURE
         CanvasView.Tool.ERASE_EDGE -> IconButton.Icon.ERASE_EDGE
+        CanvasView.Tool.MAGNET -> IconButton.Icon.MAGNET
+        CanvasView.Tool.POINT_REDUCTION -> IconButton.Icon.POINT_REDUCTION
+        CanvasView.Tool.SCATTER_BRUSH -> IconButton.Icon.SCATTER_BRUSH
+        CanvasView.Tool.PERSPECTIVE_POINTS -> IconButton.Icon.PERSPECTIVE_POINTS
+        CanvasView.Tool.SHEAR_POINTS -> IconButton.Icon.SHEAR_POINTS
+        CanvasView.Tool.BEND_POINTS -> IconButton.Icon.BEND_POINTS
+        CanvasView.Tool.NOISE -> IconButton.Icon.NOISE
         else -> IconButton.Icon.SELECT
+    }
+
+    private fun isShapeTool(tool: CanvasView.Tool): Boolean = tool == CanvasView.Tool.VECTOR_LINE ||
+        tool == CanvasView.Tool.VECTOR_RECT || tool == CanvasView.Tool.VECTOR_ELLIPSE ||
+        tool == CanvasView.Tool.VECTOR_TRIANGLE || tool == CanvasView.Tool.VECTOR_DIAMOND
+
+    private fun toggleShapeTray() {
+        val show = shapeTray.visibility != View.VISIBLE
+        shapeTray.visibility = if (show) View.VISIBLE else View.GONE
+        if (show || !isShapeTool(canvas.tool)) shapeAddButton.icon = IconButton.Icon.SHAPE_ADD
+        else shapeAddButton.icon = toolIcon(canvas.tool)
+        shapeAddButton.active = show || isShapeTool(canvas.tool)
+        shapeAddButton.invalidate()
     }
 
     private fun selectTool(tool: CanvasView.Tool) {
         canvas.tool = tool
         toolButtons.forEach { (t, b) -> b.active = (t == tool) }
+        if (isShapeTool(tool)) {
+            shapeAddButton.icon = toolIcon(tool)
+            shapeAddButton.active = true
+            shapeTray.visibility = View.GONE
+        } else {
+            shapeAddButton.icon = IconButton.Icon.SHAPE_ADD
+            shapeAddButton.active = shapeTray.visibility == View.VISIBLE
+        }
+        shapeAddButton.invalidate()
     }
 
     private fun showToolOptions() {

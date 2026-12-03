@@ -23,7 +23,8 @@ class IconButton @JvmOverloads constructor(
         SIZE, COLOR, RULER, MOVE, DELETE, PLUS_CIRCLE, FADE, ALPHA, THRESHOLD, FONT,
         SHAPE_ADD, SHAPE_LINE, SHAPE_RECT, SHAPE_ELLIPSE, SHAPE_TRIANGLE, SHAPE_DIAMOND,
         FREEHAND, BLOB, POINT_ADD, CURVE, POINT_SELECT, TRANSFORM, CURVATURE,
-        ERASE_EDGE, PAINT_BUCKET, OPTIONS
+        ERASE_EDGE, PAINT_BUCKET, OPTIONS,
+        MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE
     }
 
     var icon: Icon = Icon.MORE
@@ -362,6 +363,65 @@ class IconButton @JvmOverloads constructor(
                     canvas.drawLine(cx - s, y, cx + s, y, paint)
                     val knob = if (i == 1) -s * 0.25f else s * 0.3f
                     canvas.drawCircle(cx + knob, y, s * 0.17f, fillPaint)
+                }
+            }
+            Icon.MAGNET -> {
+                val p = Path().apply {
+                    moveTo(cx - s * 0.7f, cy - s * 0.7f)
+                    lineTo(cx - s * 0.7f, cy + s * 0.7f)
+                    cubicTo(cx - s * 0.9f, cy + s * 0.5f, cx - s * 0.9f, cy - s * 0.5f, cx - s * 0.7f, cy - s * 0.7f)
+                    moveTo(cx + s * 0.7f, cy - s * 0.7f)
+                    lineTo(cx + s * 0.7f, cy + s * 0.7f)
+                    cubicTo(cx + s * 0.9f, cy + s * 0.5f, cx + s * 0.9f, cy - s * 0.5f, cx + s * 0.7f, cy - s * 0.7f)
+                }
+                canvas.drawPath(p, paint)
+                canvas.drawLine(cx - s * 0.3f, cy, cx + s * 0.3f, cy, paint)
+            }
+            Icon.POINT_REDUCTION -> {
+                canvas.drawLine(cx - s * 0.8f, cy - s * 0.6f, cx + s * 0.8f, cy - s * 0.6f, paint)
+                canvas.drawLine(cx - s * 0.6f, cy + s * 0.2f, cx + s * 0.6f, cy + s * 0.2f, paint)
+                canvas.drawCircle(cx - s * 0.8f, cy - s * 0.6f, s * 0.14f, fillPaint)
+                canvas.drawCircle(cx + s * 0.8f, cy - s * 0.6f, s * 0.14f, fillPaint)
+                canvas.drawLine(cx - s * 0.7f, cy - s * 0.3f, cx - s * 0.7f, cy + s * 0.4f, paint)
+                canvas.drawLine(cx + s * 0.7f, cy - s * 0.3f, cx + s * 0.7f, cy + s * 0.4f, paint)
+                canvas.drawLine(cx - s * 0.7f, cy + s * 0.4f, cx + s * 0.7f, cy + s * 0.2f, paint)
+            }
+            Icon.SCATTER_BRUSH -> {
+                canvas.drawLine(cx - s * 0.6f, cy + s * 0.6f, cx + s * 0.4f, cy - s * 0.4f, paint)
+                canvas.drawCircle(cx - s * 0.65f, cy + s * 0.65f, s * 0.2f, fillPaint)
+                canvas.drawCircle(cx + s * 0.1f, cy - s * 0.1f, s * 0.1f, fillPaint)
+                canvas.drawCircle(cx + s * 0.5f, cy - s * 0.6f, s * 0.12f, fillPaint)
+                canvas.drawCircle(cx - s * 0.2f, cy - s * 0.3f, s * 0.08f, fillPaint)
+            }
+            Icon.PERSPECTIVE_POINTS -> {
+                canvas.drawCircle(cx - s * 0.6f, cy - s * 0.5f, s * 0.14f, fillPaint)
+                canvas.drawCircle(cx + s * 0.6f, cy - s * 0.2f, s * 0.14f, fillPaint)
+                canvas.drawCircle(cx + s * 0.3f, cy + s * 0.6f, s * 0.14f, fillPaint)
+                canvas.drawCircle(cx - s * 0.3f, cy + s * 0.3f, s * 0.14f, fillPaint)
+                canvas.drawLine(cx - s * 0.6f, cy - s * 0.5f, cx - s * 0.3f, cy + s * 0.3f, paint)
+                canvas.drawLine(cx + s * 0.6f, cy - s * 0.2f, cx + s * 0.3f, cy + s * 0.6f, paint)
+            }
+            Icon.SHEAR_POINTS -> {
+                canvas.drawRect(RectF(cx - s * 0.7f, cy - s * 0.7f, cx + s * 0.3f, cy + s * 0.3f), paint)
+                canvas.drawRect(RectF(cx - s * 0.3f, cy - s * 0.3f, cx + s * 0.7f, cy + s * 0.7f), paint)
+                canvas.drawCircle(cx - s * 0.7f, cy - s * 0.7f, s * 0.12f, fillPaint)
+                canvas.drawCircle(cx + s * 0.3f, cy - s * 0.7f, s * 0.12f, fillPaint)
+                canvas.drawCircle(cx - s * 0.3f, cy + s * 0.3f, s * 0.12f, fillPaint)
+                canvas.drawCircle(cx + s * 0.7f, cy + s * 0.7f, s * 0.12f, fillPaint)
+            }
+            Icon.BEND_POINTS -> {
+                canvas.drawArc(RectF(cx - s * 0.8f, cy - s * 0.8f, cx + s * 0.8f, cy + s * 0.8f), 210f, 120f, false, paint)
+                canvas.drawCircle(cx - s * 0.8f, cy, s * 0.14f, fillPaint)
+                canvas.drawCircle(cx + s * 0.8f, cy, s * 0.14f, fillPaint)
+                canvas.drawCircle(cx, cy - s * 0.8f, s * 0.14f, fillPaint)
+            }
+            Icon.NOISE -> {
+                val random = java.util.Random(42)
+                for (i in 0 until 12) {
+                    val rx = cx + random.nextFloat() * s * 1.6f - s * 0.8f
+                    val ry = cy + random.nextFloat() * s * 1.6f - s * 0.8f
+                    val r = s * (0.08f + random.nextFloat() * 0.12f)
+                    canvas.drawCircle(rx, ry, r, fillPaint)
                 }
             }
         }
