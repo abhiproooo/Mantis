@@ -229,6 +229,7 @@ class EditorActivity : Activity() {
         canvas.tool = tool
         toolButtons.forEach { (t, b) -> b.active = (t == tool) }
         renderToolPanel()
+        toast("tool selected")
     }
 
     private fun renderToolPanel() {
