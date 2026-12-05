@@ -43,7 +43,7 @@ object NativeEngine {
     external fun animatedSvg(): String
     external fun framesEnvelope(): String
 
-    // Moho-style vector drawing tools. Geometry stays in C++; these are commands.
+    // Vector drawing tools. Geometry stays in C++; these are commands.
     external fun vectorBeginPath(
         x: Float, y: Float, curvature: Int, width: Float,
         hasFill: Boolean, hasOutline: Boolean, fillColor: Int, strokeColor: Int
@@ -103,4 +103,17 @@ object NativeEngine {
     external fun vectorSelectedPath(): Int
     external fun vectorSelectedAnchor(): Int
     external fun vectorSelectedSegment(): Int
+
+    // Read-only geometry for the editor overlay. The C++ side keeps all paths;
+    // these expose just enough for the canvas to draw anchors, handles and the
+    // thin editable path on top of the rendered artwork.
+    external fun vectorAnchorData(pathId: Int): FloatArray
+    external fun vectorSamplePath(pathId: Int): FloatArray
+    external fun vectorPathBounds(pathId: Int): FloatArray
+    external fun vectorPathSelected(pathId: Int): Boolean
+    external fun vectorAdjustCurvature(
+        pathId: Int, anchorId: Int, amount: Float, peaked: Boolean, constrain: Boolean
+    )
+    external fun vectorTransformSelected(mode: Int, amount: Float)
+    external fun vectorReduceSelected(epsilon: Float): Int
 }
