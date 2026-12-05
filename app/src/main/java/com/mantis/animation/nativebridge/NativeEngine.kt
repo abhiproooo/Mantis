@@ -116,4 +116,11 @@ object NativeEngine {
     )
     external fun vectorTransformSelected(mode: Int, amount: Float)
     external fun vectorReduceSelected(epsilon: Float): Int
+
+    // Style readback and editing helpers used by the reference-style Style
+    // panel. vectorPathInfo returns [fillR,fillG,fillB,fillA,
+    // strokeR,strokeG,strokeB,strokeA,width,hasFill,hasOutline,closed].
+    external fun vectorPathInfo(pathId: Int): FloatArray
+    external fun vectorSetClosed(pathId: Int, closed: Boolean)
+    external fun vectorSelectInRadius(x: Float, y: Float, radius: Float, add: Boolean): Int
 }

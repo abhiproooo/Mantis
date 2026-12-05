@@ -1446,7 +1446,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectAt(
     if (bestPath < 0) {
         for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
             const Path& p = f.paths[pi];
-            if (!p.closed || !p.hasFill) continue;
+            if (!p.closed) continue;
             if (pointInPolygon(hit, samplePath(p))) { bestPath = pi; break; }
         }
     }
@@ -1815,7 +1815,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorFloodSelect(
     if (add != JNI_TRUE) clearVectorSelection(f);
     for (int pi = static_cast<int>(f.paths.size()) - 1; pi >= 0; --pi) {
         Path& p = f.paths[pi];
-        if (!p.closed || !p.hasFill) continue;
+        if (!p.closed) continue;
         if (!pointInPolygon(v2(x, y), samplePath(p))) continue;
         p.selected = true;
         for (Anchor& a : p.anchors) if (!a.hidden) a.selected = true;
@@ -2134,6 +2134,73 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorReduceSelected(
         }
     }
     return removed;
+}
+
+// Style readback for the editor's Style panel. Colours are returned as RGBA
+// components so a 32-bit ARGB value never loses precision in a float.
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorPathInfo(
+        JNIEnv* env, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) {
+        return env->NewFloatArray(0);
+    }
+    const Path& p = f.paths[pathId];
+    auto comp = [](int c, int shift) {
+        return static_cast<float>((c >> shift) & 0xFF);
+    };
+    float data[12] = {
+        comp(p.fillColor, 16), comp(p.fillColor, 8), comp(p.fillColor, 0), comp(p.fillColor, 24),
+        comp(p.strokeColor, 16), comp(p.strokeColor, 8), comp(p.strokeColor, 0), comp(p.strokeColor, 24),
+        p.strokeWidth,
+        p.hasFill ? 1.0f : 0.0f,
+        p.hasOutline ? 1.0f : 0.0f,
+        p.closed ? 1.0f : 0.0f
+    };
+    jfloatArray out = env->NewFloatArray(12);
+    env->SetFloatArrayRegion(out, 0, 12, data);
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetClosed(
+        JNIEnv*, jclass, jint pathId, jboolean closed) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    f.paths[pathId].closed = closed == JNI_TRUE;
+    rebuildSegments(f.paths[pathId]);
+}
+
+// Magnet: select every visible anchor inside the radius so a subsequent drag
+// moves the local cluster instead of only the nearest point.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectInRadius(
+        JNIEnv*, jclass, jfloat x, jfloat y, jfloat radius, jboolean add) {
+    Frame& f = currentFrame();
+    if (add != JNI_TRUE) clearVectorSelection(f);
+    V2 hit = v2(x, y);
+    int count = 0;
+    int firstPath = -1;
+    for (int pi = 0; pi < static_cast<int>(f.paths.size()); ++pi) {
+        Path& p = f.paths[pi];
+        bool any = false;
+        for (Anchor& a : p.anchors) {
+            if (a.hidden) continue;
+            if (distanceV2(hit, a.pos) <= radius) {
+                a.selected = true;
+                any = true;
+                ++count;
+                if (firstPath < 0) firstPath = pi;
+            }
+        }
+        if (any) p.selected = false;
+    }
+    if (firstPath >= 0) {
+        g.selectedPath = firstPath;
+        g.selectedAnchor = -1;
+        g.selectedSegment = -1;
+    }
+    return count;
 }
 
 }  // extern "C"

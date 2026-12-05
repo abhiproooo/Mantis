@@ -24,11 +24,14 @@ class IconButton @JvmOverloads constructor(
         SHAPE_ADD, SHAPE_LINE, SHAPE_RECT, SHAPE_ELLIPSE, SHAPE_TRIANGLE, SHAPE_DIAMOND,
         FREEHAND, BLOB, POINT_ADD, CURVE, POINT_SELECT, TRANSFORM, CURVATURE,
         ERASE_EDGE, PAINT_BUCKET, OPTIONS,
-        MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE
+        MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
+        FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE
     }
 
     var icon: Icon = Icon.MORE
     var active: Boolean = false
+    /** Smaller active halo for the compact floating tools palette. */
+    var compact: Boolean = false
     var tint: Int = Color.WHITE
     var onClick: (() -> Unit)? = null
     private var pressed: Boolean = false
@@ -65,8 +68,10 @@ class IconButton @JvmOverloads constructor(
                 r * 0.35f, r * 0.35f, pressPaint)
         }
         if (active) {
-            // Glow halo behind the active icon so selection is obvious
-            val r = minOf(w, h) * 0.55f
+            // Glow halo behind the active icon so selection is obvious. The
+            // compact palette uses a smaller halo so neighbouring cells do not
+            // overlap.
+            val r = minOf(w, h) * (if (compact) 0.42f else 0.55f)
             val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#80E91E63")
                 style = Paint.Style.FILL
@@ -439,6 +444,50 @@ class IconButton @JvmOverloads constructor(
                     val r = s * (0.08f + random.nextFloat() * 0.12f)
                     canvas.drawCircle(rx, ry, r, fillPaint)
                 }
+            }
+            Icon.FILL_ADD -> {
+                val box = RectF(cx - s * 0.95f, cy - s * 0.95f, cx + s * 0.15f, cy + s * 0.15f)
+                canvas.drawRect(box, fillPaint)
+                canvas.drawLine(cx + s * 0.45f, cy + s * 0.85f, cx + s * 1.0f, cy + s * 0.85f, paint)
+                canvas.drawLine(cx + s * 0.72f, cy + s * 0.58f, cx + s * 0.72f, cy + s * 1.12f, paint)
+            }
+            Icon.STROKE_ADD -> {
+                val box = RectF(cx - s * 0.95f, cy - s * 0.95f, cx + s * 0.15f, cy + s * 0.15f)
+                canvas.drawRect(box, paint)
+                canvas.drawLine(cx + s * 0.45f, cy + s * 0.85f, cx + s * 1.0f, cy + s * 0.85f, paint)
+                canvas.drawLine(cx + s * 0.72f, cy + s * 0.58f, cx + s * 0.72f, cy + s * 1.12f, paint)
+            }
+            Icon.ZOOM_IN, Icon.ZOOM_OUT -> {
+                canvas.drawCircle(cx - s * 0.15f, cy - s * 0.15f, s * 0.62f, paint)
+                canvas.drawLine(cx + s * 0.35f, cy + s * 0.35f, cx + s * 0.95f, cy + s * 0.95f, paint)
+                canvas.drawLine(cx - s * 0.45f, cy - s * 0.15f, cx + s * 0.15f, cy - s * 0.15f, paint)
+                if (icon == Icon.ZOOM_IN)
+                    canvas.drawLine(cx - s * 0.15f, cy - s * 0.45f, cx - s * 0.15f, cy + s * 0.15f, paint)
+            }
+            Icon.FIT_VIEW -> {
+                val d = s * 0.95f
+                canvas.drawLines(floatArrayOf(
+                    cx - d, cy - d, cx - d * 0.45f, cy - d,
+                    cx - d, cy - d, cx - d, cy - d * 0.45f,
+                    cx + d, cy - d, cx + d * 0.45f, cy - d,
+                    cx + d, cy - d, cx + d, cy - d * 0.45f,
+                    cx - d, cy + d, cx - d * 0.45f, cy + d,
+                    cx - d, cy + d, cx - d, cy + d * 0.45f,
+                    cx + d, cy + d, cx + d * 0.45f, cy + d,
+                    cx + d, cy + d, cx + d, cy + d * 0.45f
+                ), paint)
+            }
+            Icon.RESET_VIEW -> {
+                canvas.drawArc(RectF(cx - s * 0.85f, cy - s * 0.85f, cx + s * 0.85f, cy + s * 0.85f),
+                    35f, 285f, false, paint)
+                canvas.drawLine(cx + s * 0.55f, cy - s * 0.95f, cx + s * 0.9f, cy - s * 0.35f, paint)
+                canvas.drawLine(cx + s * 0.9f, cy - s * 0.35f, cx + s * 0.25f, cy - s * 0.45f, paint)
+            }
+            Icon.SAVE -> {
+                val box = RectF(cx - s * 0.85f, cy - s * 0.85f, cx + s * 0.85f, cy + s * 0.85f)
+                canvas.drawRect(box, paint)
+                canvas.drawRect(RectF(cx - s * 0.45f, cy - s * 0.85f, cx + s * 0.45f, cy - s * 0.25f), paint)
+                canvas.drawRect(RectF(cx - s * 0.55f, cy + s * 0.15f, cx + s * 0.55f, cy + s * 0.85f), paint)
             }
         }
     }
