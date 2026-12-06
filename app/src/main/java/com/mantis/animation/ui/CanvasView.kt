@@ -106,6 +106,11 @@ class CanvasView @JvmOverloads constructor(
     private var prevFocus = Pt(0f, 0f)
     private var prevSpan = 0f
     private var prevAngle = 0f
+    // While pinching, the last rendered frame is reused and transformed
+    // instead of re-rasterising the vector scene on every touch event.
+    private val gestureStartMatrix = Matrix()
+    private val gestureDelta = Matrix()
+    private val gestureInverse = Matrix()
     // Select Points marquee, in normalised paper space.
     private var marqueeStart: Pt? = null
     private var marqueeEnd: Pt? = null
@@ -218,8 +223,17 @@ class CanvasView @JvmOverloads constructor(
         updateRect(aspect)
         rebuildViewMatrix()
         paper?.let { bmp ->
-            renderViewport(bmp)
-            canvas.drawBitmap(bmp, 0f, 0f, null)
+            if (gestureActive) {
+                // Cheap path: reuse the last render and just move/scale it.
+                gestureInverse.set(gestureStartMatrix)
+                gestureInverse.invert(gestureInverse)
+                gestureDelta.set(gestureInverse)
+                gestureDelta.postConcat(viewMatrix)
+                canvas.drawBitmap(bmp, gestureDelta, null)
+            } else {
+                renderViewport(bmp)
+                canvas.drawBitmap(bmp, 0f, 0f, null)
+            }
         }
         // Draft/preview strokes, in view space.
         if (draft.size >= 2 || vectorDraftPreview().size >= 2) {
@@ -425,6 +439,8 @@ class CanvasView @JvmOverloads constructor(
 
     private fun beginGesture(event: MotionEvent) {
         gestureActive = true
+        rebuildViewMatrix()
+        gestureStartMatrix.set(viewMatrix)
         draft.clear()
         vectorPreviewEnd = null
         prevFocus = focus(event)
