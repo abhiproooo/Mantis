@@ -46,7 +46,6 @@ class EditorActivity : Activity() {
     private lateinit var canvas: CanvasView
     private lateinit var frameRow: LinearLayout
     private lateinit var layerRow: LinearLayout
-    private lateinit var audioRow: LinearLayout
     private lateinit var timeView: TextView
     private lateinit var playIcon: IconButton
     private var name: String = "Untitled"
@@ -151,16 +150,54 @@ class EditorActivity : Activity() {
         playback.addView(timeView)
         root.addView(playback)
 
+        // Lower area: Layers on the left, Timeline on the right.
+        val lower = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 128))
+        }
+        val layersBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.4f)
+            setPadding(Ui.dp(this@EditorActivity, 6), Ui.dp(this@EditorActivity, 2),
+                Ui.dp(this@EditorActivity, 2), 0)
+        }
+        layersBox.addView(TextView(this).apply {
+            text = "Layers"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+        })
+        layerRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layersBox.addView(ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false
+            addView(layerRow)
+        })
+        lower.addView(layersBox)
+
+        val timelineBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.6f)
+            setPadding(Ui.dp(this@EditorActivity, 2), Ui.dp(this@EditorActivity, 2), 0, 0)
+        }
+        timelineBox.addView(TextView(this).apply {
+            text = "Timeline"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+        })
         frameRow = Ui.row(this).apply {
-            setPadding(Ui.dp(this@EditorActivity, 6), Ui.dp(this@EditorActivity, 6), 0, 0)
+            setPadding(0, Ui.dp(this@EditorActivity, 4), 0, 0)
             gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(HorizontalScrollView(this).apply { addView(frameRow) })
-
-        layerRow = Ui.row(this).apply { setPadding(Ui.dp(this@EditorActivity, 6), Ui.dp(this@EditorActivity, 4), 0, 0) }
-        root.addView(HorizontalScrollView(this).apply { addView(layerRow) })
-        audioRow = Ui.row(this).apply { setPadding(Ui.dp(this@EditorActivity, 6), 0, 0, Ui.dp(this@EditorActivity, 4)) }
-        root.addView(HorizontalScrollView(this).apply { addView(audioRow) })
+        timelineBox.addView(HorizontalScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            isHorizontalScrollBarEnabled = false
+            addView(frameRow)
+        })
+        lower.addView(timelineBox)
+        root.addView(lower)
 
         val actions = Ui.row(this).apply {
             setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 6), 0, 0)
@@ -404,6 +441,13 @@ class EditorActivity : Activity() {
     private fun handleToolAction(action: ToolsPanel.Action) {
         when (action) {
             ToolsPanel.Action.SHAPES -> showShapePicker()
+            ToolsPanel.Action.TEXT -> selectTool(CanvasView.Tool.TEXT)
+            ToolsPanel.Action.EYEDROPPER -> startEyedropper(styleTarget)
+            ToolsPanel.Action.TRANSFORM_LAYER -> showLayerDashboard(NativeEngine.activeLayer())
+            ToolsPanel.Action.SET_ORIGIN -> toast("Layer origin arrives with the 2.5D transform")
+            ToolsPanel.Action.ROTATE_LAYER -> toast("Layer rotate arrives with the 2.5D transform")
+            ToolsPanel.Action.SHEAR_LAYER -> toast("Layer shear arrives with the 2.5D transform")
+            ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
         }
     }
 
@@ -1269,35 +1313,26 @@ class EditorActivity : Activity() {
 
     private fun renderTracks() {
         renderLayers()
-        audioRow.removeAllViews()
-        audioRow.addView(trackLabel("Audio"))
-        audioRow.addView(View(this).apply {
-            background = Ui.rounded(this@EditorActivity, Color.parseColor("#FF2C2C2C"), 8)
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 52), Ui.dp(this@EditorActivity, 24))
-        })
     }
 
-    /** Layer strip under the canvas: chips, visibility eyes, add button. */
+    /** Layer list under the canvas: one row per layer, eye, add button. */
     private fun renderLayers() {
         layerRow.removeAllViews()
-        layerRow.addView(trackLabel("Layers"))
         val active = NativeEngine.activeLayer()
         for (i in 0 until NativeEngine.layerCount()) {
             val info = NativeEngine.layerInfo(i).split("|")
             val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}"
             val visible = (info.getOrNull(1) ?: "1") == "1"
             val opacity = info.getOrNull(2)?.toFloatOrNull() ?: 1f
-            layerRow.addView(TextView(this).apply {
-                text = if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name
-                textSize = 11f
-                setTextColor(if (i == active) Color.WHITE else Color.parseColor("#FF212121"))
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 background = Ui.rounded(this@EditorActivity,
-                    if (i == active) Color.parseColor("#FFFF6D00") else Color.WHITE, 12)
-                setPadding(Ui.dp(this@EditorActivity, 10), Ui.dp(this@EditorActivity, 4),
-                    Ui.dp(this@EditorActivity, 10), Ui.dp(this@EditorActivity, 4))
+                    if (i == active) Color.parseColor("#FFFF6D00")
+                    else Color.parseColor("#FF2C2C2C"), 8)
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { setMargins(0, 0, Ui.dp(this@EditorActivity, 3), 0) }
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 24))
+                    .apply { setMargins(0, 0, 0, Ui.dp(this@EditorActivity, 2)) }
                 setOnClickListener {
                     NativeEngine.selectLayer(i)
                     renderLayers()
@@ -1306,21 +1341,30 @@ class EditorActivity : Activity() {
                     showLayerDashboard(i)
                     true
                 }
-            })
-            layerRow.addView(TextView(this).apply {
+            }
+            row.addView(TextView(this).apply {
                 text = if (visible) "◉" else "○"
-                textSize = 14f
-                setTextColor(if (visible) Color.parseColor("#FF212121")
-                    else Color.parseColor("#FF9E9E9E"))
+                textSize = 13f
+                setTextColor(if (visible) Color.WHITE else Color.parseColor("#FF9E9E9E"))
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(
-                    Ui.dp(this@EditorActivity, 24), Ui.dp(this@EditorActivity, 24))
+                    Ui.dp(this@EditorActivity, 24), ViewGroup.LayoutParams.MATCH_PARENT)
                 setOnClickListener {
                     NativeEngine.setLayerVisible(i, !visible)
                     canvas.invalidate()
                     renderLayers()
                 }
             })
+            row.addView(TextView(this).apply {
+                text = if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                maxLines = 1
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            })
+            layerRow.addView(row)
         }
         layerRow.addView(IconButton(this).apply {
             icon = IconButton.Icon.PLUS
@@ -1375,17 +1419,6 @@ class EditorActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
-    }
-
-    private fun trackLabel(text: String): TextView = TextView(this).apply {
-        this.text = text
-        textSize = 12f
-        setTextColor(Color.parseColor("#FF212121"))
-        background = Ui.rounded(this@EditorActivity, Color.WHITE, 14)
-        setPadding(Ui.dp(this@EditorActivity, 12), Ui.dp(this@EditorActivity, 4),
-            Ui.dp(this@EditorActivity, 12), Ui.dp(this@EditorActivity, 4))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { setMargins(0, 0, Ui.dp(this@EditorActivity, 8), 0) }
     }
 
     private fun updateTime() {

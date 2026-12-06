@@ -5,23 +5,28 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.TextView
 
 /**
- * Top Tools toolbar: a blank header line kept free for future features, the
- * Draw tool grid (six per row, icon only) and a slot for the Fill/Stroke bar.
+ * Top Tools toolbar with a Draw / Layer page switch, six icons per row.
  *
- * Only Draw tools live here, matching the reference sketch. The whole bar can
- * fold from its header so the canvas can take the screen.
+ * Draw shows the vector point/shape tools and the Fill/Stroke bar; Layer
+ * shows Moho's layer tools. Only the active page is visible, and the whole
+ * bar folds from its top line so the canvas can take the screen.
  */
 class ToolsPanel @JvmOverloads constructor(
     context: Context
 ) : LinearLayout(context) {
 
-    enum class Action { SHAPES }
+    enum class Page { DRAW, LAYER }
+
+    enum class Action {
+        SHAPES,
+        TRANSFORM_LAYER, SET_ORIGIN, ROTATE_LAYER, SHEAR_LAYER, FOLLOW_CURVE,
+        TEXT, EYEDROPPER
+    }
 
     sealed class Item {
         data class ToolItem(val tool: CanvasView.Tool, val icon: IconButton.Icon) : Item()
@@ -33,11 +38,39 @@ class ToolsPanel @JvmOverloads constructor(
     var onCollapsedChanged: ((Boolean) -> Unit)? = null
 
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
+    private val tabRow: LinearLayout
     private val bodyColumn: LinearLayout
     private val styleSlot: LinearLayout
-    private val optionsRow: LinearLayout
+    private val drawTab: TextView
+    private val layerTab: TextView
     private val chevron: TextView
+    private var page = Page.DRAW
     private var collapsed = false
+    private var styleBar: View? = null
+
+    private val drawItems = listOf(
+        Item.ToolItem(CanvasView.Tool.SELECT_POINT, IconButton.Icon.POINT_SELECT),
+        Item.ToolItem(CanvasView.Tool.TRANSFORM_POINTS, IconButton.Icon.TRANSFORM),
+        Item.ToolItem(CanvasView.Tool.INSERT_POINT, IconButton.Icon.POINT_ADD),
+        Item.ToolItem(CanvasView.Tool.CURVATURE, IconButton.Icon.CURVATURE),
+        Item.ToolItem(CanvasView.Tool.FREEHAND, IconButton.Icon.FREEHAND),
+        Item.ActionItem(Action.SHAPES, IconButton.Icon.SHAPES),
+        Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
+        Item.ToolItem(CanvasView.Tool.MAGNET, IconButton.Icon.MAGNET),
+        Item.ToolItem(CanvasView.Tool.ERASER, IconButton.Icon.ERASER),
+        Item.ToolItem(CanvasView.Tool.PERSPECTIVE_POINTS, IconButton.Icon.PERSPECTIVE_POINTS),
+        Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION)
+    )
+
+    private val layerItems = listOf(
+        Item.ActionItem(Action.TRANSFORM_LAYER, IconButton.Icon.TRANSFORM),
+        Item.ActionItem(Action.SET_ORIGIN, IconButton.Icon.PLUS_CIRCLE),
+        Item.ActionItem(Action.ROTATE_LAYER, IconButton.Icon.REDO),
+        Item.ActionItem(Action.SHEAR_LAYER, IconButton.Icon.PERSPECTIVE_POINTS),
+        Item.ActionItem(Action.FOLLOW_CURVE, IconButton.Icon.CURVE),
+        Item.ActionItem(Action.TEXT, IconButton.Icon.TEXT),
+        Item.ActionItem(Action.EYEDROPPER, IconButton.Icon.EYEDROPPER)
+    )
 
     init {
         orientation = VERTICAL
@@ -48,31 +81,31 @@ class ToolsPanel @JvmOverloads constructor(
         }
         setPadding(dp(4), dp(2), dp(4), dp(2))
 
-        // Contextual tool-options line, like Moho's tool options bar. The
-        // editor fills it for the selected tool; the chevron folds the bar.
+        // Blank one-line header, kept free for future features. The chevron
+        // on the right folds the bar.
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { toggleCollapsed() }
         }
-        val optionsScroll = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LayoutParams(0, dp(24), 1f)
-        }
-        optionsRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        optionsScroll.addView(optionsRow)
-        header.addView(optionsScroll)
+        header.addView(View(context), LayoutParams(0, dp(14), 1f))
         chevron = TextView(context).apply {
             text = "▾"
             setTextColor(Color.parseColor("#FFFF6D00"))
             textSize = 11f
             gravity = Gravity.CENTER
-            setOnClickListener { toggleCollapsed() }
         }
-        header.addView(chevron, LayoutParams(dp(18), dp(24)))
-        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(26)))
+        header.addView(chevron, LayoutParams(dp(18), dp(14)))
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(16)))
+
+        tabRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+        }
+        drawTab = tab("Draw") { page = Page.DRAW; updatePage() }
+        layerTab = tab("Layer") { page = Page.LAYER; updatePage() }
+        tabRow.addView(drawTab, LayoutParams(0, dp(24), 1f))
+        tabRow.addView(layerTab, LayoutParams(0, dp(24), 1f))
+        addView(tabRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(24)))
 
         bodyColumn = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -86,65 +119,31 @@ class ToolsPanel @JvmOverloads constructor(
         }
         addView(styleSlot)
 
-        // Draw: exactly the tools from the reference sketch, six per row.
-        section("Draw", listOf(
-            Item.ToolItem(CanvasView.Tool.SELECT_POINT, IconButton.Icon.POINT_SELECT),
-            Item.ToolItem(CanvasView.Tool.TRANSFORM_POINTS, IconButton.Icon.TRANSFORM),
-            Item.ToolItem(CanvasView.Tool.INSERT_POINT, IconButton.Icon.POINT_ADD),
-            Item.ToolItem(CanvasView.Tool.CURVATURE, IconButton.Icon.CURVATURE),
-            Item.ToolItem(CanvasView.Tool.FREEHAND, IconButton.Icon.FREEHAND),
-            Item.ActionItem(Action.SHAPES, IconButton.Icon.SHAPES),
-            Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
-            Item.ToolItem(CanvasView.Tool.MAGNET, IconButton.Icon.MAGNET),
-            Item.ToolItem(CanvasView.Tool.ERASER, IconButton.Icon.ERASER),
-            Item.ToolItem(CanvasView.Tool.PERSPECTIVE_POINTS, IconButton.Icon.PERSPECTIVE_POINTS),
-            Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION)
-        ))
+        updatePage()
     }
 
-    /** Fill/Stroke controls are built by the editor and dropped in here. */
-    fun setStyleBar(view: View?) {
-        styleSlot.removeAllViews()
-        if (view != null) styleSlot.addView(view)
-    }
-
-    /** Contextual options for the selected tool, shown in the top line. */
-    fun setToolOptions(view: View?) {
-        optionsRow.removeAllViews()
-        if (view != null) optionsRow.addView(view)
-    }
-
-    fun setSelected(tool: CanvasView.Tool) {
-        toolButtons.forEach { (t, button) ->
-            button.active = t == tool
-            button.invalidate()
-        }
-    }
-
-    fun collapse() = setCollapsed(true)
-
-    fun expand() = setCollapsed(false)
-
-    private fun toggleCollapsed() = setCollapsed(!collapsed)
-
-    private fun setCollapsed(value: Boolean) {
-        if (collapsed == value) return
-        collapsed = value
-        bodyColumn.visibility = if (collapsed) View.GONE else View.VISIBLE
-        styleSlot.visibility = if (collapsed) View.GONE else View.VISIBLE
-        chevron.text = if (collapsed) "▸" else "▾"
-        onCollapsedChanged?.invoke(collapsed)
-    }
-
-    private fun section(name: String, items: List<Item>) {
-        bodyColumn.addView(TextView(context).apply {
+    private fun tab(name: String, onClick: () -> Unit): TextView =
+        TextView(context).apply {
             text = name
-            setTextColor(Color.parseColor("#FFBDBDBD"))
-            textSize = 10f
-            setPadding(dp(4), 0, dp(4), dp(1))
-            setBackgroundColor(Color.parseColor("#26FFFFFF"))
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setOnClickListener { onClick() }
+        }
 
+    private fun updatePage() {
+        drawTab.setBackgroundColor(
+            if (page == Page.DRAW) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+        layerTab.setBackgroundColor(
+            if (page == Page.LAYER) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+        bodyColumn.removeAllViews()
+        grid(if (page == Page.DRAW) drawItems else layerItems)
+        styleSlot.removeAllViews()
+        if (page == Page.DRAW && styleBar != null && !collapsed) styleSlot.addView(styleBar)
+        styleSlot.visibility = if (page == Page.DRAW && !collapsed) View.VISIBLE else View.GONE
+    }
+
+    private fun grid(items: List<Item>) {
         items.chunked(6).forEach { rowItems ->
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
@@ -163,11 +162,41 @@ class ToolsPanel @JvmOverloads constructor(
             }
             bodyColumn.addView(row)
         }
-
         bodyColumn.addView(View(context).apply {
             setBackgroundColor(Color.parseColor("#33FFFFFF"))
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1))
         })
+    }
+
+    /** Fill/Stroke controls are built by the editor and dropped in here. */
+    fun setStyleBar(view: View?) {
+        styleBar = view
+        styleSlot.removeAllViews()
+        if (view != null && page == Page.DRAW && !collapsed) styleSlot.addView(view)
+    }
+
+    fun setSelected(tool: CanvasView.Tool) {
+        toolButtons.forEach { (t, button) ->
+            button.active = t == tool
+            button.invalidate()
+        }
+    }
+
+    fun collapse() = setCollapsed(true)
+
+    fun expand() = setCollapsed(false)
+
+    private fun toggleCollapsed() = setCollapsed(!collapsed)
+
+    private fun setCollapsed(value: Boolean) {
+        if (collapsed == value) return
+        collapsed = value
+        tabRow.visibility = if (collapsed) View.GONE else View.VISIBLE
+        bodyColumn.visibility = if (collapsed) View.GONE else View.VISIBLE
+        styleSlot.visibility =
+            if (!collapsed && page == Page.DRAW) View.VISIBLE else View.GONE
+        chevron.text = if (collapsed) "▸" else "▾"
+        onCollapsedChanged?.invoke(collapsed)
     }
 
     private fun toolButton(item: Item.ToolItem): IconButton =
