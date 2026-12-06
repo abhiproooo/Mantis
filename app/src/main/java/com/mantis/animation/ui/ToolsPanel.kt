@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.TextView
@@ -41,6 +42,7 @@ class ToolsPanel @JvmOverloads constructor(
     private val tabRow: LinearLayout
     private val bodyColumn: LinearLayout
     private val styleSlot: LinearLayout
+    private val optionsRow: LinearLayout
     private val drawTab: TextView
     private val layerTab: TextView
     private val chevron: TextView
@@ -88,15 +90,25 @@ class ToolsPanel @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
             setOnClickListener { toggleCollapsed() }
         }
-        header.addView(View(context), LayoutParams(0, dp(14), 1f))
+        // Contextual tool options live in the top line.
+        val optionsScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LayoutParams(0, dp(22), 1f)
+        }
+        optionsRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        optionsScroll.addView(optionsRow)
+        header.addView(optionsScroll)
         chevron = TextView(context).apply {
             text = "▾"
             setTextColor(Color.parseColor("#FFFF6D00"))
             textSize = 11f
             gravity = Gravity.CENTER
         }
-        header.addView(chevron, LayoutParams(dp(18), dp(14)))
-        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(16)))
+        header.addView(chevron, LayoutParams(dp(18), dp(22)))
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(22)))
 
         tabRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -173,6 +185,12 @@ class ToolsPanel @JvmOverloads constructor(
         styleBar = view
         styleSlot.removeAllViews()
         if (view != null && page == Page.DRAW && !collapsed) styleSlot.addView(view)
+    }
+
+    /** Contextual options for the selected tool, shown in the top line. */
+    fun setToolOptions(view: View?) {
+        optionsRow.removeAllViews()
+        if (view != null) optionsRow.addView(view)
     }
 
     fun setSelected(tool: CanvasView.Tool) {
