@@ -102,6 +102,10 @@ class CanvasView @JvmOverloads constructor(
     private var prevFocus = Pt(0f, 0f)
     private var prevSpan = 0f
     private var prevAngle = 0f
+    // Select Points marquee, in normalised paper space.
+    private var marqueeStart: Pt? = null
+    private var marqueeEnd: Pt? = null
+    private var marqueeAdd = false
 
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -313,6 +317,16 @@ class CanvasView @JvmOverloads constructor(
                     canvas.drawPath(box, selectionPaint)
                 }
             }
+        }
+
+        // Marquee rectangle while dragging with Select Points.
+        val ms = marqueeStart
+        val me = marqueeEnd
+        if (ms != null && me != null) {
+            val a = viewPoint(ms.x, ms.y)
+            val b = viewPoint(me.x, me.y)
+            canvas.drawRect(minOf(a.x, b.x), minOf(a.y, b.y),
+                maxOf(a.x, b.x), maxOf(a.y, b.y), selectionPaint)
         }
     }
 
@@ -617,11 +631,20 @@ class CanvasView @JvmOverloads constructor(
                 when (tool) {
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft = mutableListOf(start)
                     Tool.ERASER -> {
-                        selectedIndex = NativeEngine.hitTest(x, y)
-                        if (selectedIndex >= 0) NativeEngine.deleteSelected()
-                        else NativeEngine.vectorEraseAtMode(x, y, tolerance(), false)
+                        // LM_Eraser: erase along the stroke; ctrl/cmd first
+                        // selects the shape under the finger.
+                        if (hasMeta(event, KeyEvent.META_CTRL_ON)) {
+                            NativeEngine.vectorSelectAt(x, y, tolerance(), false, true)
+                            refreshVectorSelection()
+                            onSelectionChanged?.invoke(NativeEngine.vectorSelectedPath())
+                        }
+                        val erased = NativeEngine.vectorEraseAtMode(x, y, tolerance(), false)
+                        if (erased < 0 && !hasMeta(event, KeyEvent.META_CTRL_ON)) {
+                            // Legacy raster shapes still erase as a whole.
+                            val hit = NativeEngine.hitTest(x, y)
+                            if (hit >= 0) NativeEngine.deleteSelected()
+                        }
                         refreshVectorSelection()
-                        onSelectionChanged?.invoke(selectedIndex)
                     }
                     Tool.LASSO -> {
                         // Select the whole vector shape under the finger, and
@@ -642,8 +665,23 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.FREEHAND, Tool.BLOB_BRUSH -> draft = mutableListOf(start)
                     Tool.INSERT_POINT -> {
+                        // SS_LM_AddPoint: ctrl reverses sharp corners; alt
+                        // disables auto-weld. Tapping the first anchor welds
+                        // the endpoint back and closes the shape.
+                        val ctrl = hasMeta(event, KeyEvent.META_CTRL_ON)
+                        val alt = hasMeta(event, KeyEvent.META_ALT_ON)
+                        val path = if (activeVectorPath >= 0) activeVectorPath
+                            else NativeEngine.vectorSelectedPath()
+                        if (!alt && path >= 0) {
+                            val data = NativeEngine.vectorAnchorData(path)
+                            val count = data.size / 8
+                            if (count >= 3 && hypot(x - data[0], y - data[1]) <= tolerance() * 1.8f) {
+                                finishVectorPath(true)
+                                return true
+                            }
+                        }
                         activeAnchor = NativeEngine.vectorInsertAnchor(
-                            x, y, vectorCurvature, true, tolerance()
+                            x, y, if (ctrl) 0 else vectorCurvature, !ctrl, tolerance()
                         )
                         activeVectorPath = NativeEngine.vectorSelectedPath()
                         refreshVectorSelection()
@@ -669,10 +707,16 @@ class CanvasView @JvmOverloads constructor(
                         }
                         refreshVectorSelection()
                     }
-                    Tool.SELECT_POINT, Tool.CURVATURE -> {
+                    Tool.SELECT_POINT -> {
+                        // LK_SelectPoints: a drag is a marquee; a tap selects
+                        // the point, curve or filled shape under the finger.
+                        marqueeStart = start
+                        marqueeEnd = start
+                        marqueeAdd = hasMeta(event, KeyEvent.META_SHIFT_ON)
+                    }
+                    Tool.CURVATURE -> {
                         NativeEngine.vectorSelectAt(
-                            x, y, tolerance(), hasMeta(event, KeyEvent.META_SHIFT_ON),
-                            hasMeta(event, KeyEvent.META_CTRL_ON)
+                            x, y, tolerance(), hasMeta(event, KeyEvent.META_SHIFT_ON), false
                         )
                         refreshVectorSelection()
                     }
@@ -729,6 +773,13 @@ class CanvasView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_MOVE -> {
                 when (tool) {
+                    Tool.SELECT_POINT -> {
+                        val s = marqueeStart
+                        if (s != null) {
+                            marqueeEnd = Pt(x, y)
+                            if (hypot(x - s.x, y - s.y) > 0.012f) invalidate()
+                        }
+                    }
                     Tool.LASSO -> {
                         if (NativeEngine.vectorSelectedPath() >= 0)
                             NativeEngine.vectorMoveSelected(x - last.x, y - last.y)
@@ -778,6 +829,7 @@ class CanvasView @JvmOverloads constructor(
                         }
                     }
                     Tool.ERASE_EDGE -> NativeEngine.vectorEraseAtMode(x, y, tolerance(), true)
+                    Tool.ERASER -> NativeEngine.vectorEraseAtMode(x, y, tolerance(), false)
                     else -> Unit
                 }
                 last = Pt(x, y)
@@ -801,10 +853,13 @@ class CanvasView @JvmOverloads constructor(
                     Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> {
                         val end = constrain(start, vectorPreviewEnd ?: Pt(x, y),
                             hasMeta(event, KeyEvent.META_SHIFT_ON))
+                        // HS_Shape: alt draws the shape outward from its centre.
+                        val anchor = if (hasMeta(event, KeyEvent.META_ALT_ON))
+                            Pt(start.x * 2f - end.x, start.y * 2f - end.y) else start
                         val kind = primitiveKind()
                         val fill = autoFill
                         val outline = autoOutline
-                        NativeEngine.vectorAddPrimitive(kind, start.x, start.y, end.x, end.y,
+                        NativeEngine.vectorAddPrimitive(kind, anchor.x, anchor.y, end.x, end.y,
                             widthNorm(), fill, outline, inkOf(fillColor), inkOf(strokeColor))
                         vectorPreviewEnd = null
                         refreshVectorSelection()
@@ -832,9 +887,26 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.INSERT_POINT -> { activeAnchor = -1; refreshVectorSelection() }
                     Tool.SCATTER_BRUSH -> { draft.clear(); onCommit?.invoke() }
+                    Tool.SELECT_POINT -> {
+                        val s = marqueeStart
+                        if (s != null && event.actionMasked == MotionEvent.ACTION_UP) {
+                            val end = marqueeEnd ?: Pt(x, y)
+                            if (hypot(end.x - s.x, end.y - s.y) > 0.012f) {
+                                NativeEngine.vectorSelectInRect(
+                                    s.x, s.y, end.x, end.y, marqueeAdd)
+                            } else {
+                                NativeEngine.vectorSelectAt(
+                                    x, y, tolerance(), marqueeAdd,
+                                    hasMeta(event, KeyEvent.META_CTRL_ON))
+                            }
+                            refreshVectorSelection()
+                        }
+                        marqueeStart = null
+                        marqueeEnd = null
+                    }
                     Tool.TRANSFORM_POINTS, Tool.MAGNET, Tool.SHEAR_POINTS,
                     Tool.PERSPECTIVE_POINTS, Tool.BEND_POINTS, Tool.CURVATURE,
-                    Tool.ERASE_EDGE, Tool.LASSO ->
+                    Tool.ERASE_EDGE, Tool.ERASER, Tool.LASSO ->
                         onCommit?.invoke()
                     else -> Unit
                 }

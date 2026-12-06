@@ -123,4 +123,7 @@ object NativeEngine {
     external fun vectorPathInfo(pathId: Int): FloatArray
     external fun vectorSetClosed(pathId: Int, closed: Boolean)
     external fun vectorSelectInRadius(x: Float, y: Float, radius: Float, add: Boolean): Int
+    external fun vectorSelectInRect(
+        x0: Float, y0: Float, x1: Float, y1: Float, add: Boolean
+    ): Int
 }

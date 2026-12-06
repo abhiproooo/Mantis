@@ -119,6 +119,7 @@ class EditorActivity : Activity() {
         toolsPanel = ToolsPanel(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = Ui.dp(this@EditorActivity, 14) }
             onToolSelected = { selectTool(it) }
             onAction = { handleToolAction(it) }
         }

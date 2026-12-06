@@ -2203,4 +2203,39 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectInRadius(
     return count;
 }
 
+// Select Points marquee: select every visible anchor inside the rectangle,
+// matching LK_SelectPoints' "drag a rectangle around them" behaviour.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectInRect(
+        JNIEnv*, jclass, jfloat x0, jfloat y0, jfloat x1, jfloat y1, jboolean add) {
+    Frame& f = currentFrame();
+    if (add != JNI_TRUE) clearVectorSelection(f);
+    const float l = x0 < x1 ? x0 : x1;
+    const float r = x0 < x1 ? x1 : x0;
+    const float t = y0 < y1 ? y0 : y1;
+    const float b = y0 < y1 ? y1 : y0;
+    int count = 0;
+    int firstPath = -1;
+    for (int pi = 0; pi < static_cast<int>(f.paths.size()); ++pi) {
+        Path& p = f.paths[pi];
+        bool any = false;
+        for (Anchor& a : p.anchors) {
+            if (a.hidden) continue;
+            if (a.pos.x >= l && a.pos.x <= r && a.pos.y >= t && a.pos.y <= b) {
+                a.selected = true;
+                any = true;
+                ++count;
+                if (firstPath < 0) firstPath = pi;
+            }
+        }
+        if (any) p.selected = false;
+    }
+    if (firstPath >= 0) {
+        g.selectedPath = firstPath;
+        g.selectedAnchor = -1;
+        g.selectedSegment = -1;
+    }
+    return count;
+}
+
 }  // extern "C"
