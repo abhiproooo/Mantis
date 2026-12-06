@@ -454,18 +454,17 @@ class CanvasView @JvmOverloads constructor(
         val f = focus(event)
         val d = span(event)
         val a = angle(event)
-        var dRot = a - prevAngle
-        while (dRot > 180f) dRot -= 360f
-        while (dRot < -180f) dRot += 360f
         val factor = if (prevSpan > 1f) (d / prevSpan).coerceIn(0.5f, 2f) else 1f
-        applyGesture(prevFocus, f, factor, dRot)
+        // Pinch only zooms and pans. Rotating here tilted the canvas by
+        // accident; rotation belongs to the Camera controls.
+        applyGesture(prevFocus, f, factor, 0f)
         prevFocus = f
         prevSpan = if (d > 1f) d else prevSpan
         prevAngle = a
         invalidate()
     }
 
-    /** Zooms/rotates around the pinch focus while keeping the touched point fixed. */
+    /** Zooms/pans around the pinch focus while keeping the touched point fixed. */
     private fun applyGesture(oldFocus: Pt, newFocus: Pt, factor: Float, dRot: Float) {
         val anchor = toBase(oldFocus.x, oldFocus.y)
         panX += newFocus.x - oldFocus.x
