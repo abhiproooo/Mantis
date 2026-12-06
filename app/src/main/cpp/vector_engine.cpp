@@ -1313,7 +1313,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
             for (int k = 0; k < w; ++k) blend(&tmp[static_cast<size_t>(y * w + k)], 0x22000000);
         }
     }
-    ViewMap identity{w, 0.0f, 0.0f, static_cast<float>(h), 0.0f, 0.0f, 1.0f, w, h};
+    ViewMap identity{static_cast<float>(w), 0.0f, 0.0f, static_cast<float>(h),
+                     0.0f, 0.0f, 1.0f, w, h};
     drawFrameLayered(tmp.data(), w, h, g.frames[index], identity);
     drawVectorOverlay(tmp.data(), w, h, g.frames[index]);
     for (int y = 0; y < h; ++y)
