@@ -26,7 +26,7 @@ class IconButton @JvmOverloads constructor(
         ERASE_EDGE, PAINT_BUCKET, OPTIONS,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE,
-        PENCIL, EYEDROPPER
+        PENCIL, EYEDROPPER, SHAPES
     }
 
     var icon: Icon = Icon.MORE
@@ -302,13 +302,31 @@ class IconButton @JvmOverloads constructor(
                 }
                 canvas.drawPath(p, paint)
             }
-            Icon.FREEHAND -> {
-                val p = Path().apply {
-                    moveTo(cx - s, cy + s * 0.5f)
-                    cubicTo(cx - s * 0.5f, cy - s, cx - s * 0.2f, cy + s * 0.7f, cx, cy)
-                    cubicTo(cx + s * 0.2f, cy - s * 0.7f, cx + s * 0.5f, cy + s, cx + s, cy - s * 0.4f)
+            Icon.SHAPES -> {
+                // Draw-shape tool: square with a circle and a triangle inside.
+                canvas.drawRect(RectF(cx - s, cy - s * 0.85f, cx + s, cy + s * 0.85f), paint)
+                canvas.drawCircle(cx - s * 0.35f, cy - s * 0.1f, s * 0.28f, paint)
+                val tri = Path().apply {
+                    moveTo(cx + s * 0.45f, cy - s * 0.5f)
+                    lineTo(cx + s * 0.85f, cy + s * 0.2f)
+                    lineTo(cx + s * 0.05f, cy + s * 0.2f)
+                    close()
                 }
-                canvas.drawPath(p, paint)
+                canvas.drawPath(tri, paint)
+            }
+            Icon.FREEHAND -> {
+                // Fountain-pen nib.
+                val body = Path().apply {
+                    moveTo(cx - s * 0.75f, cy + s * 0.75f)
+                    lineTo(cx - s * 0.35f, cy - s * 0.1f)
+                    lineTo(cx + s * 0.35f, cy - s * 0.8f)
+                    lineTo(cx + s * 0.85f, cy - s * 0.3f)
+                    lineTo(cx + s * 0.15f, cy + s * 0.4f)
+                    close()
+                }
+                canvas.drawPath(body, paint)
+                canvas.drawLine(cx - s * 0.75f, cy + s * 0.75f, cx - s * 0.2f, cy + s * 0.2f, paint)
+                canvas.drawCircle(cx - s * 0.75f, cy + s * 0.75f, s * 0.12f, fillPaint)
             }
             Icon.BLOB -> {
                 val p = Path().apply {
@@ -321,14 +339,14 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawPath(p, fillPaint)
             }
             Icon.POINT_ADD -> {
+                // A bow with a point at its end.
                 val p = Path().apply {
-                    moveTo(cx - s * 0.9f, cy + s * 0.5f)
-                    cubicTo(cx - s * 0.3f, cy - s * 0.9f, cx + s * 0.2f, cy + s * 0.9f, cx + s * 0.85f, cy - s * 0.3f)
+                    moveTo(cx - s * 0.9f, cy + s * 0.55f)
+                    cubicTo(cx - s * 0.5f, cy - s * 0.95f,
+                        cx + s * 0.45f, cy - s * 0.95f, cx + s * 0.85f, cy + s * 0.35f)
                 }
                 canvas.drawPath(p, paint)
-                canvas.drawCircle(cx + s * 0.85f, cy - s * 0.3f, s * 0.2f, fillPaint)
-                canvas.drawLine(cx - s * 0.95f, cy + s * 0.65f, cx - s * 0.95f, cy + s * 1.0f, paint)
-                canvas.drawLine(cx - s * 1.12f, cy + s * 0.82f, cx - s * 0.78f, cy + s * 0.82f, paint)
+                canvas.drawCircle(cx + s * 0.85f, cy + s * 0.35f, s * 0.18f, fillPaint)
             }
             Icon.CURVE -> {
                 canvas.drawCircle(cx - s, cy + s * 0.6f, s * 0.13f, fillPaint)
@@ -342,48 +360,62 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawPath(p, paint)
             }
             Icon.POINT_SELECT -> {
-                val arrow = Path().apply {
-                    moveTo(cx - s * 0.9f, cy - s * 0.95f)
-                    lineTo(cx - s * 0.15f, cy + s * 0.25f)
-                    lineTo(cx - s * 0.5f, cy + s * 0.25f)
-                    lineTo(cx - s * 0.32f, cy + s * 0.75f)
-                    lineTo(cx - s * 0.58f, cy + s * 0.9f)
-                    lineTo(cx - s * 0.72f, cy + s * 0.38f)
-                    lineTo(cx - s * 1.0f, cy + s * 0.6f)
-                    close()
+                // Dotted selection box, like the reference sketch.
+                val l = cx - s; val t = cy - s * 0.7f
+                val r = cx + s; val b = cy + s * 0.7f
+                val dash = s * 0.3f
+                var x = l
+                while (x < r) {
+                    val x2 = (x + dash).coerceAtMost(r)
+                    canvas.drawLine(x, t, x2, t, paint)
+                    canvas.drawLine(x, b, x2, b, paint)
+                    x += dash * 1.9f
                 }
-                canvas.drawPath(arrow, fillPaint)
-                canvas.drawCircle(cx + s * 0.6f, cy - s * 0.45f, s * 0.22f, paint)
+                var y = t
+                while (y < b) {
+                    val y2 = (y + dash).coerceAtMost(b)
+                    canvas.drawLine(l, y, l, y2, paint)
+                    canvas.drawLine(r, y, r, y2, paint)
+                    y += dash * 1.9f
+                }
             }
             Icon.TRANSFORM -> {
-                canvas.drawRect(RectF(cx - s * 0.75f, cy - s * 0.75f, cx + s * 0.75f, cy + s * 0.75f), paint)
-                for (yy in 0..1) for (xx in 0..1) {
-                    val px = cx + (if (xx == 0) -s * 0.75f else s * 0.75f)
-                    val py = cy + (if (yy == 0) -s * 0.75f else s * 0.75f)
-                    canvas.drawCircle(px, py, s * 0.16f, fillPaint)
-                }
-                canvas.drawLine(cx - s * 0.25f, cy + s * 0.25f, cx + s * 0.3f, cy - s * 0.3f, paint)
-                canvas.drawLine(cx + s * 0.3f, cy - s * 0.3f, cx + s * 0.05f, cy - s * 0.32f, paint)
-                canvas.drawLine(cx + s * 0.3f, cy - s * 0.3f, cx + s * 0.32f, cy - s * 0.05f, paint)
+                // Double-headed arrows forming a cross.
+                canvas.drawLine(cx - s, cy, cx + s, cy, paint)
+                canvas.drawLine(cx, cy - s, cx, cy + s, paint)
+                canvas.drawLine(cx - s, cy, cx - s * 0.55f, cy - s * 0.3f, paint)
+                canvas.drawLine(cx - s, cy, cx - s * 0.55f, cy + s * 0.3f, paint)
+                canvas.drawLine(cx + s, cy, cx + s * 0.55f, cy - s * 0.3f, paint)
+                canvas.drawLine(cx + s, cy, cx + s * 0.55f, cy + s * 0.3f, paint)
+                canvas.drawLine(cx, cy - s, cx - s * 0.3f, cy - s * 0.55f, paint)
+                canvas.drawLine(cx, cy - s, cx + s * 0.3f, cy - s * 0.55f, paint)
+                canvas.drawLine(cx, cy + s, cx - s * 0.3f, cy + s * 0.55f, paint)
+                canvas.drawLine(cx, cy + s, cx + s * 0.3f, cy + s * 0.55f, paint)
             }
             Icon.CURVATURE -> {
-                canvas.drawLine(cx - s, cy, cx + s, cy, paint)
-                canvas.drawLine(cx - s * 0.55f, cy, cx - s * 0.85f, cy - s * 0.55f, paint)
-                canvas.drawLine(cx + s * 0.55f, cy, cx + s * 0.85f, cy - s * 0.55f, paint)
-                canvas.drawCircle(cx - s * 0.85f, cy - s * 0.55f, s * 0.14f, fillPaint)
-                canvas.drawCircle(cx + s * 0.85f, cy - s * 0.55f, s * 0.14f, fillPaint)
-                canvas.drawCircle(cx, cy, s * 0.24f, fillPaint)
-            }
-            Icon.ERASE_EDGE -> {
-                canvas.drawLine(cx - s, cy + s * 0.75f, cx + s * 0.25f, cy + s * 0.75f, paint)
+                // Bow with its curvature handles.
                 val p = Path().apply {
-                    moveTo(cx - s * 0.2f, cy + s * 0.3f)
-                    lineTo(cx + s * 0.55f, cy - s * 0.75f)
-                    lineTo(cx + s, cy - s * 0.25f)
-                    lineTo(cx + s * 0.25f, cy + s * 0.8f)
-                    close()
+                    moveTo(cx - s, cy + s * 0.6f)
+                    cubicTo(cx - s * 0.45f, cy - s * 0.9f,
+                        cx + s * 0.45f, cy - s * 0.9f, cx + s, cy + s * 0.6f)
                 }
                 canvas.drawPath(p, paint)
+                canvas.drawLine(cx, cy - s * 0.55f, cx - s * 0.55f, cy - s * 0.85f, paint)
+                canvas.drawLine(cx, cy - s * 0.55f, cx + s * 0.55f, cy - s * 0.85f, paint)
+                canvas.drawCircle(cx - s * 0.55f, cy - s * 0.85f, s * 0.12f, fillPaint)
+                canvas.drawCircle(cx + s * 0.55f, cy - s * 0.85f, s * 0.12f, fillPaint)
+                canvas.drawCircle(cx, cy - s * 0.55f, s * 0.14f, fillPaint)
+            }
+            Icon.ERASE_EDGE -> {
+                // Curved edge with an X where it is cut.
+                val p = Path().apply {
+                    moveTo(cx - s * 0.95f, cy + s * 0.55f)
+                    cubicTo(cx - s * 0.45f, cy - s * 0.85f,
+                        cx + s * 0.3f, cy - s * 0.85f, cx + s * 0.65f, cy + s * 0.15f)
+                }
+                canvas.drawPath(p, paint)
+                canvas.drawLine(cx + s * 0.3f, cy - s * 0.35f, cx + s * 0.9f, cy + s * 0.25f, paint)
+                canvas.drawLine(cx + s * 0.9f, cy - s * 0.35f, cx + s * 0.3f, cy + s * 0.25f, paint)
             }
             Icon.PAINT_BUCKET -> {
                 val p = Path().apply {
@@ -406,25 +438,35 @@ class IconButton @JvmOverloads constructor(
                 }
             }
             Icon.MAGNET -> {
+                // Horseshoe magnet.
                 val p = Path().apply {
-                    moveTo(cx - s * 0.7f, cy - s * 0.7f)
-                    lineTo(cx - s * 0.7f, cy + s * 0.7f)
-                    cubicTo(cx - s * 0.9f, cy + s * 0.5f, cx - s * 0.9f, cy - s * 0.5f, cx - s * 0.7f, cy - s * 0.7f)
-                    moveTo(cx + s * 0.7f, cy - s * 0.7f)
-                    lineTo(cx + s * 0.7f, cy + s * 0.7f)
-                    cubicTo(cx + s * 0.9f, cy + s * 0.5f, cx + s * 0.9f, cy - s * 0.5f, cx + s * 0.7f, cy - s * 0.7f)
+                    moveTo(cx - s * 0.75f, cy + s * 0.85f)
+                    lineTo(cx - s * 0.75f, cy - s * 0.05f)
+                    cubicTo(cx - s * 0.75f, cy - s * 1.05f,
+                        cx + s * 0.75f, cy - s * 1.05f, cx + s * 0.75f, cy - s * 0.05f)
+                    lineTo(cx + s * 0.75f, cy + s * 0.85f)
                 }
                 canvas.drawPath(p, paint)
-                canvas.drawLine(cx - s * 0.3f, cy, cx + s * 0.3f, cy, paint)
+                canvas.drawLine(cx - s * 0.98f, cy + s * 0.85f, cx - s * 0.52f, cy + s * 0.85f, paint)
+                canvas.drawLine(cx + s * 0.52f, cy + s * 0.85f, cx + s * 0.98f, cy + s * 0.85f, paint)
             }
             Icon.POINT_REDUCTION -> {
-                canvas.drawLine(cx - s * 0.8f, cy - s * 0.6f, cx + s * 0.8f, cy - s * 0.6f, paint)
-                canvas.drawLine(cx - s * 0.6f, cy + s * 0.2f, cx + s * 0.6f, cy + s * 0.2f, paint)
-                canvas.drawCircle(cx - s * 0.8f, cy - s * 0.6f, s * 0.14f, fillPaint)
-                canvas.drawCircle(cx + s * 0.8f, cy - s * 0.6f, s * 0.14f, fillPaint)
-                canvas.drawLine(cx - s * 0.7f, cy - s * 0.3f, cx - s * 0.7f, cy + s * 0.4f, paint)
-                canvas.drawLine(cx + s * 0.7f, cy - s * 0.3f, cx + s * 0.7f, cy + s * 0.4f, paint)
-                canvas.drawLine(cx - s * 0.7f, cy + s * 0.4f, cx + s * 0.7f, cy + s * 0.2f, paint)
+                // Bow with points and arrows pulling inward.
+                val p = Path().apply {
+                    moveTo(cx - s * 0.9f, cy + s * 0.35f)
+                    cubicTo(cx - s * 0.45f, cy - s * 0.9f,
+                        cx + s * 0.45f, cy - s * 0.9f, cx + s * 0.9f, cy + s * 0.35f)
+                }
+                canvas.drawPath(p, paint)
+                canvas.drawCircle(cx - s * 0.9f, cy + s * 0.35f, s * 0.13f, fillPaint)
+                canvas.drawCircle(cx, cy - s * 0.55f, s * 0.13f, fillPaint)
+                canvas.drawCircle(cx + s * 0.9f, cy + s * 0.35f, s * 0.13f, fillPaint)
+                canvas.drawLine(cx - s * 0.65f, cy + s * 0.8f, cx - s * 0.25f, cy + s * 0.4f, paint)
+                canvas.drawLine(cx + s * 0.65f, cy + s * 0.8f, cx + s * 0.25f, cy + s * 0.4f, paint)
+                canvas.drawLine(cx - s * 0.25f, cy + s * 0.4f, cx - s * 0.45f, cy + s * 0.45f, paint)
+                canvas.drawLine(cx - s * 0.25f, cy + s * 0.4f, cx - s * 0.3f, cy + s * 0.6f, paint)
+                canvas.drawLine(cx + s * 0.25f, cy + s * 0.4f, cx + s * 0.45f, cy + s * 0.45f, paint)
+                canvas.drawLine(cx + s * 0.25f, cy + s * 0.4f, cx + s * 0.3f, cy + s * 0.6f, paint)
             }
             Icon.SCATTER_BRUSH -> {
                 canvas.drawLine(cx - s * 0.6f, cy + s * 0.6f, cx + s * 0.4f, cy - s * 0.4f, paint)
@@ -434,12 +476,16 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawCircle(cx - s * 0.2f, cy - s * 0.3f, s * 0.08f, fillPaint)
             }
             Icon.PERSPECTIVE_POINTS -> {
-                canvas.drawCircle(cx - s * 0.6f, cy - s * 0.5f, s * 0.14f, fillPaint)
-                canvas.drawCircle(cx + s * 0.6f, cy - s * 0.2f, s * 0.14f, fillPaint)
-                canvas.drawCircle(cx + s * 0.3f, cy + s * 0.6f, s * 0.14f, fillPaint)
-                canvas.drawCircle(cx - s * 0.3f, cy + s * 0.3f, s * 0.14f, fillPaint)
-                canvas.drawLine(cx - s * 0.6f, cy - s * 0.5f, cx - s * 0.3f, cy + s * 0.3f, paint)
-                canvas.drawLine(cx + s * 0.6f, cy - s * 0.2f, cx + s * 0.3f, cy + s * 0.6f, paint)
+                // Perspective plane: trapezoid with a horizon line.
+                val p = Path().apply {
+                    moveTo(cx - s * 0.9f, cy - s * 0.7f)
+                    lineTo(cx + s * 0.9f, cy - s * 0.35f)
+                    lineTo(cx + s * 0.9f, cy + s * 0.35f)
+                    lineTo(cx - s * 0.9f, cy + s * 0.7f)
+                    close()
+                }
+                canvas.drawPath(p, paint)
+                canvas.drawLine(cx - s * 0.9f, cy, cx + s * 0.9f, cy, paint)
             }
             Icon.SHEAR_POINTS -> {
                 canvas.drawRect(RectF(cx - s * 0.7f, cy - s * 0.7f, cx + s * 0.3f, cy + s * 0.3f), paint)

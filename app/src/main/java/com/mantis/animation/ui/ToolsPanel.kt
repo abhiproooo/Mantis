@@ -82,7 +82,7 @@ class ToolsPanel @JvmOverloads constructor(
             Item.ToolItem(CanvasView.Tool.INSERT_POINT, IconButton.Icon.POINT_ADD),
             Item.ToolItem(CanvasView.Tool.CURVATURE, IconButton.Icon.CURVATURE),
             Item.ToolItem(CanvasView.Tool.FREEHAND, IconButton.Icon.FREEHAND),
-            Item.ActionItem(Action.SHAPES, IconButton.Icon.SHAPE_RECT),
+            Item.ActionItem(Action.SHAPES, IconButton.Icon.SHAPES),
             Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
             Item.ToolItem(CanvasView.Tool.MAGNET, IconButton.Icon.MAGNET),
             Item.ToolItem(CanvasView.Tool.ERASER, IconButton.Icon.ERASER),

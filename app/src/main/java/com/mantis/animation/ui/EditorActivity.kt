@@ -471,7 +471,7 @@ class EditorActivity : Activity() {
                     refreshStyleBar()
                 }
             }, LinearLayout.LayoutParams(
-                Ui.dp(this@EditorActivity, if (isFill) 50 else 58),
+                Ui.dp(this@EditorActivity, if (isFill) 52 else 68),
                 Ui.dp(this@EditorActivity, 24)))
             row.addView(View(this).apply {
                 background = swatchDrawable(
@@ -519,6 +519,7 @@ class EditorActivity : Activity() {
                 textSize = 10f
                 gravity = Gravity.CENTER
                 setSingleLine(true)
+                setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
                 inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                     android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
                 imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
@@ -548,26 +549,23 @@ class EditorActivity : Activity() {
             addView(label("Effect", 38))
             val effectNames = arrayOf("None", "Pencil", "Brush", "Marker")
             val effectSizes = floatArrayOf(12f, 8f, 18f, 30f)
-            var effectInit = false
-            val effect = Spinner(this@EditorActivity).apply {
-                adapter = ArrayAdapter(this@EditorActivity,
-                    android.R.layout.simple_spinner_item, effectNames).apply {
-                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-                }
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(
-                        parent: AdapterView<*>?, view: View?, position: Int, id: Long
-                    ) {
-                        if (!effectInit) { effectInit = true; return }
-                        canvas.brushSize = effectSizes[position]
-                    }
-                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+            val effectLabel = TextView(this@EditorActivity).apply {
+                text = "None ▾"
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    AlertDialog.Builder(this@EditorActivity).setTitle("Effect")
+                        .setItems(effectNames) { _, i ->
+                            canvas.brushSize = effectSizes[i]
+                            text = "${effectNames[i]} ▾"
+                        }.show()
                 }
             }
-            addView(effect, LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 24), 1f))
+            addView(effectLabel, LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 24), 1f))
             addView(Ui.chip(this@EditorActivity, "−") {
-                effect.setSelection(0)
                 canvas.brushSize = 12f
+                effectLabel.text = "None ▾"
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 26), Ui.dp(this@EditorActivity, 24))
@@ -578,12 +576,13 @@ class EditorActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(label("Swatches", 56))
-            addView(Ui.chip(this@EditorActivity,
-                if (advancedSwatches) "All colors" else "Basic Colors…") {
-                showStylePanel()
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 24), 1f)
-            })
+            addView(TextView(this@EditorActivity).apply {
+                text = if (advancedSwatches) "All colors ▾" else "Basic Colors… ▾"
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { showStylePanel() }
+            }, LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 24), 1f))
             addView(LinearLayout(this@EditorActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
