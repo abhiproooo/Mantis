@@ -246,6 +246,126 @@ class EditorActivity : Activity() {
         canvas.clearPreview()
         canvas.tool = tool
         toolsPanel.setSelected(tool)
+        updateToolOptions(tool)
+    }
+
+    /** Contextual options line above the toolbar, like Moho's tool options. */
+    private fun updateToolOptions(tool: CanvasView.Tool) {
+        if (!::toolsPanel.isInitialized) return
+        toolsPanel.setToolOptions(toolOptions(tool))
+    }
+
+    private fun optionChip(
+        label: String, active: Boolean = false, onClick: (() -> Unit)? = null
+    ): TextView = TextView(this).apply {
+        text = label
+        textSize = 9f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        setPadding(Ui.dp(this@EditorActivity, 6), 0, Ui.dp(this@EditorActivity, 6), 0)
+        background = GradientDrawable().apply {
+            setColor(if (active) Color.parseColor("#FFE91E63")
+                else Color.parseColor("#33FFFFFF"))
+            cornerRadius = Ui.dp(this@EditorActivity, 4).toFloat()
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this@EditorActivity, 20)
+        ).apply { setMargins(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0) }
+        if (onClick != null) setOnClickListener { onClick() }
+    }
+
+    private fun toolOptions(tool: CanvasView.Tool): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun chip(label: String, active: Boolean = false, action: (() -> Unit)? = null) {
+            row.addView(optionChip(label, active, action))
+        }
+        fun refresh() { updateToolOptions(canvas.tool) }
+        when (tool) {
+            CanvasView.Tool.SELECT_POINT -> {
+                chip("Marquee")
+                chip("Shift adds")
+            }
+            CanvasView.Tool.TRANSFORM_POINTS -> {
+                chip("Shift constrains")
+                chip("Alt centre")
+            }
+            CanvasView.Tool.INSERT_POINT -> {
+                chip("Smooth", canvas.vectorCurvature == 1) {
+                    canvas.vectorCurvature = 1; refresh()
+                }
+                chip("Peak", canvas.vectorCurvature == 0) {
+                    canvas.vectorCurvature = 0; refresh()
+                }
+                chip("Auto-weld", canvas.autoWeld) {
+                    canvas.autoWeld = !canvas.autoWeld; refresh()
+                }
+            }
+            CanvasView.Tool.CURVATURE -> {
+                chip("Peak") { applyCurvature(0) }
+                chip("Smooth") { applyCurvature(1) }
+                chip("Shift constrains")
+            }
+            CanvasView.Tool.FREEHAND -> {
+                chip("Sharp", canvas.sharpCorners) {
+                    canvas.sharpCorners = !canvas.sharpCorners; refresh()
+                }
+                chip("Fill", canvas.autoFill) {
+                    canvas.setFillEnabled(!canvas.autoFill); refresh()
+                }
+                chip("Outline", canvas.autoOutline) {
+                    canvas.setStrokeEnabled(!canvas.autoOutline); refresh()
+                }
+                chip("Tolerance") {
+                    seekDialog("Minimum point spacing", 1, 40, canvas.freehandTolerance) {
+                        canvas.freehandTolerance = it
+                    }
+                }
+            }
+            CanvasView.Tool.MAGNET -> {
+                chip("Radius") {
+                    seekDialog("Magnet radius", 1, 100, canvas.brushSize.toInt()) {
+                        canvas.brushSize = it.toFloat()
+                    }
+                }
+                chip("Shift adds")
+            }
+            CanvasView.Tool.ERASER -> {
+                chip("Erase")
+                chip("Ctrl selects")
+            }
+            CanvasView.Tool.ERASE_EDGE -> chip("Hides edge")
+            CanvasView.Tool.PERSPECTIVE_POINTS -> chip("Horizontal")
+            CanvasView.Tool.POINT_REDUCTION -> chip("Tolerance") {
+                seekDialog("Reduction tolerance", 1, 100, canvas.brushSize.toInt()) {
+                    canvas.brushSize = it.toFloat()
+                }
+            }
+            CanvasView.Tool.VECTOR_LINE, CanvasView.Tool.VECTOR_RECT,
+            CanvasView.Tool.VECTOR_ELLIPSE, CanvasView.Tool.VECTOR_TRIANGLE,
+            CanvasView.Tool.VECTOR_DIAMOND -> {
+                chip("Line", tool == CanvasView.Tool.VECTOR_LINE) {
+                    selectTool(CanvasView.Tool.VECTOR_LINE)
+                }
+                chip("Rect", tool == CanvasView.Tool.VECTOR_RECT) {
+                    selectTool(CanvasView.Tool.VECTOR_RECT)
+                }
+                chip("Oval", tool == CanvasView.Tool.VECTOR_ELLIPSE) {
+                    selectTool(CanvasView.Tool.VECTOR_ELLIPSE)
+                }
+                chip("Tri", tool == CanvasView.Tool.VECTOR_TRIANGLE) {
+                    selectTool(CanvasView.Tool.VECTOR_TRIANGLE)
+                }
+                chip("Diamond", tool == CanvasView.Tool.VECTOR_DIAMOND) {
+                    selectTool(CanvasView.Tool.VECTOR_DIAMOND)
+                }
+                chip("Shift constrains")
+            }
+            else -> chip(tool.name.lowercase().replace('_', ' '))
+        }
+        return row
     }
 
     private fun handleToolAction(action: ToolsPanel.Action) {

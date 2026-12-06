@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.TextView
@@ -34,6 +35,7 @@ class ToolsPanel @JvmOverloads constructor(
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
     private val bodyColumn: LinearLayout
     private val styleSlot: LinearLayout
+    private val optionsRow: LinearLayout
     private val chevron: TextView
     private var collapsed = false
 
@@ -46,22 +48,31 @@ class ToolsPanel @JvmOverloads constructor(
         }
         setPadding(dp(4), dp(2), dp(4), dp(2))
 
-        // Blank one-line header, left free for new features. The chevron on
-        // the right folds the bar.
+        // Contextual tool-options line, like Moho's tool options bar. The
+        // editor fills it for the selected tool; the chevron folds the bar.
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setOnClickListener { toggleCollapsed() }
         }
-        header.addView(View(context), LayoutParams(0, dp(16), 1f))
+        val optionsScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LayoutParams(0, dp(24), 1f)
+        }
+        optionsRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        optionsScroll.addView(optionsRow)
+        header.addView(optionsScroll)
         chevron = TextView(context).apply {
             text = "▾"
             setTextColor(Color.parseColor("#FFFF6D00"))
             textSize = 11f
             gravity = Gravity.CENTER
+            setOnClickListener { toggleCollapsed() }
         }
-        header.addView(chevron, LayoutParams(dp(18), dp(16)))
-        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(18)))
+        header.addView(chevron, LayoutParams(dp(18), dp(24)))
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(26)))
 
         bodyColumn = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -95,6 +106,12 @@ class ToolsPanel @JvmOverloads constructor(
     fun setStyleBar(view: View?) {
         styleSlot.removeAllViews()
         if (view != null) styleSlot.addView(view)
+    }
+
+    /** Contextual options for the selected tool, shown in the top line. */
+    fun setToolOptions(view: View?) {
+        optionsRow.removeAllViews()
+        if (view != null) optionsRow.addView(view)
     }
 
     fun setSelected(tool: CanvasView.Tool) {

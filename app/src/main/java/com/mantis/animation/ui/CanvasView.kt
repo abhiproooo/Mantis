@@ -60,6 +60,7 @@ class CanvasView @JvmOverloads constructor(
     var freehandTolerance: Int = 8
     var sharpCorners: Boolean = false
     var vectorCurvature: Int = 1 // 0 peak, 1 smooth
+    var autoWeld: Boolean = true
     var fillColor: Int = Color.WHITE
     var strokeColor: Int = Color.BLACK
     // Paint Bucket + creation mode: 0 fill, 1 stroke, 2 both.
@@ -127,6 +128,11 @@ class CanvasView @JvmOverloads constructor(
     private val anchorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val handleLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#B08BC34A")
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#45FFFFFF")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
@@ -222,6 +228,12 @@ class CanvasView @JvmOverloads constructor(
             }
         }
         canvas.restore()
+        // Faint centre cross so the workspace origin is always visible.
+        val centre = viewPoint(0.5f, 0.5f)
+        val arm = 7f * resources.displayMetrics.density
+        centerPaint.strokeWidth = 1.2f * resources.displayMetrics.density
+        canvas.drawLine(centre.x - arm, centre.y, centre.x + arm, centre.y, centerPaint)
+        canvas.drawLine(centre.x, centre.y - arm, centre.x, centre.y + arm, centerPaint)
         drawVectorEditorOverlay(canvas)
     }
 
@@ -403,7 +415,9 @@ class CanvasView @JvmOverloads constructor(
         val anchor = toBase(oldFocus.x, oldFocus.y)
         panX += newFocus.x - oldFocus.x
         panY += newFocus.y - oldFocus.y
-        viewScale = (viewScale * factor).coerceIn(0.2f, 8f)
+        // Effectively infinite: wide bounds only guard the matrix from
+        // degenerating to zero or infinity.
+        viewScale = (viewScale * factor).coerceIn(0.0001f, 10000f)
         viewRotation = (viewRotation + dRot) % 360f
         rebuildViewMatrix()
         val moved = floatArrayOf(anchor.x, anchor.y)
@@ -427,7 +441,7 @@ class CanvasView @JvmOverloads constructor(
         val cx = leftInsetPx + (width - leftInsetPx) / 2f
         val cy = height / 2f
         val anchor = toBase(cx, cy)
-        viewScale = (viewScale * factor).coerceIn(0.2f, 8f)
+        viewScale = (viewScale * factor).coerceIn(0.0001f, 10000f)
         rebuildViewMatrix()
         val moved = floatArrayOf(anchor.x, anchor.y)
         viewMatrix.mapPoints(moved)
@@ -672,7 +686,7 @@ class CanvasView @JvmOverloads constructor(
                         val alt = hasMeta(event, KeyEvent.META_ALT_ON)
                         val path = if (activeVectorPath >= 0) activeVectorPath
                             else NativeEngine.vectorSelectedPath()
-                        if (!alt && path >= 0) {
+                        if (!alt && autoWeld && path >= 0) {
                             val data = NativeEngine.vectorAnchorData(path)
                             val count = data.size / 8
                             if (count >= 3 && hypot(x - data[0], y - data[1]) <= tolerance() * 1.8f) {
