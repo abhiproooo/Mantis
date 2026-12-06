@@ -147,13 +147,14 @@ class CanvasView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
     }
     private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#45FFFFFF")
+        color = Color.parseColor("#40000000")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#40FFFFFF")
+        color = Color.parseColor("#66000000")
         style = Paint.Style.STROKE
+        pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
     }
 
     data class Pt(val x: Float, val y: Float)
@@ -221,7 +222,7 @@ class CanvasView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         NativeEngine.vectorOverlay(false)
-        canvas.drawColor(Color.parseColor("#FF212121"))
+        canvas.drawColor(Color.WHITE)
         updateRect(aspect)
         rebuildViewMatrix()
         paper?.let { bmp ->

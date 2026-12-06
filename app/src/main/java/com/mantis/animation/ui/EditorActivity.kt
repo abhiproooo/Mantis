@@ -176,6 +176,8 @@ class EditorActivity : Activity() {
         // the top toolbar is Draw-only.
         actions.addView(icon(IconButton.Icon.TEXT) { selectTool(CanvasView.Tool.TEXT) })
         actions.addView(icon(IconButton.Icon.OPTIONS) { showToolOptions() })
+        // Back to the original viewport size after panning/zooming.
+        actions.addView(icon(IconButton.Icon.FIT_VIEW) { canvas.fitView() })
         actions.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
 

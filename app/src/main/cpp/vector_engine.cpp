@@ -1243,22 +1243,11 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
 
     int index = std::max(0, std::min(static_cast<int>(frameIndex),
         static_cast<int>(g.frames.size()) - 1));
-    // Dark workspace with the paper (camera frame) painted in the project
-    // background colour, so the drawing area is unbounded but the shot is clear.
-    std::vector<uint32_t> tmp(static_cast<size_t>(w * h), 0xFF212121u);
+    // The workspace is canvas everywhere: outside the paper is drawable, so
+    // it uses the same background instead of looking like a black void.
+    std::vector<uint32_t> tmp(static_cast<size_t>(w * h),
+        static_cast<uint32_t>(g.background));
     ViewMap m{a, b, c, d, e, f, strokeScale, w, h};
-    {
-        const float fx[4] = {0.0f, 1.0f, 1.0f, 0.0f};
-        const float fy[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-        std::vector<V2> frame;
-        for (int i = 0; i < 4; ++i) {
-            frame.push_back(V2{
-                (m.a * fx[i] + m.c * fy[i] + m.e) / static_cast<float>(w),
-                (m.b * fx[i] + m.d * fy[i] + m.f) / static_cast<float>(h)
-            });
-        }
-        fillPolygon(tmp.data(), w, h, frame, static_cast<uint32_t>(g.background));
-    }
     for (const Shape& s : g.frames[index].shapes) {
         drawShape(tmp.data(), w, h, mapShape(s, m));
     }
