@@ -5,7 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup.LayoutParams
+import android.widget.LinearLayout.LayoutParams
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -14,9 +14,9 @@ import android.widget.TextView
  * Floating Tools palette grouped like the reference workspace:
  * Draw / Fill / Layer / Camera / Workspace.
  *
- * The palette lives over the canvas and can be collapsed to a narrow tab, so
- * the drawing keeps most of the screen on a phone. Tool cells only dispatch
- * commands; all geometry stays in the C++ engine.
+ * Icons only, six per row and kept small so the canvas gets the rest of the
+ * screen. The palette can be collapsed to a narrow tab. Tool cells only
+ * dispatch commands; all geometry stays in the C++ engine.
  */
 class ToolsPanel @JvmOverloads constructor(
     context: Context
@@ -52,29 +52,29 @@ class ToolsPanel @JvmOverloads constructor(
             setStroke(dp(2), Color.parseColor("#FFFF6D00"))
             cornerRadius = dp(6).toFloat()
         }
-        setPadding(dp(4), dp(4), dp(4), dp(4))
+        setPadding(dp(4), dp(3), dp(4), dp(3))
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPadding(dp(2), 0, dp(2), 0)
             setOnClickListener { toggleCollapsed() }
         }
         title = TextView(context).apply {
             text = "Tools"
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 12f
             gravity = Gravity.CENTER
         }
-        header.addView(title, LayoutParams(0, dp(30), 1f))
+        header.addView(title, LayoutParams(0, dp(24), 1f))
         chevron = TextView(context).apply {
             text = "▾"
             setTextColor(Color.parseColor("#FFFF6D00"))
-            textSize = 14f
+            textSize = 12f
             gravity = Gravity.CENTER
         }
-        header.addView(chevron, LayoutParams(dp(22), dp(30)))
-        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(34)))
+        header.addView(chevron, LayoutParams(dp(18), dp(24)))
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(26)))
 
         bodyScroll = ScrollView(context).apply {
             isFillViewport = true
@@ -88,7 +88,8 @@ class ToolsPanel @JvmOverloads constructor(
         bodyScroll.addView(bodyColumn)
         addView(bodyScroll)
 
-        // Draw: point editing, freehand, curve, deforms.
+        // Draw: points, freehand, curve, shapes, deforms. Icons follow the
+        // reference sketch; no text labels inside the grid.
         section("Draw", listOf(
             Item.ToolItem(CanvasView.Tool.SELECT_POINT, IconButton.Icon.POINT_SELECT),
             Item.ToolItem(CanvasView.Tool.TRANSFORM_POINTS, IconButton.Icon.TRANSFORM),
@@ -97,30 +98,29 @@ class ToolsPanel @JvmOverloads constructor(
             Item.ToolItem(CanvasView.Tool.FREEHAND, IconButton.Icon.FREEHAND),
             Item.ToolItem(CanvasView.Tool.BRUSH, IconButton.Icon.BRUSH),
             Item.ToolItem(CanvasView.Tool.CURVE, IconButton.Icon.CURVE),
-            Item.ToolItem(CanvasView.Tool.BLOB_BRUSH, IconButton.Icon.BLOB),
-            Item.ToolItem(CanvasView.Tool.MAGNET, IconButton.Icon.MAGNET),
-            Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION),
-            Item.ToolItem(CanvasView.Tool.SCATTER_BRUSH, IconButton.Icon.SCATTER_BRUSH),
-            Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
-            Item.ToolItem(CanvasView.Tool.BEND_POINTS, IconButton.Icon.BEND_POINTS),
-            Item.ToolItem(CanvasView.Tool.PERSPECTIVE_POINTS, IconButton.Icon.PERSPECTIVE_POINTS),
-            Item.ToolItem(CanvasView.Tool.SHEAR_POINTS, IconButton.Icon.SHEAR_POINTS),
-            Item.ToolItem(CanvasView.Tool.NOISE, IconButton.Icon.NOISE)
-        ))
-
-        // Fill: create shape fill/stroke, paint bucket, primitives, style.
-        section("Fill", listOf(
-            Item.ToolItem(CanvasView.Tool.PAINT_BUCKET, IconButton.Icon.PAINT_BUCKET),
-            Item.ToolItem(CanvasView.Tool.LASSO, IconButton.Icon.LASSO),
-            Item.ActionItem(Action.ADD_FILL, IconButton.Icon.FILL_ADD),
-            Item.ActionItem(Action.ADD_STROKE, IconButton.Icon.STROKE_ADD),
             Item.ToolItem(CanvasView.Tool.VECTOR_LINE, IconButton.Icon.SHAPE_LINE),
             Item.ToolItem(CanvasView.Tool.VECTOR_RECT, IconButton.Icon.SHAPE_RECT),
             Item.ToolItem(CanvasView.Tool.VECTOR_ELLIPSE, IconButton.Icon.SHAPE_ELLIPSE),
             Item.ToolItem(CanvasView.Tool.VECTOR_TRIANGLE, IconButton.Icon.SHAPE_TRIANGLE),
             Item.ToolItem(CanvasView.Tool.VECTOR_DIAMOND, IconButton.Icon.SHAPE_DIAMOND),
+            Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
+            Item.ToolItem(CanvasView.Tool.MAGNET, IconButton.Icon.MAGNET),
+            Item.ToolItem(CanvasView.Tool.ERASER, IconButton.Icon.ERASER),
+            Item.ToolItem(CanvasView.Tool.PERSPECTIVE_POINTS, IconButton.Icon.PERSPECTIVE_POINTS),
+            Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION),
+            Item.ToolItem(CanvasView.Tool.SCATTER_BRUSH, IconButton.Icon.SCATTER_BRUSH),
+            Item.ToolItem(CanvasView.Tool.BLOB_BRUSH, IconButton.Icon.BLOB),
+            Item.ToolItem(CanvasView.Tool.NOISE, IconButton.Icon.NOISE)
+        ))
+
+        // Fill: create fill/stroke, paint bucket, select, style.
+        section("Fill", listOf(
+            Item.ActionItem(Action.ADD_FILL, IconButton.Icon.FILL_ADD),
+            Item.ActionItem(Action.ADD_STROKE, IconButton.Icon.STROKE_ADD),
             Item.ActionItem(Action.STYLE, IconButton.Icon.COLOR),
-            Item.ToolItem(CanvasView.Tool.ERASER, IconButton.Icon.ERASER)
+            Item.ToolItem(CanvasView.Tool.PAINT_BUCKET, IconButton.Icon.PAINT_BUCKET),
+            Item.ToolItem(CanvasView.Tool.FILL, IconButton.Icon.FILL),
+            Item.ToolItem(CanvasView.Tool.LASSO, IconButton.Icon.LASSO)
         ))
 
         // Layer: text plus the current single-track timeline operations.
@@ -134,9 +134,9 @@ class ToolsPanel @JvmOverloads constructor(
         // Camera: viewport controls.
         section("Camera", listOf(
             Item.ActionItem(Action.RESET_VIEW, IconButton.Icon.RESET_VIEW),
+            Item.ActionItem(Action.FIT_VIEW, IconButton.Icon.FIT_VIEW),
             Item.ActionItem(Action.ZOOM_IN, IconButton.Icon.ZOOM_IN),
-            Item.ActionItem(Action.ZOOM_OUT, IconButton.Icon.ZOOM_OUT),
-            Item.ActionItem(Action.FIT_VIEW, IconButton.Icon.FIT_VIEW)
+            Item.ActionItem(Action.ZOOM_OUT, IconButton.Icon.ZOOM_OUT)
         ))
 
         // Workspace: undo/options/export/more.
@@ -172,33 +172,35 @@ class ToolsPanel @JvmOverloads constructor(
         val label = TextView(context).apply {
             text = name
             setTextColor(Color.parseColor("#FFBDBDBD"))
-            textSize = 12f
-            setPadding(dp(6), dp(5), dp(6), dp(3))
-            setBackgroundColor(Color.parseColor("#33FFFFFF"))
+            textSize = 11f
+            setPadding(dp(3), dp(2), dp(3), dp(1))
+            setBackgroundColor(Color.parseColor("#26FFFFFF"))
         }
         bodyColumn.addView(label, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        items.chunked(4).forEach { rowItems ->
+        items.chunked(6).forEach { rowItems ->
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(34))
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(25))
             }
             rowItems.forEach { item ->
-                when (item) {
-                    is Item.ToolItem -> row.addView(toolButton(item))
-                    is Item.ActionItem -> row.addView(actionButton(item))
+                val cell = when (item) {
+                    is Item.ToolItem -> toolButton(item)
+                    is Item.ActionItem -> actionButton(item)
                 }
+                row.addView(cell, LayoutParams(0, dp(23), 1f))
             }
-            repeat(4 - rowItems.size) {
-                row.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) })
+            repeat(6 - rowItems.size) {
+                row.addView(View(context), LayoutParams(0, 1, 1f))
             }
             bodyColumn.addView(row)
         }
 
+        // Single-line divider between groups.
         bodyColumn.addView(View(context).apply {
-            setBackgroundColor(Color.parseColor("#55FFFFFF"))
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(4) }
+            setBackgroundColor(Color.parseColor("#33FFFFFF"))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1))
         })
     }
 
@@ -206,7 +208,6 @@ class ToolsPanel @JvmOverloads constructor(
         IconButton(context).apply {
             icon = item.icon
             compact = true
-            layoutParams = LayoutParams(0, dp(34), 1f)
             onClick = {
                 setSelected(item.tool)
                 onToolSelected?.invoke(item.tool)
@@ -218,7 +219,6 @@ class ToolsPanel @JvmOverloads constructor(
         IconButton(context).apply {
             icon = item.icon
             compact = true
-            layoutParams = LayoutParams(0, dp(34), 1f)
             onClick = { onAction?.invoke(item.action) }
         }
 

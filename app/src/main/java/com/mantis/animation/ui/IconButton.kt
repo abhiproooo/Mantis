@@ -25,7 +25,8 @@ class IconButton @JvmOverloads constructor(
         FREEHAND, BLOB, POINT_ADD, CURVE, POINT_SELECT, TRANSFORM, CURVATURE,
         ERASE_EDGE, PAINT_BUCKET, OPTIONS,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
-        FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE
+        FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE,
+        PENCIL, EYEDROPPER
     }
 
     var icon: Icon = Icon.MORE
@@ -214,6 +215,24 @@ class IconButton @JvmOverloads constructor(
             }
             Icon.SIZE -> canvas.drawCircle(cx, cy, s * 0.7f, paint)
             Icon.COLOR -> canvas.drawCircle(cx, cy, s * 0.75f, fillPaint)
+            Icon.PENCIL -> {
+                val p = Path().apply {
+                    moveTo(cx - s * 0.75f, cy + s * 0.75f)
+                    lineTo(cx - s * 0.5f, cy + s * 0.2f)
+                    lineTo(cx + s * 0.3f, cy - s * 0.7f)
+                    lineTo(cx + s * 0.75f, cy - s * 0.25f)
+                    lineTo(cx - s * 0.2f, cy + s * 0.55f)
+                    close()
+                }
+                canvas.drawPath(p, paint)
+                canvas.drawLine(cx - s * 0.6f, cy + s * 0.6f, cx - s * 0.3f, cy + s * 0.3f, paint)
+            }
+            Icon.EYEDROPPER -> {
+                canvas.drawLine(cx - s * 0.75f, cy + s * 0.75f, cx - s * 0.1f, cy + s * 0.1f, paint)
+                canvas.drawLine(cx + s * 0.05f, cy - s * 0.05f, cx + s * 0.4f, cy - s * 0.4f, paint)
+                canvas.drawCircle(cx + s * 0.48f, cy - s * 0.48f, s * 0.3f, paint)
+                canvas.drawCircle(cx - s * 0.8f, cy + s * 0.8f, s * 0.13f, fillPaint)
+            }
             Icon.RULER -> {
                 canvas.save(); canvas.rotate(-35f, cx, cy)
                 canvas.drawRect(RectF(cx - s, cy - s * 0.45f, cx + s, cy + s * 0.45f), paint)
