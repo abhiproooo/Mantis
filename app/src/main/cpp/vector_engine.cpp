@@ -184,7 +184,12 @@ void clearVectorSelection(Frame& f) {
 }
 
 void correctAnchorHandles(Anchor& a, bool smooth) {
-    if (!smooth) return;
+    if (!smooth) {
+        // Peaked means a corner: drop the handles so the change is visible.
+        a.inHandle = V2{};
+        a.outHandle = V2{};
+        return;
+    }
     float li = length(a.inHandle), lo = length(a.outHandle);
     float half = (li + lo) * 0.5f;
     V2 dir;
@@ -192,6 +197,22 @@ void correctAnchorHandles(Anchor& a, bool smooth) {
     else dir = v2(1.0f, 0.0f);
     a.inHandle = dir * -half;
     a.outHandle = dir * half;
+}
+
+// After an edge is hidden, anchors that no longer touch any visible edge are
+// hidden too, so they stop floating on the canvas.
+void pruneOrphanAnchors(Path& p, int segId) {
+    int n = static_cast<int>(p.anchors.size());
+    if (n == 0 || segId < 0) return;
+    for (int k = 0; k < 2; ++k) {
+        int ai = (segId + k) % n;
+        bool any = false;
+        for (int s = 0; s < static_cast<int>(p.segments.size()); ++s) {
+            if (!p.segments[s].on) continue;
+            if (s == ai || (s + 1) % n == ai) { any = true; break; }
+        }
+        if (!any) p.anchors[ai].hidden = true;
+    }
 }
 
 Path* activePathPtr() {
@@ -1901,7 +1922,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorEraseAtMode(
     if (bestPath < 0 || bestSeg < 0) return -1;
     Path& p = f.paths[bestPath];
     if (hideEdge == JNI_TRUE) {
-        if (bestSeg < static_cast<int>(p.segments.size())) p.segments[bestSeg].on = false;
+        if (bestSeg < static_cast<int>(p.segments.size())) {
+            p.segments[bestSeg].on = false;
+            pruneOrphanAnchors(p, bestSeg);
+        }
         return bestPath;
     }
     int j = (bestSeg + 1) % static_cast<int>(p.anchors.size());
@@ -2097,41 +2121,53 @@ JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_vectorReduceSelected(
         JNIEnv*, jclass, jfloat epsilon) {
     Frame& f = currentFrame();
+    // Gentle by default: the raw tolerance is meant for hit-testing, and
+    // using it directly flattens curves too aggressively.
+    float eps = epsilon * 0.4f;
+    if (eps < 0.001f) eps = 0.001f;
+    if (eps > 0.012f) eps = 0.012f;
     int removed = 0;
     for (Path& p : f.paths) {
-        if (p.anchors.size() < 3) continue;
-        bool pathSelected = p.selected;
-        std::vector<Anchor> keep;
-        keep.reserve(p.anchors.size());
-        for (size_t i = 0; i < p.anchors.size(); ++i) {
-            const Anchor& a = p.anchors[i];
-            bool endpoint = !p.closed && (i == 0 || i + 1 == p.anchors.size());
-            bool selected = pathSelected || a.selected;
-            if (!selected || endpoint || keep.empty()) {
-                keep.push_back(a);
-                continue;
-            }
-            const V2& prev = keep.back().pos;
-            const V2& next = p.anchors[(i + 1) % p.anchors.size()].pos;
-            V2 ab = next - prev;
-            float len2 = ab.x * ab.x + ab.y * ab.y;
-            float t = 0.0f;
-            if (len2 > 1e-9f) {
-                t = ((a.pos.x - prev.x) * ab.x + (a.pos.y - prev.y) * ab.y) / len2;
-                t = std::max(0.0f, std::min(1.0f, t));
-            }
-            V2 proj = prev + ab * t;
-            float d = length(a.pos - proj);
-            if (d < epsilon) {
-                ++removed;
-            } else {
-                keep.push_back(a);
+        bool selected = p.selected;
+        if (!selected) {
+            for (const Anchor& a : p.anchors) {
+                if (a.selected) { selected = true; break; }
             }
         }
-        if (keep.size() >= 2) {
-            p.anchors = keep;
-            rebuildSegments(p);
+        if (!selected) continue;
+        int before = removed;
+        int minCount = p.closed ? 3 : 2;
+        bool changed = true;
+        // Repeatedly drop the first point that sits within eps of the chord
+        // between its neighbours, until nothing else can go.
+        while (changed && static_cast<int>(p.anchors.size()) > minCount) {
+            changed = false;
+            int n = static_cast<int>(p.anchors.size());
+            int first = p.closed ? 0 : 1;
+            int last = p.closed ? n : n - 1;
+            for (int i = first; i < last; ++i) {
+                int prev = (i - 1 + n) % n;
+                int next = (i + 1) % n;
+                V2 a = p.anchors[prev].pos;
+                V2 b = p.anchors[next].pos;
+                V2 ab = b - a;
+                float len2 = ab.x * ab.x + ab.y * ab.y;
+                float t = 0.0f;
+                if (len2 > 1e-9f) {
+                    t = ((p.anchors[i].pos.x - a.x) * ab.x +
+                         (p.anchors[i].pos.y - a.y) * ab.y) / len2;
+                    t = std::max(0.0f, std::min(1.0f, t));
+                }
+                V2 proj = a + ab * t;
+                if (length(p.anchors[i].pos - proj) < eps) {
+                    p.anchors.erase(p.anchors.begin() + i);
+                    ++removed;
+                    changed = true;
+                    break;
+                }
+            }
         }
+        if (removed != before) rebuildSegments(p);
     }
     return removed;
 }
@@ -2236,6 +2272,73 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectInRect(
         g.selectedSegment = -1;
     }
     return count;
+}
+
+// Hide the edge selected by the last tap (Select Points / Delete Edge).
+JNIEXPORT jboolean JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorHideSelectedSegment(
+        JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    int pi = g.selectedPath;
+    if (pi < 0 || pi >= static_cast<int>(f.paths.size())) return JNI_FALSE;
+    Path& p = f.paths[pi];
+    int si = g.selectedSegment;
+    if (si < 0 || si >= static_cast<int>(p.segments.size())) return JNI_FALSE;
+    p.segments[si].on = false;
+    pruneOrphanAnchors(p, si);
+    return JNI_TRUE;
+}
+
+// Weld: merge selected anchors into one. Welding the two endpoints of an
+// open path closes it, which is the usual freehand "weld ends" case.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorWeldSelected(
+        JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    for (int pi = 0; pi < static_cast<int>(f.paths.size()); ++pi) {
+        Path& p = f.paths[pi];
+        std::vector<int> sel;
+        for (int i = 0; i < static_cast<int>(p.anchors.size()); ++i) {
+            if (p.anchors[i].selected) sel.push_back(i);
+        }
+        if (sel.size() < 2) continue;
+        int merged = static_cast<int>(sel.size()) - 1;
+        if (!p.closed && sel.front() == 0 &&
+            sel.back() == static_cast<int>(p.anchors.size()) - 1) {
+            V2 mid = (p.anchors.front().pos + p.anchors.back().pos) * 0.5f;
+            p.anchors.front().pos = mid;
+            p.anchors.pop_back();
+            p.closed = true;
+        } else {
+            V2 avg{0.0f, 0.0f};
+            for (int i : sel) avg = avg + p.anchors[i].pos;
+            avg = avg * (1.0f / static_cast<float>(sel.size()));
+            p.anchors[sel.front()].pos = avg;
+            for (int k = merged; k >= 1; --k)
+                p.anchors.erase(p.anchors.begin() + sel[k]);
+        }
+        rebuildSegments(p);
+        clearVectorSelection(f);
+        p.selected = true;
+        g.selectedPath = pi;
+        g.selectedAnchor = -1;
+        g.selectedSegment = -1;
+        return merged;
+    }
+    // No point selection: weld the ends of the selected open path.
+    int pi = g.selectedPath;
+    if (pi >= 0 && pi < static_cast<int>(f.paths.size())) {
+        Path& p = f.paths[pi];
+        if (!p.closed && p.anchors.size() >= 3) {
+            V2 mid = (p.anchors.front().pos + p.anchors.back().pos) * 0.5f;
+            p.anchors.front().pos = mid;
+            p.anchors.pop_back();
+            p.closed = true;
+            rebuildSegments(p);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 }  // extern "C"

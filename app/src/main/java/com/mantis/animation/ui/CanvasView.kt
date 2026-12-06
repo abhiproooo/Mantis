@@ -107,6 +107,11 @@ class CanvasView @JvmOverloads constructor(
     private var marqueeStart: Pt? = null
     private var marqueeEnd: Pt? = null
     private var marqueeAdd = false
+    // Direct Bezier-handle drag (0 = in, 1 = out).
+    private var handleDragWhich = -1
+    private var handleDragPath = -1
+    private var handleDragAnchor = -1
+    private var handleAnchorPos = Pt(0f, 0f)
 
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -642,6 +647,32 @@ class CanvasView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 start = Pt(x, y); last = start
+                // Grab a Bezier handle of the selected point before the tool
+                // gets the event, so handles can always be manipulated.
+                if (tool in vectorTools && showHandles) {
+                    val hp = NativeEngine.vectorSelectedPath()
+                    val ha = NativeEngine.vectorSelectedAnchor()
+                    if (hp >= 0 && ha >= 0) {
+                        val d = NativeEngine.vectorAnchorData(hp)
+                        val i = ha * 8
+                        if (i + 7 < d.size) {
+                            val ax = d[i]; val ay = d[i + 1]
+                            val r = tolerance() * 1.2f
+                            handleDragWhich = when {
+                                hypot(x - (ax + d[i + 2]), y - (ay + d[i + 3])) <= r -> 0
+                                hypot(x - (ax + d[i + 4]), y - (ay + d[i + 5])) <= r -> 1
+                                else -> -1
+                            }
+                            if (handleDragWhich >= 0) {
+                                handleDragPath = hp
+                                handleDragAnchor = ha
+                                handleAnchorPos = Pt(ax, ay)
+                                invalidate()
+                                return true
+                            }
+                        }
+                    }
+                }
                 when (tool) {
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft = mutableListOf(start)
                     Tool.ERASER -> {
@@ -786,6 +817,12 @@ class CanvasView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (handleDragWhich >= 0) {
+                    NativeEngine.vectorSetHandle(handleDragPath, handleDragAnchor,
+                        handleDragWhich, x - handleAnchorPos.x, y - handleAnchorPos.y)
+                    invalidate()
+                    return true
+                }
                 when (tool) {
                     Tool.SELECT_POINT -> {
                         val s = marqueeStart
@@ -851,6 +888,12 @@ class CanvasView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (handleDragWhich >= 0) {
+                    handleDragWhich = -1
+                    onCommit?.invoke()
+                    invalidate()
+                    return true
+                }
                 when (tool) {
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> {
                         if (draft.isNotEmpty()) {
@@ -1096,6 +1139,27 @@ class CanvasView @JvmOverloads constructor(
         val anchor = NativeEngine.vectorSelectedAnchor()
         if (path >= 0 && anchor >= 0) NativeEngine.vectorSetPointColor(path, anchor, inkOf(value))
         invalidate(); onCommit?.invoke()
+    }
+
+    /** Weld selected points, or the ends of the selected open path. */
+    fun weldSelected(): Int {
+        val n = NativeEngine.vectorWeldSelected()
+        if (n > 0) {
+            refreshVectorSelection()
+            onCommit?.invoke()
+            invalidate()
+        }
+        return n
+    }
+
+    /** Hide the edge picked by the last tap. */
+    fun hideSelectedSegment(): Boolean {
+        val ok = NativeEngine.vectorHideSelectedSegment()
+        if (ok) {
+            onCommit?.invoke()
+            invalidate()
+        }
+        return ok
     }
 
     fun undo() { NativeEngine.undo(); invalidate(); onCommit?.invoke() }

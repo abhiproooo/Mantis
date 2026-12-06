@@ -126,4 +126,6 @@ object NativeEngine {
     external fun vectorSelectInRect(
         x0: Float, y0: Float, x1: Float, y1: Float, add: Boolean
     ): Int
+    external fun vectorHideSelectedSegment(): Boolean
+    external fun vectorWeldSelected(): Int
 }

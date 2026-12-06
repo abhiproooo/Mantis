@@ -111,6 +111,7 @@ class EditorActivity : Activity() {
             aspect = canvasAspect
             frameIndex = NativeEngine.currentFrame()
             onCommit = { renderTimeline(); renderTracks() }
+            onSelectionChanged = { updateToolOptions(canvas.tool) }
         }
 
         // Top Tools toolbar, matching the sketch: a blank header line, the
@@ -287,6 +288,20 @@ class EditorActivity : Activity() {
             CanvasView.Tool.SELECT_POINT -> {
                 chip("Marquee")
                 chip("Shift adds")
+                chip("Weld") {
+                    val n = canvas.weldSelected()
+                    if (n > 0) { toast("Welded"); refresh() }
+                    else toast("Select points to weld")
+                }
+                if (NativeEngine.vectorSelectedSegment() >= 0) {
+                    chip("Hide edge") {
+                        if (canvas.hideSelectedSegment()) { toast("Edge hidden"); refresh() }
+                        else toast("Select an edge first")
+                    }
+                }
+                chip("Show all") {
+                    NativeEngine.vectorShowAll(); canvas.invalidate(); refresh()
+                }
             }
             CanvasView.Tool.TRANSFORM_POINTS -> {
                 chip("Shift constrains")
@@ -323,6 +338,10 @@ class EditorActivity : Activity() {
                         canvas.freehandTolerance = it
                     }
                 }
+                chip("Weld") {
+                    val n = canvas.weldSelected()
+                    if (n > 0) { toast("Welded"); refresh() } else toast("Nothing to weld")
+                }
             }
             CanvasView.Tool.MAGNET -> {
                 chip("Radius") {
@@ -336,7 +355,12 @@ class EditorActivity : Activity() {
                 chip("Erase")
                 chip("Ctrl selects")
             }
-            CanvasView.Tool.ERASE_EDGE -> chip("Hides edge")
+            CanvasView.Tool.ERASE_EDGE -> {
+                chip("Hides edge")
+                chip("Show all") {
+                    NativeEngine.vectorShowAll(); canvas.invalidate()
+                }
+            }
             CanvasView.Tool.PERSPECTIVE_POINTS -> chip("Horizontal")
             CanvasView.Tool.POINT_REDUCTION -> chip("Tolerance") {
                 seekDialog("Reduction tolerance", 1, 100, canvas.brushSize.toInt()) {
@@ -519,12 +543,17 @@ class EditorActivity : Activity() {
 
     private fun applyCurvature(value: Int) {
         val path = NativeEngine.vectorSelectedPath()
+        if (path < 0) { toast("Select a shape or point first"); return }
         val anchor = NativeEngine.vectorSelectedAnchor()
-        if (path >= 0 && anchor >= 0) {
+        if (anchor >= 0) {
             NativeEngine.vectorSetCurvature(path, anchor, value)
-            if (value == 1) NativeEngine.vectorCorrectHandles(path, anchor)
-            canvas.invalidate()
-        } else toast("Select a point first")
+        } else {
+            // A whole shape is selected: apply to every point.
+            val count = NativeEngine.vectorAnchorData(path).size / 8
+            for (i in 0 until count) NativeEngine.vectorSetCurvature(path, i, value)
+        }
+        canvas.invalidate()
+        toast(if (value == 0) "Peaked" else "Smooth")
     }
 
     private fun colorDialog(title: String = "Color", onPick: ((Int) -> Unit)? = null) {
