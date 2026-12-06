@@ -64,6 +64,7 @@ struct Layer {
     bool locked = false;
     float opacity = 1.0f;
     int parent = -1;
+    int color = 0xFF66BB6A;
 };
 
 struct Frame {
@@ -745,7 +746,7 @@ std::string serialize() {
     o << "L" << g.layers.size() << ";";
     for (const Layer& l : g.layers) {
         o << "Z" << sanitize(l.name) << "|" << (l.visible ? 1 : 0) << "|" << l.opacity
-          << "|" << l.parent << ";";
+          << "|" << l.parent << "|" << (l.locked ? 1 : 0) << "|" << l.color << ";";
     }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
@@ -785,6 +786,8 @@ void load(const std::string& data) {
             if (parts.size() > 1) l.visible = std::atoi(parts[1].c_str()) != 0;
             if (parts.size() > 2) l.opacity = static_cast<float>(std::atof(parts[2].c_str()));
             if (parts.size() > 3) l.parent = std::atoi(parts[3].c_str());
+            if (parts.size() > 4) l.locked = std::atoi(parts[4].c_str()) != 0;
+            if (parts.size() > 5) l.color = std::atoi(parts[5].c_str());
             next.layers.push_back(l);
         }
     }
@@ -2661,8 +2664,45 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
         return env->NewStringUTF("");
     const Layer& l = g.layers[id];
     std::ostringstream o;
-    o << l.name << "|" << (l.visible ? 1 : 0) << "|" << l.opacity << "|" << l.parent;
+    o << l.name << "|" << (l.visible ? 1 : 0) << "|" << l.opacity << "|" << l.parent
+      << "|" << (l.locked ? 1 : 0) << "|" << l.color;
     return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerLocked(
+        JNIEnv*, jclass, jint id, jboolean locked) {
+    ensureLayers();
+    if (id >= 0 && id < static_cast<int>(g.layers.size()))
+        g.layers[id].locked = locked == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerColor(
+        JNIEnv*, jclass, jint id, jint color) {
+    ensureLayers();
+    if (id >= 0 && id < static_cast<int>(g.layers.size()))
+        g.layers[id].color = color;
+}
+
+// Frames where this layer owns at least one path or shape. Computed in one
+// pass in C++ so the timeline does not walk the project per cell.
+JNIEXPORT jintArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerContentFrames(
+        JNIEnv* env, jclass, jint layerId) {
+    std::vector<jint> out;
+    for (int fi = 0; fi < static_cast<int>(g.frames.size()); ++fi) {
+        const Frame& f = g.frames[fi];
+        bool has = false;
+        for (const Path& p : f.paths) if (p.layerId == layerId) { has = true; break; }
+        if (!has) for (const Shape& s : f.shapes) if (s.layerId == layerId) { has = true; break; }
+        if (has) out.push_back(static_cast<jint>(fi));
+    }
+    jintArray arr = env->NewIntArray(static_cast<jsize>(out.size()));
+    if (!out.empty()) {
+        env->SetIntArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    }
+    return arr;
 }
 
 }  // extern "C"

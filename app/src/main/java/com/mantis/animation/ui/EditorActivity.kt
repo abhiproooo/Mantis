@@ -186,9 +186,9 @@ class EditorActivity : Activity() {
             setTextColor(Color.WHITE)
             textSize = 11f
         })
-        frameRow = Ui.row(this).apply {
+        frameRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(0, Ui.dp(this@EditorActivity, 4), 0, 0)
-            gravity = Gravity.CENTER_VERTICAL
         }
         timelineBox.addView(HorizontalScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1285,10 +1285,73 @@ class EditorActivity : Activity() {
         canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
     }
 
+    /** Moho-style timeline: channel tabs, frame ruler, playhead, layer tracks. */
     private fun renderTimeline() {
         frameRow.removeAllViews()
-        frameRow.addView(icon(IconButton.Icon.PLUS) { addFrame() })
-        (0 until NativeEngine.frameCount()).forEach { frameRow.addView(frameChip(it)) }
+        frameRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(timelineTab("Channels", true) {})
+            addView(timelineTab("Sequencer", false) { toast("Sequencer arrives with keyframes") })
+            addView(timelineTab("Motion Graph", false) { toast("Motion Graph arrives with keyframes") })
+            addView(timelineTab("+", false) { addFrame() })
+        })
+        val count = NativeEngine.frameCount().coerceAtLeast(1)
+        val cell = Ui.dp(this, 13)
+        frameRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for (fi in 0 until count) {
+                addView(TextView(this@EditorActivity).apply {
+                    text = if (fi % 5 == 0) "$fi" else ""
+                    textSize = 7f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (fi == canvas.frameIndex) Color.WHITE
+                        else Color.parseColor("#FF9E9E9E"))
+                    setBackgroundColor(if (fi == canvas.frameIndex)
+                        Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+                    layoutParams = LinearLayout.LayoutParams(cell, Ui.dp(this@EditorActivity, 14))
+                    setOnClickListener { goToFrame(fi) }
+                })
+            }
+        })
+        for (li in 0 until NativeEngine.layerCount()) {
+            val content = NativeEngine.layerContentFrames(li).toHashSet()
+            frameRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                for (fi in 0 until count) {
+                    addView(TextView(this@EditorActivity).apply {
+                        text = if (fi in content) "•" else ""
+                        textSize = 9f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(if (fi == canvas.frameIndex)
+                            Color.parseColor("#33FF6D00") else Color.TRANSPARENT)
+                        layoutParams = LinearLayout.LayoutParams(
+                            cell, Ui.dp(this@EditorActivity, 18))
+                        setOnClickListener { goToFrame(fi) }
+                    })
+                }
+            })
+        }
+    }
+
+    private fun timelineTab(name: String, active: Boolean, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = name
+            textSize = 9f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(if (active) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+            setPadding(Ui.dp(this@EditorActivity, 6), 0, Ui.dp(this@EditorActivity, 6), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this@EditorActivity, 20))
+            setOnClickListener { onClick() }
+        }
+
+    private fun goToFrame(index: Int) {
+        canvas.frameIndex = index
+        NativeEngine.selectFrame(index)
+        canvas.invalidate(); renderTimeline(); updateTime()
     }
 
     private fun frameChip(index: Int): View {
@@ -1315,7 +1378,7 @@ class EditorActivity : Activity() {
         renderLayers()
     }
 
-    /** Layer list under the canvas: one row per layer, eye, add button. */
+    /** Vertical Layers dock, like Moho: eye, lock, colour, name, kind. */
     private fun renderLayers() {
         layerRow.removeAllViews()
         val active = NativeEngine.activeLayer()
@@ -1324,14 +1387,18 @@ class EditorActivity : Activity() {
             val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}"
             val visible = (info.getOrNull(1) ?: "1") == "1"
             val opacity = info.getOrNull(2)?.toFloatOrNull() ?: 1f
+            val parent = info.getOrNull(3)?.toIntOrNull() ?: -1
+            val locked = (info.getOrNull(4) ?: "0") == "1"
+            val color = info.getOrNull(5)?.toIntOrNull() ?: Color.GREEN
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
                 background = Ui.rounded(this@EditorActivity,
                     if (i == active) Color.parseColor("#FFFF6D00")
-                    else Color.parseColor("#FF2C2C2C"), 8)
+                    else Color.parseColor("#FF2C2C2C"), 6)
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 24))
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 26))
                     .apply { setMargins(0, 0, 0, Ui.dp(this@EditorActivity, 2)) }
                 setOnClickListener {
                     NativeEngine.selectLayer(i)
@@ -1342,40 +1409,63 @@ class EditorActivity : Activity() {
                     true
                 }
             }
-            row.addView(TextView(this).apply {
-                text = if (visible) "◉" else "○"
-                textSize = 13f
-                setTextColor(if (visible) Color.WHITE else Color.parseColor("#FF9E9E9E"))
-                gravity = Gravity.CENTER
+            row.addView(layerCell(if (visible) "◉" else "○") {
+                NativeEngine.setLayerVisible(i, !visible); canvas.invalidate(); renderLayers()
+            })
+            row.addView(layerCell(if (locked) "▣" else "□") {
+                NativeEngine.setLayerLocked(i, !locked); renderLayers()
+            })
+            row.addView(View(this).apply {
+                setBackgroundColor(color)
                 layoutParams = LinearLayout.LayoutParams(
-                    Ui.dp(this@EditorActivity, 24), ViewGroup.LayoutParams.MATCH_PARENT)
-                setOnClickListener {
-                    NativeEngine.setLayerVisible(i, !visible)
-                    canvas.invalidate()
-                    renderLayers()
-                }
+                    Ui.dp(this@EditorActivity, 8), Ui.dp(this@EditorActivity, 14))
             })
             row.addView(TextView(this).apply {
-                text = if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name
+                text = (if (parent >= 0) "  \u21B3 " else "") +
+                    (if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name)
                 textSize = 11f
                 setTextColor(Color.WHITE)
                 maxLines = 1
-                gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             })
+            row.addView(TextView(this).apply {
+                text = "V"
+                textSize = 9f
+                setTextColor(Color.parseColor("#FFBDBDBD"))
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 14), ViewGroup.LayoutParams.MATCH_PARENT)
+            })
             layerRow.addView(row)
         }
-        layerRow.addView(IconButton(this).apply {
-            icon = IconButton.Icon.PLUS
-            compact = true
-            layoutParams = LinearLayout.LayoutParams(
-                Ui.dp(this@EditorActivity, 30), Ui.dp(this@EditorActivity, 30))
-            onClick = {
-                NativeEngine.addLayer()
-                renderLayers()
-            }
+        layerRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(IconButton(this@EditorActivity).apply {
+                icon = IconButton.Icon.PLUS
+                compact = true
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 28), Ui.dp(this@EditorActivity, 28))
+                onClick = { NativeEngine.addLayer(); renderLayers() }
+            })
+            addView(IconButton(this@EditorActivity).apply {
+                icon = IconButton.Icon.MORE
+                compact = true
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 28), Ui.dp(this@EditorActivity, 28))
+                onClick = { showLayerDashboard(NativeEngine.activeLayer()) }
+            })
         })
+    }
+
+    private fun layerCell(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(
+            Ui.dp(this@EditorActivity, 22), ViewGroup.LayoutParams.MATCH_PARENT)
+        setOnClickListener { onClick() }
     }
 
     /** Long-press dashboard for a layer. */

@@ -155,6 +155,10 @@ object NativeEngine {
     external fun setLayerOpacity(id: Int, opacity: Float)
     external fun moveLayer(id: Int, delta: Int)
     external fun renameLayer(id: Int, name: String)
-    /** Returns name|visible|opacity|parent. */
+    external fun setLayerLocked(id: Int, locked: Boolean)
+    external fun setLayerColor(id: Int, color: Int)
+    /** Frames that contain content on this layer. */
+    external fun layerContentFrames(id: Int): IntArray
+    /** Returns name|visible|opacity|parent|locked|color. */
     external fun layerInfo(id: Int): String
 }
