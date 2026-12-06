@@ -174,7 +174,7 @@ class EditorActivity : Activity() {
             isVerticalScrollBarEnabled = false
             addView(layerRow)
         })
-        lower.addView(layersBox)
+        lower.addView(timelineBox)
 
         val timelineBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -196,7 +196,7 @@ class EditorActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             addView(frameRow)
         })
-        lower.addView(timelineBox)
+        lower.addView(layersBox)
         root.addView(lower)
 
         val actions = Ui.row(this).apply {
