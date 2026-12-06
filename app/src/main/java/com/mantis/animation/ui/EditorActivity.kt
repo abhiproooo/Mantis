@@ -113,36 +113,25 @@ class EditorActivity : Activity() {
             onCommit = { renderTimeline(); renderTracks() }
         }
 
-        // Floating Tools palette, grouped like the reference workspace:
-        // Draw / Fill / Layer / Camera / Workspace. It overlays the stage and
-        // can collapse to a narrow tab, so the paper keeps most of the width.
+        // Top Tools toolbar, grouped like the reference workspace:
+        // Draw / Fill / Layer / Camera / Workspace. It sits above the stage
+        // and folds away after a tool is picked, so the paper keeps the screen.
+        toolsPanel = ToolsPanel(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            onToolSelected = {
+                selectTool(it)
+                collapse()
+            }
+            onAction = { handleToolAction(it) }
+        }
+        root.addView(toolsPanel)
+
         val stage = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             setBackgroundColor(Color.parseColor("#FF212121"))
         }
         stage.addView(canvas)
-        canvas.leftInsetPx = Ui.dp(this, 146).toFloat()
-
-        toolsPanel = ToolsPanel(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                Ui.dp(this@EditorActivity, 146),
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.START or Gravity.TOP)
-            onToolSelected = {
-                selectTool(it)
-                // Keep the canvas as large as possible while drawing: the
-                // palette folds away after a tool is chosen and the tab
-                // brings it back.
-                collapse()
-            }
-            onAction = { handleToolAction(it) }
-            onCollapsedChanged = { collapsed ->
-                canvas.leftInsetPx = Ui.dp(
-                    this@EditorActivity, if (collapsed) 42 else 146).toFloat()
-                canvas.invalidate()
-            }
-        }
-        stage.addView(toolsPanel)
         root.addView(stage)
 
         val playback = Ui.row(this).apply {

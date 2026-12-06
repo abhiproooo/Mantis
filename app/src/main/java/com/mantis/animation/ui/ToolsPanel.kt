@@ -5,18 +5,19 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.widget.LinearLayout.LayoutParams
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.LinearLayout.LayoutParams
 import android.widget.TextView
 
 /**
- * Floating Tools palette grouped like the reference workspace:
+ * Top Tools toolbar grouped like the reference workspace:
  * Draw / Fill / Layer / Camera / Workspace.
  *
- * Icons only, six per row and kept small so the canvas gets the rest of the
- * screen. The palette can be collapsed to a narrow tab. Tool cells only
- * dispatch commands; all geometry stays in the C++ engine.
+ * Each group is a six-wide icon grid in its own column and the columns sit
+ * side by side in a horizontal scroller, so the toolbar stays short and the
+ * canvas keeps the rest of the screen. Icons only - no text labels in the
+ * grids. The whole bar folds away from its header.
  */
 class ToolsPanel @JvmOverloads constructor(
     context: Context
@@ -40,7 +41,7 @@ class ToolsPanel @JvmOverloads constructor(
 
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
     private val bodyColumn: LinearLayout
-    private val bodyScroll: ScrollView
+    private val bodyScroll: HorizontalScrollView
     private val title: TextView
     private val chevron: TextView
     private var collapsed = false
@@ -52,7 +53,7 @@ class ToolsPanel @JvmOverloads constructor(
             setStroke(dp(2), Color.parseColor("#FFFF6D00"))
             cornerRadius = dp(6).toFloat()
         }
-        setPadding(dp(4), dp(3), dp(4), dp(3))
+        setPadding(dp(4), dp(2), dp(4), dp(2))
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -63,27 +64,27 @@ class ToolsPanel @JvmOverloads constructor(
         title = TextView(context).apply {
             text = "Tools"
             setTextColor(Color.WHITE)
-            textSize = 12f
-            gravity = Gravity.CENTER
+            textSize = 11f
+            gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(title, LayoutParams(0, dp(24), 1f))
+        header.addView(title, LayoutParams(0, dp(22), 1f))
         chevron = TextView(context).apply {
             text = "▾"
             setTextColor(Color.parseColor("#FFFF6D00"))
-            textSize = 12f
+            textSize = 11f
             gravity = Gravity.CENTER
         }
-        header.addView(chevron, LayoutParams(dp(18), dp(24)))
-        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(26)))
+        header.addView(chevron, LayoutParams(dp(18), dp(22)))
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(24)))
 
-        bodyScroll = ScrollView(context).apply {
+        bodyScroll = HorizontalScrollView(context).apply {
             isFillViewport = true
-            isVerticalScrollBarEnabled = false
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         bodyColumn = LinearLayout(context).apply {
-            orientation = VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            orientation = HORIZONTAL
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         }
         bodyScroll.addView(bodyColumn)
         addView(bodyScroll)
@@ -155,7 +156,7 @@ class ToolsPanel @JvmOverloads constructor(
         }
     }
 
-    /** Collapse to a narrow tab so the canvas gets almost the whole width. */
+    /** Fold the toolbar down to its header so the canvas gets more room. */
     fun collapse() = setCollapsed(true)
 
     fun expand() = setCollapsed(false)
@@ -167,48 +168,47 @@ class ToolsPanel @JvmOverloads constructor(
         collapsed = value
         bodyScroll.visibility = if (collapsed) View.GONE else View.VISIBLE
         chevron.text = if (collapsed) "▸" else "▾"
-        title.text = if (collapsed) "T" else "Tools"
-        val lp = layoutParams
-        if (lp != null) {
-            lp.width = dp(if (collapsed) 42 else 146)
-            layoutParams = lp
-        }
         onCollapsedChanged?.invoke(collapsed)
     }
 
     private fun section(name: String, items: List<Item>) {
-        val label = TextView(context).apply {
+        val column = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(2), 0, dp(2), 0)
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        }
+        column.addView(TextView(context).apply {
             text = name
             setTextColor(Color.parseColor("#FFBDBDBD"))
-            textSize = 11f
-            setPadding(dp(3), dp(2), dp(3), dp(1))
+            textSize = 10f
+            setPadding(dp(2), 0, dp(2), dp(1))
             setBackgroundColor(Color.parseColor("#26FFFFFF"))
-        }
-        bodyColumn.addView(label, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         items.chunked(6).forEach { rowItems ->
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(25))
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(23))
             }
             rowItems.forEach { item ->
                 val cell = when (item) {
                     is Item.ToolItem -> toolButton(item)
                     is Item.ActionItem -> actionButton(item)
                 }
-                row.addView(cell, LayoutParams(0, dp(23), 1f))
+                row.addView(cell, LayoutParams(dp(22), dp(22)))
             }
             repeat(6 - rowItems.size) {
-                row.addView(View(context), LayoutParams(0, 1, 1f))
+                row.addView(View(context), LayoutParams(dp(22), dp(1)))
             }
-            bodyColumn.addView(row)
+            column.addView(row)
         }
+        bodyColumn.addView(column)
 
         // Single-line divider between groups.
         bodyColumn.addView(View(context).apply {
             setBackgroundColor(Color.parseColor("#33FFFFFF"))
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1))
+            layoutParams = LayoutParams(dp(1), dp(100)).apply { topMargin = dp(2) }
         })
     }
 
