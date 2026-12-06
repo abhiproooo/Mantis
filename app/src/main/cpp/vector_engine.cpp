@@ -474,6 +474,51 @@ void drawVectorOverlay(uint32_t* px, int w, int h, const Frame& f) {
     }
 }
 
+// Maps normalised paper coordinates into viewport pixels for the unbounded
+// workspace. (a,b,c,d,e,f) is the combined paper->screen affine transform and
+// stroke converts a paper-normalised width into a viewport-normalised width.
+struct ViewMap {
+    float a, b, c, d, e, f;
+    float stroke;
+    int bw, bh;
+};
+
+Anchor mapAnchor(const Anchor& in, const ViewMap& m) {
+    Anchor out = in;
+    out.pos = V2{
+        (m.a * in.pos.x + m.c * in.pos.y + m.e) / static_cast<float>(m.bw),
+        (m.b * in.pos.x + m.d * in.pos.y + m.f) / static_cast<float>(m.bh)
+    };
+    out.inHandle = V2{
+        (m.a * in.inHandle.x + m.c * in.inHandle.y) / static_cast<float>(m.bw),
+        (m.b * in.inHandle.x + m.d * in.inHandle.y) / static_cast<float>(m.bh)
+    };
+    out.outHandle = V2{
+        (m.a * in.outHandle.x + m.c * in.outHandle.y) / static_cast<float>(m.bw),
+        (m.b * in.outHandle.x + m.d * in.outHandle.y) / static_cast<float>(m.bh)
+    };
+    out.width = in.width * m.stroke;
+    return out;
+}
+
+Path mapPath(const Path& in, const ViewMap& m) {
+    Path out = in;
+    for (Anchor& a : out.anchors) a = mapAnchor(a, m);
+    out.strokeWidth = in.strokeWidth * m.stroke;
+    return out;
+}
+
+Shape mapShape(const Shape& in, const ViewMap& m) {
+    Shape out = in;
+    for (Pt& p : out.pts) {
+        float nx = p.x, ny = p.y;
+        p.x = (m.a * nx + m.c * ny + m.e) / static_cast<float>(m.bw);
+        p.y = (m.b * nx + m.d * ny + m.f) / static_cast<float>(m.bh);
+    }
+    out.width = in.width * m.stroke;
+    return out;
+}
+
 std::string hexColor(int color) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "#%06X", color & 0x00FFFFFF);
@@ -1171,6 +1216,55 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
     for (const Shape& s : g.frames[index].shapes) drawShape(tmp.data(), w, h, s);
     for (const Path& p : g.frames[index].paths) drawVectorPath(tmp.data(), w, h, p);
     drawVectorOverlay(tmp.data(), w, h, g.frames[index]);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
+    AndroidBitmap_unlockPixels(env, bitmap);
+}
+
+// Render the workspace through the editor view transform. Geometry stays in
+// normalised paper coordinates; the transform maps it into the viewport, so
+// art outside 0..1 is visible and zooming never magnifies a raster.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
+        JNIEnv* env, jclass, jobject bitmap, jint frameIndex,
+        jfloat a, jfloat b, jfloat c, jfloat d, jfloat e, jfloat f,
+        jfloat strokeScale) {
+    AndroidBitmapInfo info;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) < 0) return;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
+    if (g.frames.empty()) return;
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) < 0) return;
+    uint32_t* px = static_cast<uint32_t*>(pixels);
+    int w = static_cast<int>(info.width);
+    int h = static_cast<int>(info.height);
+    int stride = static_cast<int>(info.stride) / 4;
+    if (stride < w) stride = w;
+
+    int index = std::max(0, std::min(static_cast<int>(frameIndex),
+        static_cast<int>(g.frames.size()) - 1));
+    // Dark workspace with the paper (camera frame) painted in the project
+    // background colour, so the drawing area is unbounded but the shot is clear.
+    std::vector<uint32_t> tmp(static_cast<size_t>(w * h), 0xFF212121u);
+    ViewMap m{a, b, c, d, e, f, strokeScale, w, h};
+    {
+        const float fx[4] = {0.0f, 1.0f, 1.0f, 0.0f};
+        const float fy[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+        std::vector<V2> frame;
+        for (int i = 0; i < 4; ++i) {
+            frame.push_back(V2{
+                (m.a * fx[i] + m.c * fy[i] + m.e) / static_cast<float>(w),
+                (m.b * fx[i] + m.d * fy[i] + m.f) / static_cast<float>(h)
+            });
+        }
+        fillPolygon(tmp.data(), w, h, frame, static_cast<uint32_t>(g.background));
+    }
+    for (const Shape& s : g.frames[index].shapes) {
+        drawShape(tmp.data(), w, h, mapShape(s, m));
+    }
+    for (const Path& p : g.frames[index].paths) {
+        drawVectorPath(tmp.data(), w, h, mapPath(p, m));
+    }
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
     AndroidBitmap_unlockPixels(env, bitmap);

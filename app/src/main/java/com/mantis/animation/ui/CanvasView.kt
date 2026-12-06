@@ -78,11 +78,11 @@ class CanvasView @JvmOverloads constructor(
 
     private val canvasRect = RectF()
     private var paper: Bitmap? = null
+    // Paper size on screen at the current view scale. The render target is the
+    // viewport, not the paper: geometry is transformed into it, so the
+    // workspace is unbounded and zooming never magnifies a raster.
     private var paperW = 0
     private var paperH = 0
-    // The bitmap is supersampled by this factor so vector edges stay crisp
-    // when the view is zoomed in, instead of magnifying screen-sized pixels.
-    private var renderScale = 1f
     private var start = Pt(0f, 0f)
     private var last = Pt(0f, 0f)
     private var draft = mutableListOf<Pt>()
@@ -144,6 +144,10 @@ class CanvasView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#40FFFFFF")
+        style = Paint.Style.STROKE
+    }
 
     data class Pt(val x: Float, val y: Float)
 
@@ -189,18 +193,12 @@ class CanvasView @JvmOverloads constructor(
         val x = left + (availW - w) / 2f
         val y = (height - h) / 2f
         canvasRect.set(x, y, x + w, y + h)
-        val iw = w.toInt().coerceAtLeast(1)
-        val ih = h.toInt().coerceAtLeast(1)
-        paperW = iw; paperH = ih
-        // Supersample up to 3x with the zoom level. Quantised to whole steps
-        // and frozen during a pinch, so the bitmap is not recreated per frame.
-        val wanted = if (gestureActive) renderScale else viewScale.coerceIn(1f, 3f)
-        val step = kotlin.math.ceil(wanted).coerceIn(1f, 3f)
-        val rw = (iw * step).toInt().coerceAtLeast(1)
-        val rh = (ih * step).toInt().coerceAtLeast(1)
-        if (paper == null || paper?.width != rw || paper?.height != rh) {
-            renderScale = step
-            paper = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
+        paperW = w.toInt().coerceAtLeast(1)
+        paperH = h.toInt().coerceAtLeast(1)
+        val iw = width.coerceAtLeast(1)
+        val ih = height.coerceAtLeast(1)
+        if (paper == null || paper?.width != iw || paper?.height != ih) {
+            paper = Bitmap.createBitmap(iw, ih, Bitmap.Config.ARGB_8888)
         }
     }
 
@@ -215,37 +213,27 @@ class CanvasView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // The C++ overlay is intentionally disabled: it draws into the paper
-        // bitmap, so its point/handle dots shrink with the canvas. The editor
-        // overlay below is drawn in view space and stays a constant size.
         NativeEngine.vectorOverlay(false)
         canvas.drawColor(Color.parseColor("#FF212121"))
         updateRect(aspect)
         rebuildViewMatrix()
-        canvas.save()
-        canvas.concat(viewMatrix)
         paper?.let { bmp ->
-            // Skip re-rasterising while pinching: the cached bitmap is just
-            // transformed, then re-rendered at the new supersample once the
-            // gesture ends.
-            if (!gestureActive) NativeEngine.render(bmp, frameIndex)
-            canvas.drawBitmap(bmp, null, canvasRect, null)
+            renderViewport(bmp)
+            canvas.drawBitmap(bmp, 0f, 0f, null)
         }
+        // Draft/preview strokes, in view space.
         if (draft.size >= 2 || vectorDraftPreview().size >= 2) {
             previewPaint.color = ink()
-            previewPaint.strokeWidth = (widthNorm() * paperW).coerceAtLeast(1f)
+            previewPaint.strokeWidth =
+                (widthNorm() * paperW * viewScale).coerceAtLeast(1f)
             val points = if (draft.size >= 2) draft else vectorDraftPreview()
             for (i in 1 until points.size) {
-                canvas.drawLine(
-                    canvasRect.left + points[i - 1].x * canvasRect.width(),
-                    canvasRect.top + points[i - 1].y * canvasRect.height(),
-                    canvasRect.left + points[i].x * canvasRect.width(),
-                    canvasRect.top + points[i].y * canvasRect.height(),
-                    previewPaint
-                )
+                val p0 = viewPoint(points[i - 1].x, points[i - 1].y)
+                val p1 = viewPoint(points[i].x, points[i].y)
+                canvas.drawLine(p0.x, p0.y, p1.x, p1.y, previewPaint)
             }
         }
-        canvas.restore()
+        drawPaperFrame(canvas)
         // Faint centre cross so the workspace origin is always visible.
         val centre = viewPoint(0.5f, 0.5f)
         val arm = 7f * resources.displayMetrics.density
@@ -253,6 +241,39 @@ class CanvasView @JvmOverloads constructor(
         canvas.drawLine(centre.x - arm, centre.y, centre.x + arm, centre.y, centerPaint)
         canvas.drawLine(centre.x, centre.y - arm, centre.x, centre.y + arm, centerPaint)
         drawVectorEditorOverlay(canvas)
+    }
+
+    /**
+     * Rasterise the frame through the current view transform into the
+     * viewport bitmap. No scaling happens afterwards, so vector edges are
+     * exact at any zoom level.
+     */
+    private fun renderViewport(bmp: Bitmap) {
+        val v = FloatArray(9)
+        viewMatrix.getValues(v)
+        val pw = canvasRect.width()
+        val ph = canvasRect.height()
+        val a = v[0] * pw
+        val c = v[1] * ph
+        val e = v[0] * canvasRect.left + v[1] * canvasRect.top + v[2]
+        val b = v[3] * pw
+        val d = v[4] * ph
+        val f = v[3] * canvasRect.left + v[4] * canvasRect.top + v[5]
+        val stroke = pw * viewScale / bmp.width.coerceAtLeast(1)
+        NativeEngine.renderWorkspace(bmp, frameIndex, a, b, c, d, e, f, stroke)
+    }
+
+    /** Outline of the paper - the camera frame inside the larger workspace. */
+    private fun drawPaperFrame(canvas: Canvas) {
+        val corners = arrayOf(
+            viewPoint(0f, 0f), viewPoint(1f, 0f), viewPoint(1f, 1f), viewPoint(0f, 1f)
+        )
+        val p = android.graphics.Path()
+        p.moveTo(corners[0].x, corners[0].y)
+        for (i in 1 until corners.size) p.lineTo(corners[i].x, corners[i].y)
+        p.close()
+        framePaint.strokeWidth = 1f * resources.displayMetrics.density
+        canvas.drawPath(p, framePaint)
     }
 
     /**
@@ -528,9 +549,10 @@ class CanvasView @JvmOverloads constructor(
 
     private fun sampleColor(x: Float, y: Float): Int {
         val bmp = paper ?: return color
-        NativeEngine.render(bmp, frameIndex)
-        val px = (x * bmp.width).toInt().coerceIn(0, bmp.width - 1)
-        val py = (y * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+        renderViewport(bmp)
+        val p = viewPoint(x, y)
+        val px = p.x.toInt().coerceIn(0, bmp.width - 1)
+        val py = p.y.toInt().coerceIn(0, bmp.height - 1)
         return bmp.getPixel(px, py)
     }
 
@@ -644,8 +666,10 @@ class CanvasView @JvmOverloads constructor(
         }
 
         val base = toBase(event.x, event.y)
-        val x = ((base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val y = ((base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        // No 0..1 clamp: the workspace extends around the paper, so drawing
+        // outside the camera frame is allowed.
+        val x = (base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)
+        val y = (base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)
 
         // Style panel eyedropper: consume the next tap as a color sample.
         if (pickColorMode && event.actionMasked == MotionEvent.ACTION_DOWN) {

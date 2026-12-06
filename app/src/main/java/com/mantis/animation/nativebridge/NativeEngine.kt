@@ -128,4 +128,15 @@ object NativeEngine {
     ): Int
     external fun vectorHideSelectedSegment(): Boolean
     external fun vectorWeldSelected(): Int
+
+    /**
+     * Renders the frame through the editor view transform into a viewport
+     * bitmap. (a,b,c,d,e,f) maps normalised paper coords to screen pixels;
+     * strokeScale converts a paper-normalised stroke width to viewport space.
+     */
+    external fun renderWorkspace(
+        bitmap: Bitmap, frameIndex: Int,
+        a: Float, b: Float, c: Float, d: Float, e: Float, f: Float,
+        strokeScale: Float
+    )
 }
