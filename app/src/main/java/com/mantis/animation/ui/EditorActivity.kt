@@ -128,7 +128,13 @@ class EditorActivity : Activity() {
                 Ui.dp(this@EditorActivity, 146),
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.START or Gravity.TOP)
-            onToolSelected = { selectTool(it) }
+            onToolSelected = {
+                selectTool(it)
+                // Keep the canvas as large as possible while drawing: the
+                // palette folds away after a tool is chosen and the tab
+                // brings it back.
+                collapse()
+            }
             onAction = { handleToolAction(it) }
             onCollapsedChanged = { collapsed ->
                 canvas.leftInsetPx = Ui.dp(

@@ -155,8 +155,16 @@ class ToolsPanel @JvmOverloads constructor(
         }
     }
 
-    private fun toggleCollapsed() {
-        collapsed = !collapsed
+    /** Collapse to a narrow tab so the canvas gets almost the whole width. */
+    fun collapse() = setCollapsed(true)
+
+    fun expand() = setCollapsed(false)
+
+    private fun toggleCollapsed() = setCollapsed(!collapsed)
+
+    private fun setCollapsed(value: Boolean) {
+        if (collapsed == value) return
+        collapsed = value
         bodyScroll.visibility = if (collapsed) View.GONE else View.VISIBLE
         chevron.text = if (collapsed) "▸" else "▾"
         title.text = if (collapsed) "T" else "Tools"
