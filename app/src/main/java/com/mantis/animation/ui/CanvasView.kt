@@ -61,6 +61,8 @@ class CanvasView @JvmOverloads constructor(
     var sharpCorners: Boolean = false
     var vectorCurvature: Int = 1 // 0 peak, 1 smooth
     var autoWeld: Boolean = true
+    // When off (default), dragging one Bezier handle only bends its own side.
+    var linkHandles: Boolean = false
     var fillColor: Int = Color.WHITE
     var strokeColor: Int = Color.BLACK
     // Paint Bucket + creation mode: 0 fill, 1 stroke, 2 both.
@@ -573,8 +575,9 @@ class CanvasView @JvmOverloads constructor(
 
     private fun setPointHandles(pathId: Int, anchorId: Int, dx: Float, dy: Float) {
         if (pathId < 0 || anchorId < 0) return
-        if (vectorCurvature == 1) NativeEngine.vectorSetHandle(pathId, anchorId, 0, -dx, -dy)
-        NativeEngine.vectorSetHandle(pathId, anchorId, 1, dx, dy)
+        if (vectorCurvature == 1)
+            NativeEngine.vectorSetHandle(pathId, anchorId, 0, -dx, -dy, linkHandles)
+        NativeEngine.vectorSetHandle(pathId, anchorId, 1, dx, dy, linkHandles)
     }
 
     private fun hasMeta(event: MotionEvent, mask: Int) = (event.metaState and mask) == mask
@@ -870,8 +873,11 @@ class CanvasView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (handleDragWhich >= 0) {
+                    // Alt temporarily unlinks the opposite handle, like Moho's
+                    // SetControlHandle(..., syncHandles).
                     NativeEngine.vectorSetHandle(handleDragPath, handleDragAnchor,
-                        handleDragWhich, x - handleAnchorPos.x, y - handleAnchorPos.y)
+                        handleDragWhich, x - handleAnchorPos.x, y - handleAnchorPos.y,
+                        linkHandles && !hasMeta(event, KeyEvent.META_ALT_ON))
                     invalidate()
                     return true
                 }

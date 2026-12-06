@@ -302,6 +302,9 @@ class EditorActivity : Activity() {
                 chip("Show all") {
                     NativeEngine.vectorShowAll(); canvas.invalidate(); refresh()
                 }
+                chip("Link handles", canvas.linkHandles) {
+                    canvas.linkHandles = !canvas.linkHandles; refresh()
+                }
             }
             CanvasView.Tool.TRANSFORM_POINTS -> {
                 chip("Shift constrains")
@@ -321,6 +324,9 @@ class EditorActivity : Activity() {
             CanvasView.Tool.CURVATURE -> {
                 chip("Peak") { applyCurvature(0) }
                 chip("Smooth") { applyCurvature(1) }
+                chip("Link handles", canvas.linkHandles) {
+                    canvas.linkHandles = !canvas.linkHandles; refresh()
+                }
                 chip("Shift constrains")
             }
             CanvasView.Tool.FREEHAND -> {

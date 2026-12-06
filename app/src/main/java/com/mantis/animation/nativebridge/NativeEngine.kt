@@ -73,7 +73,9 @@ object NativeEngine {
         x: Float, y: Float, curvature: Int, fixedHandles: Boolean, tolerance: Float
     ): Int
     external fun vectorSetCurvature(pathId: Int, anchorId: Int, curvature: Int)
-    external fun vectorSetHandle(pathId: Int, anchorId: Int, which: Int, dx: Float, dy: Float)
+    external fun vectorSetHandle(
+        pathId: Int, anchorId: Int, which: Int, dx: Float, dy: Float, sync: Boolean
+    )
     external fun vectorCorrectHandles(pathId: Int, anchorId: Int)
     external fun vectorEraseAt(x: Float, y: Float, radius: Float): Int
     external fun vectorCreateShape(

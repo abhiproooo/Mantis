@@ -1719,7 +1719,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetCurvature(
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetHandle(
-        JNIEnv*, jclass, jint pathId, jint anchorId, jint which, jfloat dx, jfloat dy) {
+        JNIEnv*, jclass, jint pathId, jint anchorId, jint which, jfloat dx, jfloat dy,
+        jboolean sync) {
     Frame& f = currentFrame();
     if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
     Path& p = f.paths[pathId];
@@ -1727,7 +1728,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetHandle(
     Anchor& a = p.anchors[anchorId];
     if (which == 0) a.inHandle = v2(dx, dy);
     else a.outHandle = v2(dx, dy);
-    if (a.curvature == 1) correctAnchorHandles(a, true);
+    // Each handle drives only its own side of the point unless the caller
+    // explicitly asks for the opposite handle to be mirrored (Moho's
+    // SetControlHandle syncHandles argument).
+    if (sync == JNI_TRUE && a.curvature == 1) correctAnchorHandles(a, true);
 }
 
 JNIEXPORT void JNICALL
