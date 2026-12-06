@@ -150,7 +150,7 @@ class EditorActivity : Activity() {
         playback.addView(timeView)
         root.addView(playback)
 
-        // Lower area: Layers on the left, Timeline on the right.
+        // Lower area: Timeline on the left, Layers dock on the right (Moho).
         val lower = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -174,7 +174,6 @@ class EditorActivity : Activity() {
             isVerticalScrollBarEnabled = false
             addView(layerRow)
         })
-        lower.addView(timelineBox)
 
         val timelineBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -196,6 +195,7 @@ class EditorActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             addView(frameRow)
         })
+        lower.addView(timelineBox)
         lower.addView(layersBox)
         root.addView(lower)
 
