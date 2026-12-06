@@ -130,6 +130,9 @@ object NativeEngine {
     ): Int
     external fun vectorHideSelectedSegment(): Boolean
     external fun vectorWeldSelected(): Int
+    external fun vectorMagnet(
+        x: Float, y: Float, radius: Float, dx: Float, dy: Float
+    ): Int
 
     /**
      * Renders the frame through the editor view transform into a viewport
@@ -141,4 +144,17 @@ object NativeEngine {
         a: Float, b: Float, c: Float, d: Float, e: Float, f: Float,
         strokeScale: Float
     )
+
+    // Layers
+    external fun layerCount(): Int
+    external fun activeLayer(): Int
+    external fun selectLayer(id: Int)
+    external fun addLayer(): Int
+    external fun deleteLayer(id: Int)
+    external fun setLayerVisible(id: Int, visible: Boolean)
+    external fun setLayerOpacity(id: Int, opacity: Float)
+    external fun moveLayer(id: Int, delta: Int)
+    external fun renameLayer(id: Int, name: String)
+    /** Returns name|visible|opacity|parent. */
+    external fun layerInfo(id: Int): String
 }

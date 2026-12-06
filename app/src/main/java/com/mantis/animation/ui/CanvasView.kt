@@ -859,15 +859,7 @@ class CanvasView @JvmOverloads constructor(
                         }
                         refreshVectorSelection()
                     }
-                    Tool.MAGNET -> {
-                        // Magnetic cluster selection: every point inside the
-                        // brush radius follows the drag together.
-                        val radius = (brushSize / paperW.coerceAtLeast(1) * 2.5f)
-                            .coerceIn(0.006f, 0.08f)
-                        NativeEngine.vectorSelectInRadius(
-                            x, y, radius, hasMeta(event, KeyEvent.META_SHIFT_ON))
-                        refreshVectorSelection()
-                    }
+                    Tool.MAGNET -> Unit // drawn in ACTION_MOVE as a falloff brush
                     Tool.PERSPECTIVE_POINTS, Tool.SHEAR_POINTS, Tool.BEND_POINTS -> {
                         NativeEngine.vectorSelectAt(x, y, tolerance(), false, true)
                         refreshVectorSelection()
@@ -929,7 +921,7 @@ class CanvasView @JvmOverloads constructor(
                     // Select Points only selects. Transform Points and Magnet
                     // move the selected point(s); this is the LK_SelectPoints /
                     // AE_TransformPoints split in the Lua tools.
-                    Tool.TRANSFORM_POINTS, Tool.MAGNET -> {
+                    Tool.TRANSFORM_POINTS -> {
                         var dx = x - last.x
                         var dy = y - last.y
                         // Shift constrains the move to one axis, as in the
@@ -938,6 +930,13 @@ class CanvasView @JvmOverloads constructor(
                             if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dy = 0f else dx = 0f
                         }
                         NativeEngine.vectorMoveSelected(dx, dy)
+                    }
+                    Tool.MAGNET -> {
+                        // Moho's magnet brush: nearby points follow the drag
+                        // with a smooth falloff instead of a rigid selection.
+                        val radius = (brushSize / paperW.coerceAtLeast(1) * 2.5f)
+                            .coerceIn(0.006f, 0.08f)
+                        NativeEngine.vectorMagnet(x, y, radius, x - last.x, y - last.y)
                     }
                     Tool.SHEAR_POINTS -> NativeEngine.vectorTransformSelected(0, (x - last.x) * 3f)
                     Tool.PERSPECTIVE_POINTS -> NativeEngine.vectorTransformSelected(1, (x - last.x) * 3f)

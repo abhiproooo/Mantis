@@ -358,7 +358,7 @@ class EditorActivity : Activity() {
                         canvas.brushSize = it.toFloat()
                     }
                 }
-                chip("Shift adds")
+                chip("Falloff")
             }
             CanvasView.Tool.ERASER -> {
                 chip("Erase")
@@ -1268,15 +1268,113 @@ class EditorActivity : Activity() {
     }
 
     private fun renderTracks() {
-        layerRow.removeAllViews()
-        layerRow.addView(trackLabel("Layer"))
-        (0 until NativeEngine.frameCount()).forEach { layerRow.addView(frameChip(it)) }
+        renderLayers()
         audioRow.removeAllViews()
         audioRow.addView(trackLabel("Audio"))
         audioRow.addView(View(this).apply {
             background = Ui.rounded(this@EditorActivity, Color.parseColor("#FF2C2C2C"), 8)
             layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 52), Ui.dp(this@EditorActivity, 24))
         })
+    }
+
+    /** Layer strip under the canvas: chips, visibility eyes, add button. */
+    private fun renderLayers() {
+        layerRow.removeAllViews()
+        layerRow.addView(trackLabel("Layers"))
+        val active = NativeEngine.activeLayer()
+        for (i in 0 until NativeEngine.layerCount()) {
+            val info = NativeEngine.layerInfo(i).split("|")
+            val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}"
+            val visible = (info.getOrNull(1) ?: "1") == "1"
+            val opacity = info.getOrNull(2)?.toFloatOrNull() ?: 1f
+            layerRow.addView(TextView(this).apply {
+                text = if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name
+                textSize = 11f
+                setTextColor(if (i == active) Color.WHITE else Color.parseColor("#FF212121"))
+                background = Ui.rounded(this@EditorActivity,
+                    if (i == active) Color.parseColor("#FFFF6D00") else Color.WHITE, 12)
+                setPadding(Ui.dp(this@EditorActivity, 10), Ui.dp(this@EditorActivity, 4),
+                    Ui.dp(this@EditorActivity, 10), Ui.dp(this@EditorActivity, 4))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { setMargins(0, 0, Ui.dp(this@EditorActivity, 3), 0) }
+                setOnClickListener {
+                    NativeEngine.selectLayer(i)
+                    renderLayers()
+                }
+                setOnLongClickListener {
+                    showLayerDashboard(i)
+                    true
+                }
+            })
+            layerRow.addView(TextView(this).apply {
+                text = if (visible) "◉" else "○"
+                textSize = 14f
+                setTextColor(if (visible) Color.parseColor("#FF212121")
+                    else Color.parseColor("#FF9E9E9E"))
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 24), Ui.dp(this@EditorActivity, 24))
+                setOnClickListener {
+                    NativeEngine.setLayerVisible(i, !visible)
+                    canvas.invalidate()
+                    renderLayers()
+                }
+            })
+        }
+        layerRow.addView(IconButton(this).apply {
+            icon = IconButton.Icon.PLUS
+            compact = true
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@EditorActivity, 30), Ui.dp(this@EditorActivity, 30))
+            onClick = {
+                NativeEngine.addLayer()
+                renderLayers()
+            }
+        })
+    }
+
+    /** Long-press dashboard for a layer. */
+    private fun showLayerDashboard(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${index + 1}"
+        val visible = (info.getOrNull(1) ?: "1") == "1"
+        val opacity = info.getOrNull(2)?.toFloatOrNull() ?: 1f
+        val items = arrayOf(
+            if (visible) "Hide layer" else "Show layer",
+            "Rename layer…",
+            "Opacity ${(opacity * 100).toInt()}%…",
+            "Move layer forward",
+            "Move layer backward",
+            "Delete layer"
+        )
+        AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
+            when (which) {
+                0 -> NativeEngine.setLayerVisible(index, !visible)
+                1 -> renameLayerDialog(index, name)
+                2 -> seekDialog("Layer opacity", 0, 100, (opacity * 100).toInt()) {
+                    NativeEngine.setLayerOpacity(index, it / 100f)
+                    canvas.invalidate(); renderLayers()
+                }
+                3 -> NativeEngine.moveLayer(index, 1)
+                4 -> NativeEngine.moveLayer(index, -1)
+                5 -> NativeEngine.deleteLayer(index)
+            }
+            canvas.invalidate()
+            renderLayers()
+        }.show()
+    }
+
+    private fun renameLayerDialog(index: Int, current: String) {
+        val edit = EditText(this).apply { setText(current) }
+        AlertDialog.Builder(this).setTitle("Rename layer")
+            .setView(edit)
+            .setPositiveButton("OK") { _, _ ->
+                NativeEngine.renameLayer(index, edit.text.toString())
+                renderLayers()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun trackLabel(text: String): TextView = TextView(this).apply {

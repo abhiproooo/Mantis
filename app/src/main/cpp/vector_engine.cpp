@@ -43,6 +43,7 @@ struct Path {
     int strokeColor = 0xFF000000;
     float strokeWidth = 0.005f;
     bool selected = false;
+    int layerId = 0;
 };
 
 struct Shape {
@@ -53,6 +54,16 @@ struct Shape {
     std::vector<Pt> pts;
     std::string text;
     float size = 0.07f;
+    int layerId = 0;
+};
+
+// A drawing layer. parent is reserved for Moho-style groups (eye under head).
+struct Layer {
+    std::string name = "Layer";
+    bool visible = true;
+    bool locked = false;
+    float opacity = 1.0f;
+    int parent = -1;
 };
 
 struct Frame {
@@ -78,6 +89,8 @@ struct Project {
     int selectedAnchor = -1;
     int selectedSegment = -1;
     bool showHandles = false;
+    std::vector<Layer> layers;
+    int activeLayer = 0;
 };
 
 Project g;
@@ -278,6 +291,38 @@ Frame& currentFrame() {
     if (g.frames.empty()) g.frames.push_back(Frame());
     g.current = std::max(0, std::min(g.current, static_cast<int>(g.frames.size()) - 1));
     return g.frames[g.current];
+}
+
+void ensureLayers() {
+    if (g.layers.empty()) {
+        Layer l;
+        l.name = "Layer 1";
+        g.layers.push_back(l);
+        g.activeLayer = 0;
+    }
+    if (g.activeLayer < 0 || g.activeLayer >= static_cast<int>(g.layers.size())) {
+        g.activeLayer = 0;
+    }
+}
+
+int fadeColor(int color, float opacity) {
+    int a = (color >> 24) & 0xFF;
+    a = static_cast<int>(a * opacity + 0.5f);
+    return (a << 24) | (color & 0x00FFFFFF);
+}
+
+// Adds a path to the frame and tags it with the active layer.
+int addPath(Frame& f, Path p) {
+    ensureLayers();
+    p.layerId = g.activeLayer;
+    f.paths.push_back(p);
+    return static_cast<int>(f.paths.size()) - 1;
+}
+
+void addShape(Frame& f, Shape s) {
+    ensureLayers();
+    s.layerId = g.activeLayer;
+    f.shapes.push_back(s);
 }
 
 std::vector<Pt> pointsFromArray(JNIEnv* env, jfloatArray array) {
@@ -519,6 +564,35 @@ Shape mapShape(const Shape& in, const ViewMap& m) {
     return out;
 }
 
+// Draws a frame group by group, in layer order, honouring visibility and
+// opacity. Layer order is the stacking order (the Layers panel moves it).
+void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m) {
+    ensureLayers();
+    for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
+        const Layer& layer = g.layers[li];
+        if (!layer.visible) continue;
+        float op = std::max(0.0f, std::min(1.0f, layer.opacity));
+        for (const Shape& s : frame.shapes) {
+            if (s.layerId != li) continue;
+            Shape q = mapShape(s, m);
+            if (op < 0.999f) q.color = fadeColor(q.color, op);
+            drawShape(px, w, h, q);
+        }
+        for (const Path& p : frame.paths) {
+            if (p.layerId != li) continue;
+            Path q = mapPath(p, m);
+            if (op < 0.999f) {
+                q.fillColor = fadeColor(q.fillColor, op);
+                q.strokeColor = fadeColor(q.strokeColor, op);
+                for (Anchor& a : q.anchors) {
+                    if (a.color != 0) a.color = fadeColor(a.color, op);
+                }
+            }
+            drawVectorPath(px, w, h, q);
+        }
+    }
+}
+
 std::string hexColor(int color) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "#%06X", color & 0x00FFFFFF);
@@ -604,7 +678,7 @@ std::string serializePath(const Path& p) {
     std::ostringstream o;
     o << "V" << (p.closed ? 1 : 0) << "|" << (p.hasFill ? 1 : 0) << "|" << (p.hasOutline ? 1 : 0)
       << "|" << p.fillColor << "|" << p.strokeColor << "|" << p.strokeWidth << "|"
-      << p.anchors.size() << "|" << p.segments.size();
+      << p.anchors.size() << "|" << p.segments.size() << "|" << p.layerId;
     for (const Anchor& a : p.anchors) {
         o << "/A" << a.pos.x << "," << a.pos.y << "," << a.inHandle.x << "," << a.inHandle.y
           << "," << a.outHandle.x << "," << a.outHandle.y << "," << a.curvature << ","
@@ -630,6 +704,7 @@ bool parsePathToken(const std::string& token, Path& p) {
     p.strokeWidth = static_cast<float>(std::atof(head[5].c_str()));
     int anchorCount = std::atoi(head[6].c_str());
     int segmentCountValue = std::atoi(head[7].c_str());
+    if (head.size() > 8) p.layerId = std::atoi(head[8].c_str());
     for (size_t i = 1; i < pieces.size(); ++i) {
         if (pieces[i].size() < 2 || pieces[i][0] == 'S') {
             if (pieces[i].size() >= 2 && pieces[i][0] == 'S') {
@@ -662,9 +737,16 @@ bool parsePathToken(const std::string& token, Path& p) {
 }
 
 std::string serialize() {
+    ensureLayers();
     std::ostringstream o;
     o << "MANTIS2;" << sanitize(g.name) << ";" << g.width << ";" << g.height << ";" << g.fps
       << ";F" << g.frames.size() << ";";
+    // Layer block: L<count>; then name|visible|opacity|parent per layer.
+    o << "L" << g.layers.size() << ";";
+    for (const Layer& l : g.layers) {
+        o << "Z" << sanitize(l.name) << "|" << (l.visible ? 1 : 0) << "|" << l.opacity
+          << "|" << l.parent << ";";
+    }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -691,6 +773,21 @@ void load(const std::string& data) {
     next.fps = std::atoi(t[4].c_str());
     int frameCount = std::atoi(t[5].substr(1).c_str());
     size_t index = 6;
+    // Optional layer block (newer files): L<count>; then Z tokens.
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'L') {
+        int layerCount = std::atoi(t[index].substr(1).c_str());
+        ++index;
+        for (int li = 0; li < layerCount && index < t.size(); ++li, ++index) {
+            if (t[index].empty() || t[index][0] != 'Z') continue;
+            std::vector<std::string> parts = split(t[index].substr(1), '|');
+            Layer l;
+            if (!parts.empty()) l.name = parts[0];
+            if (parts.size() > 1) l.visible = std::atoi(parts[1].c_str()) != 0;
+            if (parts.size() > 2) l.opacity = static_cast<float>(std::atof(parts[2].c_str()));
+            if (parts.size() > 3) l.parent = std::atoi(parts[3].c_str());
+            next.layers.push_back(l);
+        }
+    }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
         Frame f;
         if (t[index].size() > 1 && t[index][0] == 'D') f.durationMs = std::atol(t[index].substr(1).c_str());
@@ -728,6 +825,8 @@ void load(const std::string& data) {
         next.frames.push_back(f);
     }
     if (next.frames.empty()) next.frames.push_back(Frame());
+    if (next.layers.empty()) next.layers.push_back(Layer());
+    next.activeLayer = 0;
     g = next;
     g.activePath = -1;
     g.selectedPath = -1;
@@ -1057,6 +1156,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_createProject(
     g.height = height;
     g.fps = fps;
     g.frames.push_back(Frame());
+    ensureLayers();
     if (chars) env->ReleaseStringUTFChars(name, chars);
 }
 
@@ -1122,7 +1222,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addStroke(
     Shape s;
     s.type = 0; s.color = color; s.width = width;
     s.pts = simplify(pointsFromArray(env, points));
-    currentFrame().shapes.push_back(s);
+    addShape(currentFrame(), s);
 }
 
 JNIEXPORT void JNICALL
@@ -1131,7 +1231,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addLine(
     Shape s;
     s.type = 1; s.color = color; s.width = width;
     s.pts = {{x1, y1}, {x2, y2}};
-    currentFrame().shapes.push_back(s);
+    addShape(currentFrame(), s);
 }
 
 JNIEXPORT void JNICALL
@@ -1140,7 +1240,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addRect(
     Shape s;
     s.type = 2; s.color = color; s.width = width; s.fill = fill == JNI_TRUE;
     s.pts = {{x1, y1}, {x2, y2}};
-    currentFrame().shapes.push_back(s);
+    addShape(currentFrame(), s);
 }
 
 JNIEXPORT void JNICALL
@@ -1149,7 +1249,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addEllipse(
     Shape s;
     s.type = 3; s.color = color; s.width = width; s.fill = fill == JNI_TRUE;
     s.pts = {{x1, y1}, {x2, y2}};
-    currentFrame().shapes.push_back(s);
+    addShape(currentFrame(), s);
 }
 
 JNIEXPORT void JNICALL
@@ -1159,7 +1259,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addText(
     Shape s;
     s.type = 4; s.color = color; s.size = size; s.text = chars ? chars : "";
     s.pts = {{x, y}};
-    currentFrame().shapes.push_back(s);
+    addShape(currentFrame(), s);
     if (chars) env->ReleaseStringUTFChars(text, chars);
 }
 
@@ -1213,8 +1313,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
             for (int k = 0; k < w; ++k) blend(&tmp[static_cast<size_t>(y * w + k)], 0x22000000);
         }
     }
-    for (const Shape& s : g.frames[index].shapes) drawShape(tmp.data(), w, h, s);
-    for (const Path& p : g.frames[index].paths) drawVectorPath(tmp.data(), w, h, p);
+    ViewMap identity{w, 0.0f, 0.0f, static_cast<float>(h), 0.0f, 0.0f, 1.0f, w, h};
+    drawFrameLayered(tmp.data(), w, h, g.frames[index], identity);
     drawVectorOverlay(tmp.data(), w, h, g.frames[index]);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
@@ -1248,12 +1348,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
     std::vector<uint32_t> tmp(static_cast<size_t>(w * h),
         static_cast<uint32_t>(g.background));
     ViewMap m{a, b, c, d, e, f, strokeScale, w, h};
-    for (const Shape& s : g.frames[index].shapes) {
-        drawShape(tmp.data(), w, h, mapShape(s, m));
-    }
-    for (const Path& p : g.frames[index].paths) {
-        drawVectorPath(tmp.data(), w, h, mapPath(p, m));
-    }
+    drawFrameLayered(tmp.data(), w, h, g.frames[index], m);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
     AndroidBitmap_unlockPixels(env, bitmap);
@@ -1305,7 +1400,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_pasteSelected(JNIEnv*, jclas
     if (g.clipboard.empty()) return;
     Shape s = g.clipboard.front();
     for (Pt& p : s.pts) { p.x += 0.02f; p.y += 0.02f; }
-    currentFrame().shapes.push_back(s);
+    addShape(currentFrame(), s);
 }
 
 JNIEXPORT void JNICALL
@@ -1422,8 +1517,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorBeginPath(
     a.width = width;
     p.anchors.push_back(a);
     rebuildSegments(p);
-    f.paths.push_back(p);
-    g.activePath = static_cast<int>(f.paths.size()) - 1;
+    g.activePath = addPath(f, p);
     g.selectedPath = g.activePath;
     g.selectedAnchor = 0;
     g.selectedSegment = -1;
@@ -1480,8 +1574,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddPrimitive(
     Path p = makePrimitivePath(kind, x1, y1, x2, y2, width, fill == JNI_TRUE,
                                outline == JNI_TRUE, fillColor, strokeColor);
     if (p.anchors.empty()) return -1;
-    f.paths.push_back(p);
-    int id = static_cast<int>(f.paths.size()) - 1;
+    int id = addPath(f, p);
     clearVectorSelection(f);
     g.selectedPath = id;
     // Select the new shape, not every point. Handles are only shown for
@@ -1501,8 +1594,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorAddFreehand(
     Path p = pathFromPolyline(raw, simplifyValue, sharpCorners == JNI_TRUE,
                               fill == JNI_TRUE, outline == JNI_TRUE, fillColor, strokeColor, width);
     Frame& f = currentFrame();
-    f.paths.push_back(p);
-    int id = static_cast<int>(f.paths.size()) - 1;
+    int id = addPath(f, p);
     clearVectorSelection(f);
     g.selectedPath = id;
     // Select the new shape, not every point. Handles are only shown for
@@ -1675,8 +1767,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorInsertAnchor(
     if (g.activePath >= 0 && g.activePath < static_cast<int>(f.paths.size())) pathId = g.activePath;
     else if (g.selectedPath >= 0 && g.selectedPath < static_cast<int>(f.paths.size())) pathId = g.selectedPath;
     if (pathId < 0) {
-        f.paths.push_back(Path());
-        pathId = static_cast<int>(f.paths.size()) - 1;
+        pathId = addPath(f, Path());
         g.activePath = pathId;
     }
     Path& p = f.paths[pathId];
@@ -1875,7 +1966,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorImportSvg(
     if (!chars) return 0;
     std::vector<Path> imported = importSvgSubset(chars);
     Frame& f = currentFrame();
-    for (Path& p : imported) f.paths.push_back(p);
+    for (Path& p : imported) addPath(f, p);
     env->ReleaseStringUTFChars(svg, chars);
     return static_cast<jint>(imported.size());
 }
@@ -2361,6 +2452,31 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectInRect(
     return count;
 }
 
+// Magnet: deform points near the cursor with a falloff, like Moho's magnet
+// brush instead of a one-shot click selection.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorMagnet(
+        JNIEnv*, jclass, jfloat x, jfloat y, jfloat radius,
+        jfloat dx, jfloat dy) {
+    Frame& f = currentFrame();
+    if (radius <= 0.0f) return 0;
+    V2 hit = v2(x, y);
+    V2 delta = v2(dx, dy);
+    int count = 0;
+    for (Path& p : f.paths) {
+        for (Anchor& a : p.anchors) {
+            if (a.hidden) continue;
+            float d = distanceV2(hit, a.pos);
+            if (d > radius) continue;
+            float t = 1.0f - d / radius;
+            float falloff = t * t;
+            a.pos = a.pos + delta * falloff;
+            ++count;
+        }
+    }
+    return count;
+}
+
 // Hide the edge selected by the last tap (Select Points / Delete Edge).
 JNIEXPORT jboolean JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_vectorHideSelectedSegment(
@@ -2426,6 +2542,126 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorWeldSelected(
         }
     }
     return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Layers
+// ---------------------------------------------------------------------------
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerCount(JNIEnv*, jclass) {
+    ensureLayers();
+    return static_cast<jint>(g.layers.size());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_activeLayer(JNIEnv*, jclass) {
+    ensureLayers();
+    return g.activeLayer;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_selectLayer(JNIEnv*, jclass, jint id) {
+    ensureLayers();
+    if (id >= 0 && id < static_cast<int>(g.layers.size())) g.activeLayer = id;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_addLayer(JNIEnv*, jclass) {
+    ensureLayers();
+    Layer l;
+    l.name = "Layer " + std::to_string(g.layers.size() + 1);
+    g.layers.push_back(l);
+    g.activeLayer = static_cast<int>(g.layers.size()) - 1;
+    return g.activeLayer;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_deleteLayer(JNIEnv*, jclass, jint id) {
+    ensureLayers();
+    if (g.layers.size() <= 1) return;
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers.erase(g.layers.begin() + id);
+    // Keep the artwork: content of the removed layer folds into its
+    // neighbour and higher layer ids shift down.
+    for (Frame& f : g.frames) {
+        for (Path& p : f.paths) {
+            if (p.layerId == id) p.layerId = std::max(0, id - 1);
+            else if (p.layerId > id) --p.layerId;
+        }
+        for (Shape& s : f.shapes) {
+            if (s.layerId == id) s.layerId = std::max(0, id - 1);
+            else if (s.layerId > id) --s.layerId;
+        }
+    }
+    if (g.activeLayer > id) --g.activeLayer;
+    else if (g.activeLayer == id) g.activeLayer = std::max(0, id - 1);
+    if (g.activeLayer >= static_cast<int>(g.layers.size()))
+        g.activeLayer = static_cast<int>(g.layers.size()) - 1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerVisible(
+        JNIEnv*, jclass, jint id, jboolean visible) {
+    ensureLayers();
+    if (id >= 0 && id < static_cast<int>(g.layers.size()))
+        g.layers[id].visible = visible == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerOpacity(
+        JNIEnv*, jclass, jint id, jfloat value) {
+    ensureLayers();
+    if (id >= 0 && id < static_cast<int>(g.layers.size()))
+        g.layers[id].opacity = std::max(0.0f, std::min(1.0f, value));
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_moveLayer(
+        JNIEnv*, jclass, jint id, jint delta) {
+    ensureLayers();
+    int to = id + delta;
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (to < 0 || to >= static_cast<int>(g.layers.size())) return;
+    std::swap(g.layers[id], g.layers[to]);
+    // Layer ids stay attached to their artwork; order is only stacking.
+    for (Frame& f : g.frames) {
+        for (Path& p : f.paths) {
+            if (p.layerId == id) p.layerId = to;
+            else if (p.layerId == to) p.layerId = id;
+        }
+        for (Shape& s : f.shapes) {
+            if (s.layerId == id) s.layerId = to;
+            else if (s.layerId == to) s.layerId = id;
+        }
+    }
+    if (g.activeLayer == id) g.activeLayer = to;
+    else if (g.activeLayer == to) g.activeLayer = id;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_renameLayer(
+        JNIEnv* env, jclass, jint id, jstring name) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size()) || name == nullptr) return;
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    if (chars) {
+        g.layers[id].name = chars;
+        env->ReleaseStringUTFChars(name, chars);
+    }
+}
+
+// name|visible|opacity|parent
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
+        JNIEnv* env, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size()))
+        return env->NewStringUTF("");
+    const Layer& l = g.layers[id];
+    std::ostringstream o;
+    o << l.name << "|" << (l.visible ? 1 : 0) << "|" << l.opacity << "|" << l.parent;
+    return env->NewStringUTF(o.str().c_str());
 }
 
 }  // extern "C"
