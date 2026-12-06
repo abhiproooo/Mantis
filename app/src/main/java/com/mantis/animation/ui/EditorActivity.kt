@@ -307,6 +307,7 @@ class EditorActivity : Activity() {
                 chip("Link handles", canvas.linkHandles) {
                     canvas.linkHandles = !canvas.linkHandles; refresh()
                 }
+                chip("Zoom sel.") { canvas.zoomToSelection() }
             }
             CanvasView.Tool.TRANSFORM_POINTS -> {
                 chip("Shift constrains")

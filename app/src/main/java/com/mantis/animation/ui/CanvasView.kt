@@ -494,6 +494,32 @@ class CanvasView @JvmOverloads constructor(
     }
 
     /** Zoom around the centre of the visible drawing area. */
+    /**
+     * Frame the selected path in the viewport (AE_ZoomSelection): the view
+     * offset and zoom are set so the selection fills the screen with a small
+     * margin. Falls back to the original view when nothing is selected.
+     */
+    fun zoomToSelection() {
+        updateRect(aspect)
+        val path = NativeEngine.vectorSelectedPath()
+        val b = if (path >= 0) NativeEngine.vectorPathBounds(path) else FloatArray(0)
+        if (b.size != 4) { resetView(); return }
+        val wN = (b[2] - b[0]).coerceAtLeast(1e-4f) * 1.1f
+        val hN = (b[3] - b[1]).coerceAtLeast(1e-4f) * 1.1f
+        val scale = minOf(
+            width / (wN * canvasRect.width().coerceAtLeast(1f)),
+            height / (hN * canvasRect.height().coerceAtLeast(1f))
+        ).coerceIn(0.0001f, 10000f)
+        val centerX = canvasRect.left + (b[0] + b[2]) * 0.5f * canvasRect.width()
+        val centerY = canvasRect.top + (b[1] + b[3]) * 0.5f * canvasRect.height()
+        viewScale = scale
+        viewRotation = 0f
+        panX = -scale * (centerX - width / 2f)
+        panY = -scale * (centerY - height / 2f)
+        rebuildViewMatrix()
+        invalidate()
+    }
+
     fun zoomBy(factor: Float) {
         val cx = leftInsetPx + (width - leftInsetPx) / 2f
         val cy = height / 2f
