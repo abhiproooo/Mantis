@@ -129,7 +129,7 @@ class CanvasView @JvmOverloads constructor(
         strokeJoin = Paint.Join.ROUND
     }
     private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FFE91E63")
+        color = Color.parseColor("#FFFF6D00")
         style = Paint.Style.STROKE
         strokeWidth = 2f
         pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
@@ -152,7 +152,7 @@ class CanvasView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
     }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#66000000")
+        color = Color.parseColor("#80FF6D00")
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
     }
@@ -250,7 +250,7 @@ class CanvasView @JvmOverloads constructor(
                 canvas.drawLine(p0.x, p0.y, p1.x, p1.y, previewPaint)
             }
         }
-        drawPaperFrame(canvas)
+        drawViewportFrame(canvas)
         // Faint centre cross so the workspace origin is always visible.
         val centre = viewPoint(0.5f, 0.5f)
         val arm = 7f * resources.displayMetrics.density
@@ -280,17 +280,16 @@ class CanvasView @JvmOverloads constructor(
         NativeEngine.renderWorkspace(bmp, frameIndex, a, b, c, d, e, f, stroke)
     }
 
-    /** Outline of the paper - the camera frame inside the larger workspace. */
-    private fun drawPaperFrame(canvas: Canvas) {
-        val corners = arrayOf(
-            viewPoint(0f, 0f), viewPoint(1f, 0f), viewPoint(1f, 1f), viewPoint(0f, 1f)
-        )
-        val p = android.graphics.Path()
-        p.moveTo(corners[0].x, corners[0].y)
-        for (i in 1 until corners.size) p.lineTo(corners[i].x, corners[i].y)
-        p.close()
-        framePaint.strokeWidth = 1f * resources.displayMetrics.density
-        canvas.drawPath(p, framePaint)
+    /**
+     * Fixed viewport border, glued to the screen: the canvas moves inside it
+     * when pinching or panning, the border itself never moves.
+     */
+    private fun drawViewportFrame(canvas: Canvas) {
+        val density = resources.displayMetrics.density
+        val inset = 1.5f * density
+        framePaint.strokeWidth = 1.2f * density
+        framePaint.pathEffect = DashPathEffect(floatArrayOf(8f * density, 6f * density), 0f)
+        canvas.drawRect(inset, inset, width - inset, height - inset, framePaint)
     }
 
     /**
@@ -328,7 +327,7 @@ class CanvasView @JvmOverloads constructor(
                         i += 2
                     }
                     pathOverlayPaint.color = if (pathSelected)
-                        Color.parseColor("#FFE91E63") else Color.parseColor("#CC00E5FF")
+                        Color.parseColor("#FFFF6D00") else Color.parseColor("#CC00E5FF")
                     canvas.drawPath(path, pathOverlayPaint)
                 }
             }
@@ -360,7 +359,7 @@ class CanvasView @JvmOverloads constructor(
                     anchorFillPaint.color = Color.WHITE
                     canvas.drawCircle(p.x, p.y, anchorOuter, anchorFillPaint)
                     anchorFillPaint.color = when {
-                        anchorSelected -> Color.parseColor("#FFFF4081")
+                        anchorSelected -> Color.parseColor("#FFFF6D00")
                         pathSelected -> Color.parseColor("#FFFF9800")
                         else -> Color.parseColor("#FF00E5FF")
                     }

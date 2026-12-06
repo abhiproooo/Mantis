@@ -13,7 +13,7 @@ import android.widget.TextView
 
 object Ui {
     private val PANEL = Color.parseColor("#FF333333")
-    private val PINK = Color.parseColor("#FFE91E63")
+    private val ACCENT = Color.parseColor("#FFFF6D00")
     private val DARK = Color.parseColor("#FF212121")
 
     fun dp(ctx: Context, value: Int): Int = (value * ctx.resources.displayMetrics.density).toInt()
@@ -50,7 +50,7 @@ object Ui {
             isAllCaps = false
             textSize = 13f
             setTextColor(Color.WHITE)
-            setBackgroundColor(if (selected) PINK else Color.TRANSPARENT)
+            setBackgroundColor(if (selected) ACCENT else Color.TRANSPARENT)
             layoutParams = LinearLayout.LayoutParams(dp(ctx, 52), dp(ctx, 40)).apply {
                 setMargins(dp(ctx, 2), 0, dp(ctx, 2), 0)
             }
@@ -88,7 +88,7 @@ object Ui {
         TextView(ctx).apply {
             this.text = text
             textSize = size
-            setTextColor(if (pink) PINK else Color.WHITE)
+            setTextColor(if (pink) ACCENT else Color.WHITE)
             typeface = if (pink) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(

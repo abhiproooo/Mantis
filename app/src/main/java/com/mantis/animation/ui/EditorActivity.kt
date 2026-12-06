@@ -267,7 +267,7 @@ class EditorActivity : Activity() {
         gravity = Gravity.CENTER
         setPadding(Ui.dp(this@EditorActivity, 6), 0, Ui.dp(this@EditorActivity, 6), 0)
         background = GradientDrawable().apply {
-            setColor(if (active) Color.parseColor("#FFE91E63")
+            setColor(if (active) Color.parseColor("#FFFF6D00")
                 else Color.parseColor("#33FFFFFF"))
             cornerRadius = Ui.dp(this@EditorActivity, 4).toFloat()
         }
@@ -1085,7 +1085,7 @@ class EditorActivity : Activity() {
         GradientDrawable().apply {
             setColor(color)
             setStroke(Ui.dp(this@EditorActivity, if (active) 3 else 1),
-                if (active) Color.parseColor("#FFE91E63") else Color.parseColor("#FF777777"))
+                if (active) Color.parseColor("#FFFF6D00") else Color.parseColor("#FF777777"))
             cornerRadius = Ui.dp(this@EditorActivity, 3).toFloat()
         }
 
@@ -1256,7 +1256,7 @@ class EditorActivity : Activity() {
             setImageBitmap(bmp)
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = Ui.rounded(this@EditorActivity,
-                if (selected) Color.parseColor("#FFE91E63") else Color.parseColor("#FF2C2C2C"), 8)
+                if (selected) Color.parseColor("#FFFF6D00") else Color.parseColor("#FF2C2C2C"), 8)
             layoutParams = LinearLayout.LayoutParams(size, size)
                 .apply { setMargins(Ui.dp(this@EditorActivity, 4), 0, Ui.dp(this@EditorActivity, 4), 0) }
             setOnClickListener {

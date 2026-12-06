@@ -16,7 +16,7 @@ class FpsActivity : Activity() {
         val dial = TextView(this).apply {
             text = "◯"
             textSize = 96f
-            setTextColor(Color.parseColor("#FFE91E63"))
+            setTextColor(Color.parseColor("#FFFF6D00"))
         }
         root.addView(dial)
 

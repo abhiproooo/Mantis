@@ -45,7 +45,7 @@ class IconButton @JvmOverloads constructor(
         strokeJoin = Paint.Join.ROUND
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFE91E63") }
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFFF6D00") }
     private val bgClear = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.TRANSPARENT }
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#33FFFFFF")
@@ -74,7 +74,7 @@ class IconButton @JvmOverloads constructor(
             // overlap.
             val r = minOf(w, h) * (if (compact) 0.42f else 0.55f)
             val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#80E91E63")
+                color = Color.parseColor("#80FF6D00")
                 style = Paint.Style.FILL
             }
             canvas.drawCircle(cx, cy, r, glow)
