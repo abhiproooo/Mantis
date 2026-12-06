@@ -80,6 +80,9 @@ class CanvasView @JvmOverloads constructor(
     private var paper: Bitmap? = null
     private var paperW = 0
     private var paperH = 0
+    // The bitmap is supersampled by this factor so vector edges stay crisp
+    // when the view is zoomed in, instead of magnifying screen-sized pixels.
+    private var renderScale = 1f
     private var start = Pt(0f, 0f)
     private var last = Pt(0f, 0f)
     private var draft = mutableListOf<Pt>()
@@ -188,9 +191,16 @@ class CanvasView @JvmOverloads constructor(
         canvasRect.set(x, y, x + w, y + h)
         val iw = w.toInt().coerceAtLeast(1)
         val ih = h.toInt().coerceAtLeast(1)
-        if (iw != paperW || ih != paperH || paper == null) {
-            paperW = iw; paperH = ih
-            paper = Bitmap.createBitmap(iw, ih, Bitmap.Config.ARGB_8888)
+        paperW = iw; paperH = ih
+        // Supersample up to 3x with the zoom level. Quantised to whole steps
+        // and frozen during a pinch, so the bitmap is not recreated per frame.
+        val wanted = if (gestureActive) renderScale else viewScale.coerceIn(1f, 3f)
+        val step = kotlin.math.ceil(wanted).coerceIn(1f, 3f)
+        val rw = (iw * step).toInt().coerceAtLeast(1)
+        val rh = (ih * step).toInt().coerceAtLeast(1)
+        if (paper == null || paper?.width != rw || paper?.height != rh) {
+            renderScale = step
+            paper = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
         }
     }
 
@@ -215,8 +225,11 @@ class CanvasView @JvmOverloads constructor(
         canvas.save()
         canvas.concat(viewMatrix)
         paper?.let { bmp ->
-            NativeEngine.render(bmp, frameIndex)
-            canvas.drawBitmap(bmp, canvasRect.left, canvasRect.top, null)
+            // Skip re-rasterising while pinching: the cached bitmap is just
+            // transformed, then re-rendered at the new supersample once the
+            // gesture ends.
+            if (!gestureActive) NativeEngine.render(bmp, frameIndex)
+            canvas.drawBitmap(bmp, null, canvasRect, null)
         }
         if (draft.size >= 2 || vectorDraftPreview().size >= 2) {
             previewPaint.color = ink()
@@ -516,8 +529,8 @@ class CanvasView @JvmOverloads constructor(
     private fun sampleColor(x: Float, y: Float): Int {
         val bmp = paper ?: return color
         NativeEngine.render(bmp, frameIndex)
-        val px = (x * paperW).toInt().coerceIn(0, paperW - 1)
-        val py = (y * paperH).toInt().coerceIn(0, paperH - 1)
+        val px = (x * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+        val py = (y * bmp.height).toInt().coerceIn(0, bmp.height - 1)
         return bmp.getPixel(px, py)
     }
 
