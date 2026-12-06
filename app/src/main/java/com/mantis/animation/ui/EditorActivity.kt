@@ -113,19 +113,17 @@ class EditorActivity : Activity() {
             onCommit = { renderTimeline(); renderTracks() }
         }
 
-        // Top Tools toolbar, grouped like the reference workspace:
-        // Draw / Fill / Layer / Camera / Workspace. It sits above the stage
-        // and folds away after a tool is picked, so the paper keeps the screen.
+        // Top Tools toolbar, matching the sketch: a blank header line, the
+        // Draw tools six per row, then the Fill/Stroke bar. The canvas keeps
+        // the middle and the timeline stays below.
         toolsPanel = ToolsPanel(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            onToolSelected = {
-                selectTool(it)
-                collapse()
-            }
+            onToolSelected = { selectTool(it) }
             onAction = { handleToolAction(it) }
         }
         root.addView(toolsPanel)
+        refreshStyleBar()
 
         val stage = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -172,6 +170,11 @@ class EditorActivity : Activity() {
         actions.addView(icon(IconButton.Icon.PASTE) { canvas.pasteSelected() })
         actions.addView(icon(IconButton.Icon.IMAGE) { toast("Media import arrives in a later phase") })
         actions.addView(icon(IconButton.Icon.SELECT) { selectTool(CanvasView.Tool.LASSO) })
+        // These lived in the old side palette; keep them reachable now that
+        // the top toolbar is Draw-only.
+        actions.addView(icon(IconButton.Icon.TEXT) { selectTool(CanvasView.Tool.TEXT) })
+        actions.addView(icon(IconButton.Icon.OPTIONS) { showToolOptions() })
+        actions.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
 
         setContentView(root)
@@ -246,22 +249,18 @@ class EditorActivity : Activity() {
 
     private fun handleToolAction(action: ToolsPanel.Action) {
         when (action) {
-            ToolsPanel.Action.ADD_FILL -> canvas.addFill()
-            ToolsPanel.Action.ADD_STROKE -> canvas.addStroke()
-            ToolsPanel.Action.STYLE -> showStylePanel()
-            ToolsPanel.Action.TEXT -> selectTool(CanvasView.Tool.TEXT)
-            ToolsPanel.Action.ADD_FRAME -> addFrame()
-            ToolsPanel.Action.DUP_FRAME -> duplicateFrame()
-            ToolsPanel.Action.DEL_FRAME -> deleteFrame()
-            ToolsPanel.Action.RESET_VIEW -> canvas.resetView()
-            ToolsPanel.Action.ZOOM_IN -> canvas.zoomBy(1.25f)
-            ToolsPanel.Action.ZOOM_OUT -> canvas.zoomBy(0.8f)
-            ToolsPanel.Action.FIT_VIEW -> canvas.fitView()
-            ToolsPanel.Action.UNDO -> canvas.undo()
-            ToolsPanel.Action.OPTIONS -> showToolOptions()
-            ToolsPanel.Action.EXPORT -> showExportMenu()
-            ToolsPanel.Action.MORE -> showMoreMenu()
+            ToolsPanel.Action.SHAPES -> showShapePicker()
         }
+    }
+
+    /** "Draw shape" opens the primitive picker from the sketch. */
+    private fun showShapePicker() {
+        val names = arrayOf("Line", "Rectangle", "Ellipse", "Triangle", "Diamond")
+        val tools = arrayOf(CanvasView.Tool.VECTOR_LINE, CanvasView.Tool.VECTOR_RECT,
+            CanvasView.Tool.VECTOR_ELLIPSE, CanvasView.Tool.VECTOR_TRIANGLE,
+            CanvasView.Tool.VECTOR_DIAMOND)
+        AlertDialog.Builder(this).setTitle("Draw shape")
+            .setItems(names) { _, i -> selectTool(tools[i]) }.show()
     }
 
     private fun showToolOptions() {
@@ -423,6 +422,186 @@ class EditorActivity : Activity() {
                 canvas.strokeColor = colors[i]
             }
         }.show()
+    }
+
+    /** Rebuild the compact Fill/Stroke bar under the Draw tools. */
+    private fun refreshStyleBar() {
+        if (!::toolsPanel.isInitialized) return
+        toolsPanel.setStyleBar(buildStyleBar())
+    }
+
+    /**
+     * Compact Fill/Stroke bar: both channels with swatch + pencil, Width,
+     * Effect, a Swatches entry and a split fill/stroke preview. The palette
+     * grid and advanced options stay in the full Style window.
+     */
+    private fun buildStyleBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2),
+                Ui.dp(this@EditorActivity, 2))
+            setBackgroundColor(Color.parseColor("#FF262626"))
+        }
+
+        fun label(value: String, widthDp: Int): TextView {
+            val v = TextView(this)
+            v.text = value
+            v.setTextColor(Color.WHITE)
+            v.textSize = 10f
+            v.gravity = Gravity.CENTER_VERTICAL
+            v.layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this, widthDp), Ui.dp(this, 24))
+            return v
+        }
+
+        fun channel(isFill: Boolean): View {
+            val target = if (isFill) 0 else 1
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(CheckBox(this).apply {
+                text = if (isFill) "Fill" else "Stroke"
+                isChecked = if (isFill) canvas.autoFill else canvas.autoOutline
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                setPadding(0, 0, 0, 0)
+                setOnCheckedChangeListener { _, v ->
+                    if (isFill) canvas.setFillEnabled(v) else canvas.setStrokeEnabled(v)
+                    refreshStyleBar()
+                }
+            }, LinearLayout.LayoutParams(
+                Ui.dp(this@EditorActivity, if (isFill) 50 else 58),
+                Ui.dp(this@EditorActivity, 24)))
+            row.addView(View(this).apply {
+                background = swatchDrawable(
+                    if (isFill) canvas.fillColor else canvas.strokeColor,
+                    styleTarget == target)
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 30), Ui.dp(this@EditorActivity, 20))
+                setOnClickListener {
+                    styleTarget = target
+                    showStylePanel()
+                }
+            })
+            row.addView(IconButton(this).apply {
+                icon = IconButton.Icon.PENCIL
+                compact = true
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 22), Ui.dp(this@EditorActivity, 22))
+                onClick = {
+                    colorDialog(if (isFill) "Fill color" else "Stroke color") { c ->
+                        if (isFill) canvas.setFillColorValue(c) else canvas.setStrokeColorValue(c)
+                        styleTarget = target
+                        refreshStyleBar()
+                    }
+                }
+            })
+            return row
+        }
+        bar.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(channel(true))
+            addView(channel(false))
+            addView(View(this@EditorActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            })
+        })
+
+        bar.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Width", 36))
+            val field = EditText(this@EditorActivity).apply {
+                setText("%.2f".format(canvas.strokeWidth))
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#FF3A3A3A"))
+                    setStroke(Ui.dp(this@EditorActivity, 1), Color.parseColor("#FF777777"))
+                    cornerRadius = Ui.dp(this@EditorActivity, 3).toFloat()
+                }
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                    override fun afterTextChanged(s: Editable?) {
+                        val value = s?.toString()?.toFloatOrNull() ?: return
+                        if (value > 0f) canvas.setStrokeWidthValue(value, false)
+                    }
+                })
+                setOnEditorActionListener { _, _, _ ->
+                    canvas.setStrokeWidthValue(canvas.strokeWidth, true)
+                    true
+                }
+                setOnFocusChangeListener { _, hasFocus ->
+                    if (!hasFocus) canvas.setStrokeWidthValue(canvas.strokeWidth, true)
+                }
+            }
+            addView(field, LinearLayout.LayoutParams(
+                Ui.dp(this@EditorActivity, 48), Ui.dp(this@EditorActivity, 24)))
+            addView(label("Effect", 38))
+            val effectNames = arrayOf("None", "Pencil", "Brush", "Marker")
+            val effectSizes = floatArrayOf(12f, 8f, 18f, 30f)
+            var effectInit = false
+            val effect = Spinner(this@EditorActivity).apply {
+                adapter = ArrayAdapter(this@EditorActivity,
+                    android.R.layout.simple_spinner_item, effectNames).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(
+                        parent: AdapterView<*>?, view: View?, position: Int, id: Long
+                    ) {
+                        if (!effectInit) { effectInit = true; return }
+                        canvas.brushSize = effectSizes[position]
+                    }
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+                }
+            }
+            addView(effect, LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 24), 1f))
+            addView(Ui.chip(this@EditorActivity, "−") {
+                effect.setSelection(0)
+                canvas.brushSize = 12f
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 26), Ui.dp(this@EditorActivity, 24))
+            })
+        })
+
+        bar.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Swatches", 56))
+            addView(Ui.chip(this@EditorActivity,
+                if (advancedSwatches) "All colors" else "Basic Colors…") {
+                showStylePanel()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 24), 1f)
+            })
+            addView(LinearLayout(this@EditorActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 48), Ui.dp(this@EditorActivity, 20))
+                addView(View(this@EditorActivity).apply {
+                    setBackgroundColor(canvas.fillColor)
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                })
+                addView(View(this@EditorActivity).apply {
+                    setBackgroundColor(canvas.strokeColor)
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                })
+                setOnClickListener { showStylePanel() }
+            })
+        })
+        return bar
     }
 
     /**
@@ -722,12 +901,14 @@ class EditorActivity : Activity() {
         refreshUi()
 
         val scroll = ScrollView(this).apply { addView(panel) }
-        styleDialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Style")
             .setView(scroll)
             .setNegativeButton("Close", null)
             .create()
-        styleDialog?.show()
+        dialog.setOnDismissListener { refreshStyleBar() }
+        styleDialog = dialog
+        dialog.show()
     }
 
     private fun reopenStylePanel() {
@@ -850,13 +1031,17 @@ class EditorActivity : Activity() {
 
     private fun showMoreMenu() {
         AlertDialog.Builder(this).setTitle("Studio")
-            .setItems(arrayOf("Save project", "Addons & agents", "Export", "Style…", "Project settings")) { _, which ->
+            .setItems(arrayOf("Save project", "Addons & agents", "Export", "Style…",
+                "Fit view", "Duplicate frame", "Delete frame", "Project settings")) { _, which ->
                 when (which) {
                     0 -> toast("Saved ${saveProject().name}")
                     1 -> { saveProject(); startActivity(Intent(this, AddonsActivity::class.java)) }
                     2 -> showExportMenu()
                     3 -> showStylePanel()
-                    4 -> toast("Canvas ${canvas.aspect}, $fps FPS")
+                    4 -> canvas.fitView()
+                    5 -> duplicateFrame()
+                    6 -> deleteFrame()
+                    7 -> toast("Canvas ${canvas.aspect}, $fps FPS")
                 }
             }.show()
     }
