@@ -1481,17 +1481,58 @@ class EditorActivity : Activity() {
         )
         val label = names.getOrNull(channel) ?: "Channel $channel"
         val items = arrayOf(
-            "Delete key",
+            "Delete key", "Move key to…",
             "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
         )
         AlertDialog.Builder(this).setTitle("$label \u00B7 frame $frame")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> NativeEngine.removeLayerChannelKey(layer, channel, frame)
-                    else -> NativeEngine.setLayerKeyInterp(layer, channel, frame, which - 1)
+                    1 -> moveKeysDialog(layer, frame, channel)
+                    else -> NativeEngine.setLayerKeyInterp(layer, channel, frame, which - 2)
                 }
                 renderTimeline(); renderTracks(); canvas.invalidate()
             }.show()
+    }
+
+    /**
+     * Retimes keys: moves every key at [from] (or just [channel]) to another
+     * frame, keeping each value and its easing. An existing key at the target
+     * is replaced, the way dropping a key onto another one behaves.
+     */
+    private fun moveKeysDialog(layer: Int, from: Int, channel: Int?) {
+        val input = EditText(this).apply {
+            setText("$from")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (channel == null) "Move keys from frame $from"
+                else "Move key from frame $from")
+            .setView(input)
+            .setPositiveButton("Move") { _, _ ->
+                val to = input.text.toString().toIntOrNull()?.coerceAtLeast(0)
+                    ?: return@setPositiveButton
+                if (to == from) return@setPositiveButton
+                // Snapshot first: the string is the only key list we get.
+                val moves = ArrayList<Triple<Int, Float, Int>>()
+                for (token in NativeEngine.layerKeyString(layer).split(";")) {
+                    val parts = token.split(",")
+                    val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                    val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                    if (fr != from) continue
+                    if (channel != null && ch != channel) continue
+                    val interp = parts.getOrNull(2)?.toIntOrNull() ?: 0
+                    moves.add(Triple(ch, NativeEngine.layerChannelValue(layer, ch, from), interp))
+                }
+                for ((ch, value, interp) in moves) {
+                    NativeEngine.removeLayerChannelKey(layer, ch, from)
+                    NativeEngine.setLayerChannelKey(layer, ch, to, value)
+                    NativeEngine.setLayerKeyInterp(layer, ch, to, interp)
+                }
+                renderTimeline(); renderTracks(); canvas.invalidate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun addFramesDialog() {
@@ -1552,7 +1593,7 @@ class EditorActivity : Activity() {
 
     private fun showKeyMenu(layer: Int, frame: Int) {
         val items = arrayOf(
-            "Set key", "Delete key", "Clear all keys on layer",
+            "Set key", "Delete key", "Clear all keys on layer", "Move all keys to…",
             "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
         )
         AlertDialog.Builder(this).setTitle("Frame $frame").setItems(items) { _, which ->
@@ -1568,10 +1609,11 @@ class EditorActivity : Activity() {
                 }
                 1 -> NativeEngine.removeLayerKeysAt(layer, frame)
                 2 -> NativeEngine.clearLayerKeys(layer)
+                3 -> moveKeysDialog(layer, frame, null)
                 // Interpolation applies to every channel keyed at this frame,
                 // like selecting a timeline key and changing its easing.
-                3, 4, 5 -> {
-                    val mode = which - 3
+                4, 5, 6 -> {
+                    val mode = which - 4
                     for (token in NativeEngine.layerKeyString(layer).split(";")) {
                         val parts = token.split(",")
                         if (parts.size < 2) continue
