@@ -16,12 +16,17 @@ import com.mantis.animation.agent.AgentBridge
 import com.mantis.animation.agent.GitHubPublisher
 import com.mantis.animation.addons.AddonManager
 import com.mantis.animation.addons.AddonManifest
+import com.mantis.animation.mcp.MantisTools
+import com.mantis.animation.mcp.McpHost
+import com.mantis.animation.mcp.McpServer
 import com.mantis.animation.model.Frame
 import com.mantis.animation.model.Shape
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectMeta
 import com.mantis.animation.storage.ProjectStore
 import org.json.JSONObject
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.UUID
 
 class AddonsActivity : Activity() {
@@ -35,6 +40,9 @@ class AddonsActivity : Activity() {
     private lateinit var repoEdit: EditText
     private lateinit var branchEdit: EditText
     private lateinit var ghTokenEdit: EditText
+    private lateinit var mcpPortEdit: EditText
+    private lateinit var mcpTokenView: TextView
+    private lateinit var mcpStatus: TextView
     private lateinit var pollHandler: Handler
     private lateinit var meta: ProjectMeta
 
@@ -115,6 +123,36 @@ class AddonsActivity : Activity() {
         }
         box.addView(ownerEdit); box.addView(repoEdit); box.addView(branchEdit); box.addView(ghTokenEdit)
 
+        box.addView(label("MCP server"))
+        box.addView(TextView(this).apply {
+            text = "Lets an AI client (OpenCode, Claude) drive Mantis over the network. " +
+                "Pair it with the token below."
+            setPadding(0, 0, 0, 8)
+        })
+        mcpPortEdit = EditText(this).apply {
+            hint = "Port"
+            setText(settings.getString("mcpPort", "8765"))
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        box.addView(mcpPortEdit)
+        mcpTokenView = TextView(this).apply { text = "Pairing token: ${mcpToken()}" }
+        box.addView(mcpTokenView)
+        box.addView(button("Regenerate pairing token") {
+            settings.edit().putString("mcpToken",
+                UUID.randomUUID().toString().replace("-", "").take(24)).apply()
+            mcpTokenView.text = "Pairing token: ${mcpToken()}"
+            if (McpHost.server?.isRunning == true) {
+                stopMcp()
+                startMcp()
+            }
+        })
+        mcpStatus = TextView(this).apply {
+            text = if (McpHost.server?.isRunning == true) "MCP: running" else "MCP: stopped"
+            setPadding(0, 8, 0, 8)
+        }
+        box.addView(mcpStatus)
+        box.addView(button("Start MCP server") { startMcp() })
+        box.addView(button("Stop MCP server") { stopMcp() })
         box.addView(button("Save settings") { saveSettings() })
         status = TextView(this).apply { text = "Ready." }
         box.addView(status)
@@ -137,6 +175,55 @@ class AddonsActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
         setOnClickListener { onClick() }
+    }
+
+    /** Per-device pairing token, generated once and kept in settings. */
+    private fun mcpToken(): String {
+        var token = settings.getString("mcpToken", "") ?: ""
+        if (token.isBlank()) {
+            token = UUID.randomUUID().toString().replace("-", "").take(24)
+            settings.edit().putString("mcpToken", token).apply()
+        }
+        return token
+    }
+
+    private fun mcpUrls(port: Int): String {
+        val sb = StringBuilder()
+        try {
+            for (iface in NetworkInterface.getNetworkInterfaces()) {
+                if (!iface.isUp) continue
+                for (addr in iface.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress)
+                        sb.append("http://${addr.hostAddress}:$port/mcp\n")
+                }
+            }
+        } catch (t: Throwable) {
+            // No network information: the loopback URL still works on device.
+        }
+        sb.append("http://127.0.0.1:$port/mcp (on device)")
+        return sb.toString()
+    }
+
+    private fun startMcp() {
+        val port = mcpPortEdit.text.toString().toIntOrNull()?.coerceIn(1024, 65535) ?: 8765
+        settings.edit().putString("mcpPort", port.toString()).apply()
+        if (McpHost.server?.isRunning == true) {
+            mcpStatus.text = "MCP: already running on port $port"
+            return
+        }
+        val server = McpServer(port, mcpToken(), MantisTools(applicationContext))
+        if (server.start()) {
+            McpHost.server = server
+            mcpStatus.text = "MCP: running on port $port\n${mcpUrls(port)}"
+        } else {
+            mcpStatus.text = "MCP: could not start (${server.lastError ?: "port in use"})"
+        }
+    }
+
+    private fun stopMcp() {
+        McpHost.server?.stop()
+        McpHost.server = null
+        mcpStatus.text = "MCP: stopped"
     }
 
     private fun saveSettings() {

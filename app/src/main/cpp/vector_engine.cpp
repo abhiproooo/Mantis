@@ -2088,6 +2088,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_background(JNIEnv*, jclass) 
     return g.background;
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_projectName(JNIEnv* env, jclass) {
+    return env->NewStringUTF(g.name.c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_projectFps(JNIEnv*, jclass) {
+    return g.fps;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_projectWidth(JNIEnv*, jclass) {
     return g.width > 0 ? g.width : 1280;

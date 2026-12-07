@@ -1,0 +1,353 @@
+package com.mantis.animation.mcp
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.mantis.animation.nativebridge.NativeEngine
+import com.mantis.animation.storage.ProjectStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * The MCP tools Mantis exposes.
+ *
+ * Every tool runs on the UI thread, the only thread that touches the native
+ * engine, and every mutation pushes an undo step first, so an AI edit can be
+ * undone exactly like a human one. Channel names are the same ones the
+ * timeline uses.
+ */
+class MantisTools(private val context: Context) {
+
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun <T> onUi(block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        var value: T? = null
+        var failure: Throwable? = null
+        val latch = CountDownLatch(1)
+        main.post {
+            try {
+                value = block()
+            } catch (t: Throwable) {
+                failure = t
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(15, TimeUnit.SECONDS)) throw IllegalStateException("engine busy")
+        failure?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return value as T
+    }
+
+    private val channels = mapOf(
+        "tx" to NativeEngine.CH_TX, "translateX" to NativeEngine.CH_TX,
+        "ty" to NativeEngine.CH_TY, "translateY" to NativeEngine.CH_TY,
+        "scale" to NativeEngine.CH_SCALE,
+        "rot" to NativeEngine.CH_ROT, "rotation" to NativeEngine.CH_ROT,
+        "shear" to NativeEngine.CH_SHEAR,
+        "opacity" to NativeEngine.CH_OPACITY,
+        "visible" to NativeEngine.CH_VISIBLE, "visibility" to NativeEngine.CH_VISIBLE,
+        "originX" to NativeEngine.CH_ORIGIN_X, "originY" to NativeEngine.CH_ORIGIN_Y,
+        "z" to NativeEngine.CH_Z,
+        "switch" to NativeEngine.CH_SWITCH
+    )
+
+    private fun channelOf(raw: Any?): Int {
+        if (raw is Number) {
+            val ch = raw.toInt()
+            require(ch in 0..NativeEngine.CH_SWITCH) { "channel $ch out of range" }
+            return ch
+        }
+        val name = raw?.toString() ?: ""
+        return channels[name] ?: throw IllegalArgumentException(
+            "unknown channel '$name' (use tx, ty, scale, rot, shear, opacity, visible, originX, originY, z, switch)")
+    }
+
+    private fun layerField(layer: Int, index: Int): String? =
+        NativeEngine.layerInfo(layer).split("|").getOrNull(index)
+
+    private fun layerName(layer: Int): String =
+        layerField(layer, 0)?.takeIf { it.isNotBlank() } ?: "Layer ${layer + 1}"
+
+    private fun layerJson(i: Int): JSONObject {
+        val info = NativeEngine.layerInfo(i).split("|")
+        return JSONObject()
+            .put("id", i)
+            .put("name", info.getOrNull(0) ?: "")
+            .put("visible", (info.getOrNull(1) ?: "1") == "1")
+            .put("opacity", info.getOrNull(2)?.toFloatOrNull() ?: 1f)
+            .put("parent", info.getOrNull(3)?.toIntOrNull() ?: -1)
+            .put("locked", (info.getOrNull(4) ?: "0") == "1")
+            .put("switch", (info.getOrNull(10) ?: "0") == "1")
+            .put("bones", info.getOrNull(11)?.toIntOrNull() ?: 0)
+    }
+
+    private fun requireLayer(args: JSONObject): Int {
+        val id = args.optInt("layer", -1)
+        require(id in 0 until NativeEngine.layerCount()) { "layer $id does not exist" }
+        return id
+    }
+
+    // --- schemas ---------------------------------------------------------
+
+    private fun prop(type: String, description: String): JSONObject =
+        JSONObject().put("type", type).put("description", description)
+
+    private fun schema(
+        properties: Map<String, JSONObject>,
+        required: List<String> = emptyList()
+    ): JSONObject {
+        val props = JSONObject()
+        for ((k, v) in properties) props.put(k, v)
+        return JSONObject()
+            .put("type", "object")
+            .put("properties", props)
+            .put("required", JSONArray(required))
+            .put("additionalProperties", false)
+    }
+
+    private data class Tool(
+        val name: String,
+        val description: String,
+        val schema: JSONObject,
+        val run: (JSONObject) -> Any
+    )
+
+    // --- tools -----------------------------------------------------------
+
+    private val toolList: List<Tool> = listOf(
+        Tool("project.info", "Project name, canvas size, fps, frames and layers.", schema(emptyMap())) {
+            onUi {
+                JSONObject()
+                    .put("name", NativeEngine.projectName())
+                    .put("width", NativeEngine.projectWidth())
+                    .put("height", NativeEngine.projectHeight())
+                    .put("fps", NativeEngine.projectFps())
+                    .put("frames", NativeEngine.frameCount())
+                    .put("currentFrame", NativeEngine.currentFrame())
+                    .put("layers", NativeEngine.layerCount())
+            }
+        },
+        Tool("layer.list", "All layers with parent, visibility, opacity, switch and bone count.",
+            schema(emptyMap())) {
+            onUi {
+                val arr = JSONArray()
+                for (i in 0 until NativeEngine.layerCount()) arr.put(layerJson(i))
+                JSONObject().put("active", NativeEngine.activeLayer()).put("layers", arr)
+            }
+        },
+        Tool("layer.add", "Add a layer, optionally named and parented to another layer.",
+            schema(mapOf(
+                "name" to prop("string", "Layer name"),
+                "parent" to prop("integer", "Parent layer id, -1 for none")
+            ))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                val id = NativeEngine.addLayer()
+                if (args.has("name")) NativeEngine.renameLayer(id, args.optString("name"))
+                if (args.has("parent")) NativeEngine.setLayerParent(id, args.optInt("parent", -1))
+                layerJson(id)
+            }
+        },
+        Tool("layer.update", "Change a layer's name, visibility, opacity, lock or parent.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "name" to prop("string", "New name"),
+                "visible" to prop("boolean", "Show or hide"),
+                "opacity" to prop("number", "0..1"),
+                "locked" to prop("boolean", "Lock editing"),
+                "parent" to prop("integer", "Parent layer id, -1 for none")
+            ), listOf("layer"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                NativeEngine.pushUndo()
+                if (args.has("name")) NativeEngine.renameLayer(id, args.optString("name"))
+                if (args.has("visible")) NativeEngine.setLayerVisible(id, args.optBoolean("visible"))
+                if (args.has("opacity"))
+                    NativeEngine.setLayerOpacity(id, args.optDouble("opacity").toFloat())
+                if (args.has("locked")) NativeEngine.setLayerLocked(id, args.optBoolean("locked"))
+                if (args.has("parent")) NativeEngine.setLayerParent(id, args.optInt("parent", -1))
+                layerJson(id)
+            }
+        },
+        Tool("keyframe.batch", "Set several layer channel keys on one frame at once.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "frame" to prop("integer", "Frame number"),
+                "keys" to JSONObject()
+                    .put("type", "array")
+                    .put("description", "Keys to set")
+                    .put("items", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject()
+                            .put("channel", prop("string", "Channel name or index"))
+                            .put("value", prop("number", "Value")))
+                        .put("required", JSONArray().put("channel").put("value")))
+            ), listOf("layer", "frame", "keys"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val frame = args.getInt("frame")
+                val keys = args.getJSONArray("keys")
+                NativeEngine.pushUndo()
+                for (i in 0 until keys.length()) {
+                    val key = keys.getJSONObject(i)
+                    NativeEngine.setLayerChannelKey(id, channelOf(key.get("channel")),
+                        frame, key.getDouble("value").toFloat())
+                }
+                JSONObject().put("layer", id).put("frame", frame).put("keys", keys.length())
+            }
+        },
+        Tool("keyframe.list", "Every key on a layer as channel,frame,easing tokens.",
+            schema(mapOf("layer" to prop("integer", "Layer id")), listOf("layer"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                JSONObject().put("layer", id).put("keys", NativeEngine.layerKeyString(id))
+            }
+        },
+        Tool("frame.add", "Insert frames after the current one, keeping the pose.",
+            schema(mapOf("count" to prop("integer", "How many, default 1")))) { args ->
+            onUi {
+                val n = args.optInt("count", 1).coerceIn(1, 240)
+                NativeEngine.pushUndo()
+                repeat(n) { NativeEngine.addFrame() }
+                JSONObject().put("frames", NativeEngine.frameCount())
+                    .put("currentFrame", NativeEngine.currentFrame())
+            }
+        },
+        Tool("frame.duplicate", "Duplicate the current frame.", schema(emptyMap())) {
+            onUi {
+                NativeEngine.pushUndo()
+                NativeEngine.duplicateFrame()
+                JSONObject().put("frames", NativeEngine.frameCount())
+                    .put("currentFrame", NativeEngine.currentFrame())
+            }
+        },
+        Tool("frame.delete", "Delete the current frame.", schema(emptyMap())) {
+            onUi {
+                NativeEngine.pushUndo()
+                NativeEngine.deleteFrame()
+                JSONObject().put("frames", NativeEngine.frameCount())
+                    .put("currentFrame", NativeEngine.currentFrame())
+            }
+        },
+        Tool("frame.select", "Move the playhead to a frame.",
+            schema(mapOf("frame" to prop("integer", "Frame number")), listOf("frame"))) { args ->
+            onUi {
+                val frame = args.getInt("frame").coerceIn(0, NativeEngine.frameCount() - 1)
+                NativeEngine.selectFrame(frame)
+                JSONObject().put("currentFrame", NativeEngine.currentFrame())
+            }
+        },
+        Tool("bone.list", "Bones of a layer with rest and posed positions.",
+            schema(mapOf("layer" to prop("integer", "Layer id")), listOf("layer"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val frame = NativeEngine.currentFrame()
+                val data = NativeEngine.boneData(id, frame)
+                val arr = JSONArray()
+                for (i in 0 until NativeEngine.boneCount(id)) {
+                    val o = i * 12
+                    if (o + 11 >= data.size) break
+                    val info = NativeEngine.boneInfo(id, i).split("|")
+                    arr.put(JSONObject()
+                        .put("id", i)
+                        .put("name", info.getOrNull(0) ?: "Bone ${i + 1}")
+                        .put("parent", data[o].toInt())
+                        .put("strength", data[o + 9])
+                        .put("angle", data[o + 10])
+                        .put("length", data[o + 11])
+                        .put("poseHead", JSONArray().put(data[o + 5]).put(data[o + 6]))
+                        .put("poseTail", JSONArray().put(data[o + 7]).put(data[o + 8])))
+                }
+                JSONObject().put("layer", id).put("bones", arr)
+            }
+        },
+        Tool("bone.pose", "Key a bone angle (radians) at a frame.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index"),
+                "angle" to prop("number", "Angle offset in radians"),
+                "frame" to prop("integer", "Frame, default the playhead")
+            ), listOf("layer", "bone", "angle"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                NativeEngine.pushUndo()
+                NativeEngine.setBoneChannelKey(id, bone, 0, frame,
+                    args.getDouble("angle").toFloat())
+                JSONObject().put("layer", id).put("bone", bone).put("frame", frame)
+            }
+        },
+        Tool("switch.set", "Show one child of a switch layer, by index or name, and key it.",
+            schema(mapOf(
+                "layer" to prop("integer", "Switch layer id"),
+                "shape" to JSONObject().put("type", "string")
+                    .put("description", "Child index or child layer name"),
+                "frame" to prop("integer", "Frame, default the playhead")
+            ), listOf("layer", "shape"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val children = (0 until NativeEngine.layerCount())
+                    .filter { (layerField(it, 3)?.toIntOrNull() ?: -1) == id }
+                require(children.isNotEmpty()) { "layer $id has no children" }
+                val raw = args.get("shape")
+                val index = when (raw) {
+                    is Number -> raw.toInt()
+                    else -> {
+                        val name = raw.toString()
+                        val byName = children.indexOfFirst { layerName(it) == name }
+                        if (byName >= 0) byName else name.toIntOrNull() ?: -1
+                    }
+                }
+                require(index in children.indices) {
+                    "shape must be 0..${children.size - 1} or a child name"
+                }
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                NativeEngine.pushUndo()
+                NativeEngine.setLayerChannelKey(id, NativeEngine.CH_SWITCH,
+                    frame, index.toFloat())
+                JSONObject().put("layer", id).put("frame", frame)
+                    .put("shape", layerName(children[index]))
+            }
+        },
+        Tool("project.save", "Save the project and return the file path.",
+            schema(mapOf("name" to prop("string", "Project name")))) { args ->
+            onUi {
+                val name = args.optString("name", NativeEngine.projectName())
+                val file = ProjectStore.save(context, NativeEngine.serializeProject(), name)
+                JSONObject().put("path", file.absolutePath)
+            }
+        }
+    )
+
+    fun names(): JSONArray {
+        val arr = JSONArray()
+        for (tool in toolList) arr.put(tool.name)
+        return arr
+    }
+
+    /** Tool descriptors for `tools/list`. */
+    fun describe(): JSONArray {
+        val arr = JSONArray()
+        for (tool in toolList) {
+            arr.put(JSONObject()
+                .put("name", tool.name)
+                .put("description", tool.description)
+                .put("inputSchema", tool.schema))
+        }
+        return arr
+    }
+
+    /** Runs one tool; the result is JSON text (or a plain string). */
+    fun call(name: String, args: JSONObject): String {
+        val tool = toolList.firstOrNull { it.name == name }
+            ?: throw IllegalArgumentException("unknown tool '$name'")
+        val value = tool.run(args)
+        return if (value is String) value else value.toString()
+    }
+}

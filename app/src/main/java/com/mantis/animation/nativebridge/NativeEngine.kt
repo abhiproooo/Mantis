@@ -42,6 +42,8 @@ object NativeEngine {
     external fun frameTexts(frameIndex: Int): String
     external fun projectWidth(): Int
     external fun projectHeight(): Int
+    external fun projectName(): String
+    external fun projectFps(): Int
     /** Paper background colour (ARGB); saved with the project. */
     external fun setBackground(color: Int)
     external fun background(): Int
