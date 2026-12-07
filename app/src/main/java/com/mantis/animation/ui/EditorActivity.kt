@@ -35,6 +35,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.mantis.animation.Paths
+import com.mantis.animation.character.CharacterLibrary
 import com.mantis.animation.VideoExporter
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
@@ -44,6 +45,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class EditorActivity : Activity() {
+
+    private companion object {
+        const val REQ_CHARACTER = 41
+    }
 
     private lateinit var canvas: CanvasView
     private lateinit var frameRow: LinearLayout
@@ -1304,7 +1309,8 @@ class EditorActivity : Activity() {
     private fun showMoreMenu() {
         AlertDialog.Builder(this).setTitle("Studio")
             .setItems(arrayOf("Save project", "Addons & agents", "Export", "Style…",
-                "Fit view", "Duplicate frame", "Delete frame", "Project settings")) { _, which ->
+                "Fit view", "Duplicate frame", "Delete frame", "Project settings",
+                "Import character…")) { _, which ->
                 when (which) {
                     0 -> toast("Saved ${saveProject().name}")
                     1 -> { saveProject(); startActivity(Intent(this, AddonsActivity::class.java)) }
@@ -1314,8 +1320,68 @@ class EditorActivity : Activity() {
                     5 -> duplicateFrame()
                     6 -> deleteFrame()
                     7 -> toast("Canvas ${canvas.aspect}, $fps FPS")
+                    8 -> pickCharacterFolder()
                 }
             }.show()
+    }
+
+    /**
+     * Character import: pick a folder with SAF, read its character.json, let
+     * the user choose a view, then spawn the parts as parented layers.
+     */
+    private fun pickCharacterFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, REQ_CHARACTER)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_CHARACTER || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (t: Throwable) {
+            // Some providers hand out a transient grant only; reading still works.
+        }
+        Thread {
+            val read = CharacterLibrary.readManifest(this, uri)
+            runOnUiThread {
+                if (read == null) {
+                    toast("No character.json in that folder")
+                } else {
+                    val (root, manifest) = read
+                    if (manifest.views.isEmpty()) {
+                        toast("This character has no parts")
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle("Spawn ${manifest.name.ifBlank { "character" }}")
+                            .setItems(manifest.views.toTypedArray()) { _, which ->
+                                val view = manifest.views[which]
+                                Thread {
+                                    val (sources, missing) =
+                                        CharacterLibrary.readParts(this, root, manifest, view)
+                                    runOnUiThread {
+                                        if (sources.isEmpty()) {
+                                            toast("No part SVGs found for $view")
+                                        } else {
+                                            val placed = CharacterLibrary.spawn(sources)
+                                            canvas.invalidate()
+                                            renderLayers(); renderTimeline()
+                                            toast("Spawned $placed part(s)" +
+                                                if (missing.isNotEmpty())
+                                                    " (${missing.size} missing)" else "")
+                                        }
+                                    }
+                                }.start()
+                            }.show()
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun saveProject(): File {
