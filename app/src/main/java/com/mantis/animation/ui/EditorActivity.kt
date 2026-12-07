@@ -1417,6 +1417,81 @@ class EditorActivity : Activity() {
                 }
             })
         }
+
+        // Moho's Channels list: the selected layer's individual channels with
+        // their own keys, so one channel can be retimed or deleted on its own.
+        val channelNames = arrayOf(
+            "Translate X", "Translate Y", "Scale", "Rotate", "Shear",
+            "Opacity", "Visibility", "Origin X", "Origin Y", "Z"
+        )
+        val perChannel = HashMap<Int, HashMap<Int, Int>>()
+        for (token in NativeEngine.layerKeyString(activeLayer).split(";")) {
+            if (token.isBlank()) continue
+            val parts = token.split(",")
+            val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
+            val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+            val mode = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            perChannel.getOrPut(ch) { HashMap() }[fr] = mode
+        }
+        for (ch in perChannel.keys.sorted()) {
+            val keys = perChannel[ch] ?: continue
+            frameRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@EditorActivity).apply {
+                    text = "  " + (channelNames.getOrNull(ch) ?: "Channel $ch")
+                    textSize = 8f
+                    maxLines = 1
+                    setTextColor(Color.parseColor("#FF9CCC65"))
+                    layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 14))
+                })
+                for (fi in 0 until count) {
+                    val mode = keys[fi]
+                    addView(TextView(this@EditorActivity).apply {
+                        text = when (mode) {
+                            null -> ""
+                            2 -> "\u25AE"
+                            1 -> "\u25C7"
+                            else -> "\u25C6"
+                        }
+                        textSize = 7f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.parseColor("#FF9CCC65"))
+                        layoutParams = LinearLayout.LayoutParams(
+                            cell, Ui.dp(this@EditorActivity, 14))
+                        playheadCells.add(Triple(fi, this, false))
+                        setOnClickListener { goToFrame(fi) }
+                        if (mode != null) {
+                            setOnLongClickListener {
+                                showChannelKeyMenu(activeLayer, ch, fi)
+                                true
+                            }
+                        }
+                    })
+                }
+            })
+        }
+    }
+
+    /** Key menu for one channel at one frame. */
+    private fun showChannelKeyMenu(layer: Int, channel: Int, frame: Int) {
+        val names = arrayOf(
+            "Translate X", "Translate Y", "Scale", "Rotate", "Shear",
+            "Opacity", "Visibility", "Origin X", "Origin Y", "Z"
+        )
+        val label = names.getOrNull(channel) ?: "Channel $channel"
+        val items = arrayOf(
+            "Delete key",
+            "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
+        )
+        AlertDialog.Builder(this).setTitle("$label \u00B7 frame $frame")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> NativeEngine.removeLayerChannelKey(layer, channel, frame)
+                    else -> NativeEngine.setLayerKeyInterp(layer, channel, frame, which - 1)
+                }
+                renderTimeline(); renderTracks(); canvas.invalidate()
+            }.show()
     }
 
     private fun addFramesDialog() {
