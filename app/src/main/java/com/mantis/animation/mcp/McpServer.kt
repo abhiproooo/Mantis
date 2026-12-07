@@ -102,19 +102,16 @@ class McpServer(
             val body = readBody(input, contentLength)
             val out = c.getOutputStream()
 
-            if (method == "GET") {
-                respond(out, 200, JSONObject()
-                    .put("name", "mantis")
-                    .put("mcp", isRunning)
-                    .put("tools", tools.names()).toString())
+            if (!authorized(authorization, target)) {
+                respond(out, 401, JSONObject().put("error", "unauthorized").toString())
                 return
             }
             if (method != "POST") {
-                respond(out, 405, JSONObject().put("error", "method not allowed").toString())
-                return
-            }
-            if (!authorized(authorization, target)) {
-                respond(out, 401, JSONObject().put("error", "unauthorized").toString())
+                // No server-initiated messages, so there is no SSE stream to
+                // open; the spec allows 405 for GET in that case.
+                respond(out, 405, JSONObject()
+                    .put("error", "POST JSON-RPC to this URL; no event stream is offered")
+                    .toString())
                 return
             }
             val message = try {

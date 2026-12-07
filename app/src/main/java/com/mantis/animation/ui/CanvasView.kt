@@ -522,6 +522,17 @@ class CanvasView @JvmOverloads constructor(
      * posed bone, a head circle and a tail triangle. The selected bone is
      * orange and shows its influence radius.
      */
+    /** Distance from a point to a segment, for bone picking. */
+    private fun segmentDistance(px: Float, py: Float, ax: Float, ay: Float,
+                                bx: Float, by: Float): Float {
+        val dx = bx - ax
+        val dy = by - ay
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 > 1e-9f)
+            (((px - ax) * dx + (py - ay) * dy) / len2).coerceIn(0f, 1f) else 0f
+        return hypot(px - (ax + t * dx), py - (ay + t * dy))
+    }
+
     private fun drawBoneOverlay(canvas: Canvas) {
         if (tool != Tool.BONE_ADD && tool != Tool.BONE_ROTATE) return
         val layer = NativeEngine.activeLayer()
@@ -977,8 +988,10 @@ class CanvasView @JvmOverloads constructor(
                         var bestDist = Float.MAX_VALUE
                         for (i in 0 until count) {
                             val o = i * 12
-                            if (o + 6 >= data.size) break
-                            val d = hypot(x - data[o + 5], y - data[o + 6])
+                            if (o + 8 >= data.size) break
+                            // Pick the whole bone, not just its head.
+                            val d = segmentDistance(x, y, data[o + 5], data[o + 6],
+                                data[o + 7], data[o + 8])
                             if (d < bestDist) { bestDist = d; best = i }
                         }
                         if (best >= 0 && bestDist < tolerance() * 2.5f) {
@@ -988,6 +1001,7 @@ class CanvasView @JvmOverloads constructor(
                             boneDragStartAngle = atan2(y - data[best * 12 + 6], x - data[best * 12 + 5])
                         } else {
                             boneDragIndex = -1
+                            NativeEngine.selectBone(layer, -1)
                         }
                     }
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft = mutableListOf(start)

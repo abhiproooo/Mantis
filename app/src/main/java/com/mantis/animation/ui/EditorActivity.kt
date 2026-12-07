@@ -603,6 +603,10 @@ class EditorActivity : Activity() {
                 val bone = NativeEngine.selectedBone()
                 add("Select bone\u2026") { pickBone(layer) }
                 if (bone >= 0) {
+                    add("Deselect bone (next bone is a root)") {
+                        NativeEngine.selectBone(layer, -1)
+                        canvas.invalidate()
+                    }
                     val strength = NativeEngine.boneInfo(layer, bone).split("|")
                         .getOrNull(2)?.toFloatOrNull() ?: 0.2f
                     add("Influence ${(strength * 100).toInt()}") {
