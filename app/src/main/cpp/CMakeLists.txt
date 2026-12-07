@@ -7,6 +7,7 @@ add_library(
         SHARED
         native_vector.cpp
         vector_engine.cpp
+        svg_import.cpp
 )
 
 find_library(log-lib log)

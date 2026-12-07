@@ -1,3 +1,5 @@
+#include "svg_import.h"
+
 #include <jni.h>
 #include <android/bitmap.h>
 #include <android/log.h>
@@ -1447,141 +1449,41 @@ bool pointInPolygon(const V2& p, const std::vector<V2>& poly) {
     return inside;
 }
 
+// Imports an SVG document as paths. The module parses the file (groups,
+// transforms, styles, every path command); here it is fitted into the paper
+// preserving its aspect ratio, like SVG's default xMidYMid meet, and converted
+// to the engine's anchor model.
 std::vector<Path> importSvgSubset(const std::string& svg) {
     std::vector<Path> out;
-    size_t dPos = svg.find(" d=\"");
-    if (dPos == std::string::npos) dPos = svg.find(" d='");
-    if (dPos == std::string::npos) return out;
-    char quote = svg[dPos + 3];
-    size_t start = dPos + 4;
-    size_t end = svg.find(quote, start);
-    if (end == std::string::npos) return out;
-    std::string d = svg.substr(start, end - start);
-
-    float viewX = 0.0f, viewY = 0.0f;
-    float viewW = static_cast<float>(g.width), viewH = static_cast<float>(g.height);
-    size_t vb = svg.find("viewBox");
-    if (vb != std::string::npos) {
-        size_t q1 = svg.find_first_of("\"'", vb);
-        size_t q2 = q1 == std::string::npos ? std::string::npos : svg.find(svg[q1], q1 + 1);
-        if (q2 != std::string::npos) {
-            std::vector<std::string> nums = split(svg.substr(q1 + 1, q2 - q1 - 1), ' ');
-            nums.erase(std::remove_if(nums.begin(), nums.end(), [](const std::string& s) { return s.empty(); }), nums.end());
-            if (nums.size() >= 4) {
-                viewX = static_cast<float>(std::atof(nums[0].c_str()));
-                viewY = static_cast<float>(std::atof(nums[1].c_str()));
-                float w = std::atof(nums[2].c_str()), h = std::atof(nums[3].c_str());
-                if (w > 0) viewW = w;
-                if (h > 0) viewH = h;
-            }
+    svgimp::Document doc = svgimp::parse(svg);
+    if (!(doc.viewW > 0.0f) || !(doc.viewH > 0.0f)) return out;
+    float scale = std::min(1.0f / doc.viewW, 1.0f / doc.viewH);
+    float cx = doc.viewX + doc.viewW * 0.5f;
+    float cy = doc.viewY + doc.viewH * 0.5f;
+    auto map = [&](svgimp::V2 v) {
+        return v2(0.5f + (v.x - cx) * scale, 0.5f + (v.y - cy) * scale);
+    };
+    for (const svgimp::Path& sp : doc.paths) {
+        if (sp.anchors.size() < 2) continue;
+        Path p;
+        p.closed = sp.closed;
+        p.hasFill = sp.hasFill;
+        p.hasOutline = sp.hasStroke;
+        p.fillColor = static_cast<int>(sp.fill);
+        p.strokeColor = static_cast<int>(sp.stroke);
+        p.strokeWidth = sp.strokeWidth * scale;
+        for (const svgimp::Anchor& sa : sp.anchors) {
+            Anchor a;
+            a.pos = map(sa.pos);
+            a.inHandle = v2(sa.in.x * scale, sa.in.y * scale);
+            a.outHandle = v2(sa.out.x * scale, sa.out.y * scale);
+            a.curvature = sa.smooth ? 1 : 0;
+            a.width = p.strokeWidth;
+            p.anchors.push_back(a);
         }
+        rebuildSegments(p);
+        out.push_back(p);
     }
-
-    // Each number keeps the command that introduced it. Repeated coordinate
-    // groups therefore stay implicit (M x y x y => M then L).
-    std::vector<std::pair<char, float>> cmds;
-    char current = 0;
-    std::string number;
-    auto flush = [&]() {
-        if (number.empty()) return;
-        if (current) cmds.push_back({current, static_cast<float>(std::atof(number.c_str()))});
-        number.clear();
-    };
-    for (char c : d) {
-        if (std::isspace(static_cast<unsigned char>(c)) || c == ',') { flush(); continue; }
-        if (std::isalpha(static_cast<unsigned char>(c))) {
-            flush();
-            char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            if (upper == 'M' || upper == 'L' || upper == 'C' || upper == 'Z') {
-                current = c;
-                if (upper == 'Z') cmds.push_back({c, 0.0f});
-            } else current = 0;
-        } else if (current && (c == '-' || c == '+' || c == '.' || std::isdigit(static_cast<unsigned char>(c)))) {
-            if ((c == '-' || c == '+') && !number.empty()) flush();
-            number.push_back(c);
-        }
-    }
-    flush();
-
-    Path p;
-    V2 cursor, subpathStart;
-    bool havePath = false;
-    auto norm = [&](V2 v) { return v2((v.x - viewX) / viewW, (v.y - viewY) / viewH); };
-    auto resetPath = [&]() {
-        p = Path();
-        p.hasOutline = true;
-        p.strokeColor = 0xFF000000;
-        p.fillColor = 0xFF000000;
-        p.strokeWidth = 0.005f;
-        havePath = true;
-    };
-    auto appendAnchor = [&](V2 pos) {
-        Anchor a;
-        a.pos = norm(pos);
-        a.curvature = 0;
-        a.width = p.strokeWidth;
-        p.anchors.push_back(a);
-    };
-    auto finishPath = [&]() {
-        if (havePath && p.anchors.size() > 1) {
-            rebuildSegments(p);
-            out.push_back(p);
-        }
-        havePath = false;
-    };
-
-    for (size_t i = 0; i < cmds.size();) {
-        char cmd = cmds[i].first;
-        bool rel = std::islower(static_cast<unsigned char>(cmd)) != 0;
-        char op = static_cast<char>(std::toupper(static_cast<unsigned char>(cmd)));
-        std::vector<float> vals;
-        while (i < cmds.size() && cmds[i].first == cmd) vals.push_back(cmds[i++].second);
-        auto pointAt = [&](float x, float y) { return rel ? cursor + v2(x, y) : v2(x, y); };
-
-        if (op == 'Z') {
-            if (havePath && p.anchors.size() > 1) {
-                p.closed = true;
-                if (distanceV2(p.anchors.front().pos, p.anchors.back().pos) < 0.002f) p.anchors.pop_back();
-                finishPath();
-            }
-            cursor = subpathStart;
-            continue;
-        }
-        if (op == 'M') {
-            finishPath();
-            resetPath();
-            for (size_t k = 0; k + 1 < vals.size(); k += 2) {
-                V2 target = pointAt(vals[k], vals[k + 1]);
-                if (k == 0) {
-                    subpathStart = target;
-                    appendAnchor(target);
-                } else appendAnchor(target);
-                cursor = target;
-            }
-            continue;
-        }
-        if (op == 'L') {
-            if (!havePath) resetPath();
-            for (size_t k = 0; k + 1 < vals.size(); k += 2) {
-                cursor = pointAt(vals[k], vals[k + 1]);
-                appendAnchor(cursor);
-            }
-            continue;
-        }
-        if (op == 'C') {
-            if (!havePath) resetPath();
-            for (size_t k = 0; k + 5 < vals.size(); k += 6) {
-                V2 c1 = pointAt(vals[k], vals[k + 1]);
-                V2 c2 = pointAt(vals[k + 2], vals[k + 3]);
-                cursor = pointAt(vals[k + 4], vals[k + 5]);
-                if (!p.anchors.empty()) p.anchors.back().outHandle = norm(c1) - p.anchors.back().pos;
-                appendAnchor(cursor);
-                p.anchors.back().inHandle = norm(c2) - p.anchors.back().pos;
-                p.anchors.back().curvature = 1;
-            }
-        }
-    }
-    finishPath();
     return out;
 }
 
