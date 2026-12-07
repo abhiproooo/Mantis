@@ -1529,7 +1529,6 @@ class EditorActivity : Activity() {
             val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}"
             val visible = (info.getOrNull(1) ?: "1") == "1"
             val opacity = info.getOrNull(2)?.toFloatOrNull() ?: 1f
-            val parent = info.getOrNull(3)?.toIntOrNull() ?: -1
             val locked = (info.getOrNull(4) ?: "0") == "1"
             val color = info.getOrNull(5)?.toIntOrNull() ?: Color.GREEN
             val row = LinearLayout(this).apply {
@@ -1563,7 +1562,8 @@ class EditorActivity : Activity() {
                     Ui.dp(this@EditorActivity, 8), Ui.dp(this@EditorActivity, 14))
             })
             row.addView(TextView(this).apply {
-                text = (if (parent >= 0) "  \u21B3 " else "") +
+                val depth = layerDepth(i)
+                text = "  ".repeat(depth) + (if (depth > 0) "\u21B3 " else "") +
                     (if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name)
                 textSize = 11f
                 setTextColor(Color.WHITE)
@@ -1624,6 +1624,7 @@ class EditorActivity : Activity() {
             "Opacity ${(opacity * 100).toInt()}%…",
             "Move layer forward",
             "Move layer backward",
+            "Parent to…",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -1636,11 +1637,45 @@ class EditorActivity : Activity() {
                 }
                 3 -> NativeEngine.moveLayer(index, 1)
                 4 -> NativeEngine.moveLayer(index, -1)
-                5 -> NativeEngine.deleteLayer(index)
+                5 -> showParentPicker(index)
+                6 -> NativeEngine.deleteLayer(index)
             }
             canvas.invalidate()
             renderLayers()
         }.show()
+    }
+
+    /** Choose a parent layer; transforms and opacity then inherit from it. */
+    private fun showParentPicker(index: Int) {
+        val names = ArrayList<String>()
+        val ids = ArrayList<Int>()
+        names.add("None (root)")
+        ids.add(-1)
+        for (i in 0 until NativeEngine.layerCount()) {
+            if (i == index) continue
+            val n = NativeEngine.layerInfo(i).split("|").getOrNull(0)
+                ?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}"
+            names.add(n)
+            ids.add(i)
+        }
+        AlertDialog.Builder(this).setTitle("Parent layer")
+            .setItems(names.toTypedArray()) { _, which ->
+                NativeEngine.setLayerParent(index, ids[which])
+                canvas.invalidate(); renderLayers(); renderTimeline()
+            }
+            .show()
+    }
+
+    /** Nesting depth from parent links, for indenting the Layers dock. */
+    private fun layerDepth(id: Int): Int {
+        var depth = 0
+        var cur = NativeEngine.layerInfo(id).split("|").getOrNull(3)?.toIntOrNull() ?: -1
+        var guard = 0
+        while (cur >= 0 && guard++ < NativeEngine.layerCount()) {
+            depth++
+            cur = NativeEngine.layerInfo(cur).split("|").getOrNull(3)?.toIntOrNull() ?: -1
+        }
+        return depth
     }
 
     private fun renameLayerDialog(index: Int, current: String) {

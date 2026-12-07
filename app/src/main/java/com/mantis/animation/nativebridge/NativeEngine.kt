@@ -158,6 +158,10 @@ object NativeEngine {
     external fun renameLayer(id: Int, name: String)
     external fun setLayerLocked(id: Int, locked: Boolean)
     external fun setLayerColor(id: Int, color: Int)
+    /** Parent layer for transform inheritance; -1 detaches. */
+    external fun setLayerParent(id: Int, parent: Int)
+    /** World matrix [a,b,c,d,e,f] of the layer at a frame, parents composed. */
+    external fun layerWorldMatrix(id: Int, frame: Int): FloatArray
     /** Frames that contain content on this layer. */
     external fun layerContentFrames(id: Int): IntArray
     /** Returns name|visible|opacity|parent|locked|color. */

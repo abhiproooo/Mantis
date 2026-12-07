@@ -622,81 +622,132 @@ Anchor mapAnchor(const Anchor& in, const ViewMap& m) {
     return out;
 }
 
-// Layer transform sampled at a frame: translate, scale, rotate and shear
-// about the layer origin. This is the paper-space half of Moho's layer
-// transform; the view transform is applied afterwards.
-struct LayerXf {
-    float tx = 0.0f, ty = 0.0f, sx = 1.0f;
-    float rot = 0.0f, shear = 0.0f;
-    float ox = 0.5f, oy = 0.5f;
+// Affine 2D map: x' = a*x + c*y + e, y' = b*x + d*y + f. Layer transforms
+// compose up the parent chain, so moving a group moves everything in it.
+struct Aff {
+    float a = 1.0f, b = 0.0f, c = 0.0f, d = 1.0f, e = 0.0f, f = 0.0f;
 };
 
-LayerXf layerXfAt(const Layer& l, int frame) {
-    LayerXf x;
-    x.tx = layerChannel(l, CH_TX, frame);
-    x.ty = layerChannel(l, CH_TY, frame);
-    x.sx = layerChannel(l, CH_SCALE, frame);
-    x.rot = layerChannel(l, CH_ROT, frame);
-    x.shear = layerChannel(l, CH_SHEAR, frame);
-    x.ox = layerChannel(l, CH_ORIGIN_X, frame);
-    x.oy = layerChannel(l, CH_ORIGIN_Y, frame);
-    return x;
+Aff layerLocalAff(const Layer& l, int frame) {
+    float k = layerChannel(l, CH_SCALE, frame);
+    float rot = layerChannel(l, CH_ROT, frame);
+    float shear = layerChannel(l, CH_SHEAR, frame);
+    float ox = layerChannel(l, CH_ORIGIN_X, frame);
+    float oy = layerChannel(l, CH_ORIGIN_Y, frame);
+    float tx = layerChannel(l, CH_TX, frame);
+    float ty = layerChannel(l, CH_TY, frame);
+    float c = std::cos(rot), s = std::sin(rot);
+    Aff m;
+    m.a = c * k;
+    m.b = s * k;
+    m.c = (shear * c - s) * k;
+    m.d = (shear * s + c) * k;
+    m.e = ox + tx - (m.a * ox + m.c * oy);
+    m.f = oy + ty - (m.b * ox + m.d * oy);
+    return m;
 }
 
-V2 xfPoint(const LayerXf& x, V2 p) {
-    float dx = p.x - x.ox;
-    float dy = p.y - x.oy;
-    float shearedX = dx + x.shear * dy;
-    float c = std::cos(x.rot), s = std::sin(x.rot);
-    float rx = shearedX * c - dy * s;
-    float ry = shearedX * s + dy * c;
-    return V2{x.ox + rx * x.sx + x.tx, x.oy + ry * x.sx + x.ty};
+// p after q: q is applied first, then p.
+Aff affCompose(const Aff& p, const Aff& q) {
+    Aff r;
+    r.a = p.a * q.a + p.c * q.b;
+    r.b = p.b * q.a + p.d * q.b;
+    r.c = p.a * q.c + p.c * q.d;
+    r.d = p.b * q.c + p.d * q.d;
+    r.e = p.a * q.e + p.c * q.f + p.e;
+    r.f = p.b * q.e + p.d * q.f + p.f;
+    return r;
 }
 
-V2 xfVector(const LayerXf& x, V2 v) {
-    float shearedX = v.x + x.shear * v.y;
-    float c = std::cos(x.rot), s = std::sin(x.rot);
-    return V2{(shearedX * c - v.y * s) * x.sx, (shearedX * s + v.y * c) * x.sx};
+// World transform of a layer: its own transform composed with every parent's.
+Aff layerWorldAff(int id, int frame) {
+    Aff m;
+    int cur = id;
+    int guard = 0;
+    int limit = static_cast<int>(g.layers.size()) + 1;
+    bool first = true;
+    while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
+        Aff own = layerLocalAff(g.layers[cur], frame);
+        m = first ? own : affCompose(own, m);
+        first = false;
+        cur = g.layers[cur].parent;
+    }
+    return m;
 }
 
-Path mapPath(const Path& in, const ViewMap& m, const LayerXf& xf) {
+// A hidden parent hides its children.
+bool layerVisibleAt(int id, int frame) {
+    int cur = id;
+    int guard = 0;
+    int limit = static_cast<int>(g.layers.size()) + 1;
+    while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
+        const Layer& l = g.layers[cur];
+        bool vis = l.visible;
+        if (!l.keys[CH_VISIBLE].empty())
+            vis = layerChannel(l, CH_VISIBLE, frame) >= 0.5f;
+        if (!vis) return false;
+        cur = l.parent;
+    }
+    return true;
+}
+
+// Opacity multiplies down the hierarchy, as in a group.
+float layerOpacityAt(int id, int frame) {
+    float op = 1.0f;
+    int cur = id;
+    int guard = 0;
+    int limit = static_cast<int>(g.layers.size()) + 1;
+    while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
+        op *= layerChannel(g.layers[cur], CH_OPACITY, frame);
+        cur = g.layers[cur].parent;
+    }
+    return std::max(0.0f, std::min(1.0f, op));
+}
+
+Path mapPath(const Path& in, const ViewMap& m, const Aff& xf) {
     Path out = in;
     for (Anchor& a : out.anchors) {
-        a.pos = xfPoint(xf, a.pos);
-        a.inHandle = xfVector(xf, a.inHandle);
-        a.outHandle = xfVector(xf, a.outHandle);
+        V2 p{a.pos.x, a.pos.y};
+        a.pos = V2{xf.a * p.x + xf.c * p.y + xf.e,
+                   xf.b * p.x + xf.d * p.y + xf.f};
+        a.inHandle = V2{xf.a * a.inHandle.x + xf.c * a.inHandle.y,
+                        xf.b * a.inHandle.x + xf.d * a.inHandle.y};
+        a.outHandle = V2{xf.a * a.outHandle.x + xf.c * a.outHandle.y,
+                         xf.b * a.outHandle.x + xf.d * a.outHandle.y};
         a = mapAnchor(a, m);
     }
-    out.strokeWidth = in.strokeWidth * m.stroke * xf.sx;
+    float scale = std::sqrt(std::abs(xf.a * xf.d - xf.b * xf.c));
+    if (!(scale > 1e-4f)) scale = 1.0f;
+    out.strokeWidth = in.strokeWidth * m.stroke * scale;
     return out;
 }
 
-Shape mapShape(const Shape& in, const ViewMap& m, const LayerXf& xf) {
+Shape mapShape(const Shape& in, const ViewMap& m, const Aff& xf) {
     Shape out = in;
     for (Pt& p : out.pts) {
-        V2 q = xfPoint(xf, V2{p.x, p.y});
-        p.x = (m.a * q.x + m.c * q.y + m.e) / static_cast<float>(m.bw);
-        p.y = (m.b * q.x + m.d * q.y + m.f) / static_cast<float>(m.bh);
+        float px = p.x, py = p.y;
+        float qx = xf.a * px + xf.c * py + xf.e;
+        float qy = xf.b * px + xf.d * py + xf.f;
+        p.x = (m.a * qx + m.c * qy + m.e) / static_cast<float>(m.bw);
+        p.y = (m.b * qx + m.d * qy + m.f) / static_cast<float>(m.bh);
     }
-    out.width = in.width * m.stroke * xf.sx;
+    float scale = std::sqrt(std::abs(xf.a * xf.d - xf.b * xf.c));
+    if (!(scale > 1e-4f)) scale = 1.0f;
+    out.width = in.width * m.stroke * scale;
     return out;
 }
 
-// Draws a frame group by group, in layer order, honouring visibility and
-// opacity. Layer order is the stacking order (the Layers panel moves it).
+// Draws a frame group by group, in layer order, honouring the hierarchy,
+// visibility and opacity. Layer order is the stacking order.
 void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                       const ViewMap& m, int frameIndex) {
     ensureLayers();
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
-        const Layer& layer = g.layers[li];
-        bool visible = layer.visible;
-        if (!layer.keys[CH_VISIBLE].empty())
-            visible = layerChannel(layer, CH_VISIBLE, frameIndex) >= 0.5f;
-        if (!visible) continue;
-        float op = layerChannel(layer, CH_OPACITY, frameIndex);
-        op = std::max(0.0f, std::min(1.0f, op));
-        LayerXf xf = layerXfAt(layer, frameIndex);
-        if (std::abs(xf.sx) < 1e-4f) continue;
+        if (!layerVisibleAt(li, frameIndex)) continue;
+        float op = layerOpacityAt(li, frameIndex);
+        Aff xf = layerWorldAff(li, frameIndex);
+        float det = xf.a * xf.d - xf.b * xf.c;
+        if (std::abs(det) < 1e-8f) continue;
         for (const Shape& s : frame.shapes) {
             if (s.layerId != li) continue;
             Shape q = mapShape(s, m, xf);
@@ -2757,7 +2808,13 @@ Java_com_mantis_animation_nativebridge_NativeEngine_deleteLayer(JNIEnv*, jclass,
     ensureLayers();
     if (g.layers.size() <= 1) return;
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    int inherited = g.layers[id].parent;
+    for (Layer& l : g.layers) if (l.parent == id) l.parent = inherited;
     g.layers.erase(g.layers.begin() + id);
+    for (Layer& l : g.layers) {
+        if (l.parent > id) --l.parent;
+        else if (l.parent == id) l.parent = std::max(0, id - 1);
+    }
     // Keep the artwork: content of the removed layer folds into its
     // neighbour and higher layer ids shift down.
     for (Frame& f : g.frames) {
@@ -2817,6 +2874,11 @@ Java_com_mantis_animation_nativebridge_NativeEngine_moveLayer(
     }
     if (g.activeLayer == id) g.activeLayer = to;
     else if (g.activeLayer == to) g.activeLayer = id;
+    // Parent links refer to ids, so they follow the swap too.
+    for (Layer& l : g.layers) {
+        if (l.parent == id) l.parent = to;
+        else if (l.parent == to) l.parent = id;
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -2832,6 +2894,40 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renameLayer(
 }
 
 // A layer token is name|visible|opacity|parent|locked|color|channel bases|keys.
+// ---------------------------------------------------------------------------
+// Layer hierarchy. Parenting is a transform relationship (Moho groups): the
+// parent's transform applies to every child, and opacity/visibility inherit.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerParent(
+        JNIEnv*, jclass, jint id, jint parent) {
+    ensureLayers();
+    int count = static_cast<int>(g.layers.size());
+    if (id < 0 || id >= count || parent < -1 || parent >= count || parent == id) return;
+    // Refuse cycles: walk up from the proposed parent.
+    int cur = parent;
+    int guard = 0;
+    while (cur >= 0 && cur < count && guard++ <= count) {
+        if (cur == id) return;
+        cur = g.layers[cur].parent;
+    }
+    g.layers[id].parent = parent;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerWorldMatrix(
+        JNIEnv* env, jclass, jint id, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size()))
+        return env->NewFloatArray(0);
+    Aff m = layerWorldAff(id, frame);
+    jfloat vals[6] = {m.a, m.b, m.c, m.d, m.e, m.f};
+    jfloatArray arr = env->NewFloatArray(6);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 6, vals);
+    return arr;
+}
+
 // ---------------------------------------------------------------------------
 // Layer channel keys (animation). The timeline reads frames from here and the
 // canvas writes edits back, so keying never has to walk the scene graph.

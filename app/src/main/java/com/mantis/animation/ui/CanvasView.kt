@@ -227,55 +227,30 @@ class CanvasView @JvmOverloads constructor(
         writeLayerChannel(NativeEngine.CH_ORIGIN_Y, newOy)
     }
 
-    /** Paper point -> active layer's own coordinates (inverse layer transform). */
+    /** Paper point -> active layer's own coordinates (inverse world transform). */
     private fun activeLayerToLocal(px: Float, py: Float): Pt {
-        val l = NativeEngine.activeLayer()
-        val tx = NativeEngine.layerChannelValue(l, NativeEngine.CH_TX, frameIndex)
-        val ty = NativeEngine.layerChannelValue(l, NativeEngine.CH_TY, frameIndex)
-        val s = NativeEngine.layerChannelValue(l, NativeEngine.CH_SCALE, frameIndex)
-        val rot = NativeEngine.layerChannelValue(l, NativeEngine.CH_ROT, frameIndex)
-        val shear = NativeEngine.layerChannelValue(l, NativeEngine.CH_SHEAR, frameIndex)
-        val ox = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_X, frameIndex)
-        val oy = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_Y, frameIndex)
-        if (kotlin.math.abs(s) < 1e-4f) return Pt(px, py)
-        val rx = (px - ox - tx) / s
-        val ry = (py - oy - ty) / s
-        val c = kotlin.math.cos(rot)
-        val sn = kotlin.math.sin(rot)
-        val vx = rx * c + ry * sn
-        val vy = -rx * sn + ry * c
-        return Pt(ox + vx - shear * vy, oy + vy)
+        val m = NativeEngine.layerWorldMatrix(NativeEngine.activeLayer(), frameIndex)
+        if (m.size < 6) return Pt(px, py)
+        val det = m[0] * m[3] - m[1] * m[2]
+        if (kotlin.math.abs(det) < 1e-9f) return Pt(px, py)
+        val x = px - m[4]
+        val y = py - m[5]
+        return Pt((m[3] * x - m[2] * y) / det, (-m[1] * x + m[0] * y) / det)
     }
 
-    /** Layer-local point -> paper point (forward layer transform). */
+    /** Layer-local point -> paper point (world transform, parents included). */
     private fun layerPoint(layerId: Int, px: Float, py: Float): Pt {
         if (layerId < 0) return Pt(px, py)
-        val tx = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_TX, frameIndex)
-        val ty = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_TY, frameIndex)
-        val s = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SCALE, frameIndex)
-        val rot = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ROT, frameIndex)
-        val shear = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SHEAR, frameIndex)
-        val ox = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ORIGIN_X, frameIndex)
-        val oy = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ORIGIN_Y, frameIndex)
-        val dx = px - ox
-        val dy = py - oy
-        val shx = dx + shear * dy
-        val c = kotlin.math.cos(rot)
-        val sn = kotlin.math.sin(rot)
-        return Pt(ox + (shx * c - dy * sn) * s + tx, oy + (shx * sn + dy * c) * s + ty)
+        return applyMatrix(NativeEngine.layerWorldMatrix(layerId, frameIndex), px, py)
     }
 
-    /** Layer-local vector -> paper vector (rotation/scale/shear only). */
-    private fun layerVector(layerId: Int, vx: Float, vy: Float): Pt {
-        if (layerId < 0) return Pt(vx, vy)
-        val s = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SCALE, frameIndex)
-        val rot = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ROT, frameIndex)
-        val shear = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SHEAR, frameIndex)
-        val shx = vx + shear * vy
-        val c = kotlin.math.cos(rot)
-        val sn = kotlin.math.sin(rot)
-        return Pt((shx * c - vy * sn) * s, (shx * sn + vy * c) * s)
-    }
+    private fun applyMatrix(m: FloatArray, px: Float, py: Float): Pt =
+        if (m.size < 6) Pt(px, py)
+        else Pt(m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5])
+
+    private fun applyLinear(m: FloatArray, vx: Float, vy: Float): Pt =
+        if (m.size < 6) Pt(vx, vy)
+        else Pt(m[0] * vx + m[2] * vy, m[1] * vx + m[3] * vy)
 
     /**
      * Freehand "Pixel tolerance": ignore touch samples that are closer to the
@@ -420,6 +395,8 @@ class CanvasView @JvmOverloads constructor(
         for (pathId in 0 until pathCount) {
             val pathSelected = NativeEngine.vectorPathSelected(pathId)
             val layerId = NativeEngine.vectorPathLayer(pathId)
+            val lm = if (layerId >= 0)
+                NativeEngine.layerWorldMatrix(layerId, frameIndex) else FloatArray(0)
             val anchors = NativeEngine.vectorAnchorData(pathId)
 
             if (showPathOverlay) {
@@ -429,7 +406,7 @@ class CanvasView @JvmOverloads constructor(
                     var first = true
                     var i = 0
                     while (i + 1 < sample.size) {
-                        val lp = layerPoint(layerId, sample[i], sample[i + 1])
+                        val lp = applyMatrix(lm, sample[i], sample[i + 1])
                         val v = viewPoint(lp.x, lp.y)
                         if (first) { path.moveTo(v.x, v.y); first = false }
                         else path.lineTo(v.x, v.y)
@@ -452,9 +429,9 @@ class CanvasView @JvmOverloads constructor(
                 val anchorSelected = anchors[i + 6] > 0.5f
                 val hidden = anchors[i + 7] > 0.5f
                 if (!hidden) {
-                    val ap = layerPoint(layerId, ax, ay)
-                    val inV = layerVector(layerId, inX, inY)
-                    val outV = layerVector(layerId, outX, outY)
+                    val ap = applyMatrix(lm, ax, ay)
+                    val inV = applyLinear(lm, inX, inY)
+                    val outV = applyLinear(lm, outX, outY)
                     val p = viewPoint(ap.x, ap.y)
                     val inP = viewPoint(ap.x + inV.x, ap.y + inV.y)
                     val outP = viewPoint(ap.x + outV.x, ap.y + outV.y)
@@ -483,10 +460,10 @@ class CanvasView @JvmOverloads constructor(
             if (pathSelected) {
                 val b = NativeEngine.vectorPathBounds(pathId)
                 if (b.size == 4) {
-                    val c0 = layerPoint(layerId, b[0], b[1])
-                    val c1 = layerPoint(layerId, b[2], b[1])
-                    val c2 = layerPoint(layerId, b[2], b[3])
-                    val c3 = layerPoint(layerId, b[0], b[3])
+                    val c0 = applyMatrix(lm, b[0], b[1])
+                    val c1 = applyMatrix(lm, b[2], b[1])
+                    val c2 = applyMatrix(lm, b[2], b[3])
+                    val c3 = applyMatrix(lm, b[0], b[3])
                     val tl = viewPoint(c0.x, c0.y)
                     val tr = viewPoint(c1.x, c1.y)
                     val br = viewPoint(c2.x, c2.y)
