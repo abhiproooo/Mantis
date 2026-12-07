@@ -460,6 +460,25 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", layer).put("frame", frame).put("keys", count)
             }
         },
+        Tool("point.bind", "Rigid-bind anchors to a bone, or -1 for automatic weights.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index of the layer's skeleton, -1 to unbind"),
+                "uids" to JSONObject().put("type", "array")
+                    .put("description", "Anchor uids from point.list")
+                    .put("items", JSONObject().put("type", "integer"))
+            ), listOf("layer", "uids"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val bone = args.optInt("bone", -1)
+                val uids = args.getJSONArray("uids")
+                NativeEngine.pushUndo()
+                for (i in 0 until uids.length())
+                    NativeEngine.setPointBinding(layer, uids.getInt(i), bone)
+                JSONObject().put("layer", layer).put("bone", bone)
+                    .put("points", uids.length())
+            }
+        },
         Tool("point.clear", "Delete every point key at a frame.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),

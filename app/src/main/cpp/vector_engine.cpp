@@ -4458,6 +4458,27 @@ Java_com_mantis_animation_nativebridge_NativeEngine_bindSelectedPoints(
     }
 }
 
+// Sets one anchor's binding by uid; -1 unbinds. Used by MCP clients that
+// address points directly instead of selecting them on the canvas.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setPointBinding(
+        JNIEnv*, jclass, jint id, jint uid, jint bone) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone >= 0) {
+        PointTrack* tr = findPointTrack(g.layers[id], uid, true);
+        if (tr) {
+            tr->boundBone = bone;
+            tr->boundWeight = 1.0f;
+        }
+    } else {
+        PointTrack* tr = findPointTrack(g.layers[id], uid, false);
+        if (tr) {
+            tr->boundBone = -1;
+            tr->boundWeight = 1.0f;
+        }
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_unbindSelectedPoints(JNIEnv*, jclass) {
     Frame& f = currentFrame();
