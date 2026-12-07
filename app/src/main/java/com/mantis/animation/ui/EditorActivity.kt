@@ -287,6 +287,9 @@ class EditorActivity : Activity() {
         CanvasView.Tool.LAYER_Z -> IconButton.Icon.Z_AXIS
         CanvasView.Tool.BONE_ADD -> IconButton.Icon.BONE
         CanvasView.Tool.BONE_ROTATE -> IconButton.Icon.BONE_ROTATE
+        CanvasView.Tool.CAMERA_TRACK -> IconButton.Icon.MOVE
+        CanvasView.Tool.CAMERA_ZOOM -> IconButton.Icon.ZOOM_IN
+        CanvasView.Tool.CAMERA_ROTATE -> IconButton.Icon.REDO
         else -> IconButton.Icon.SELECT
     }
 
@@ -501,6 +504,10 @@ class EditorActivity : Activity() {
                 NativeEngine.selectBone(NativeEngine.activeLayer(), -1)
                 canvas.invalidate()
             }
+            ToolsPanel.Action.CAMERA_TRACK -> selectTool(CanvasView.Tool.CAMERA_TRACK)
+            ToolsPanel.Action.CAMERA_ZOOM -> selectTool(CanvasView.Tool.CAMERA_ZOOM)
+            ToolsPanel.Action.CAMERA_ROTATE -> selectTool(CanvasView.Tool.CAMERA_ROTATE)
+            ToolsPanel.Action.CAMERA_RESET -> resetCamera()
             ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
         }
     }
@@ -620,6 +627,22 @@ class EditorActivity : Activity() {
                     add("Delete bone") { deleteSelectedBone() }
                     add("Clear bone keys at frame") { clearSelectedBoneKeys() }
                 }
+            }
+            CanvasView.Tool.CAMERA_TRACK, CanvasView.Tool.CAMERA_ZOOM,
+            CanvasView.Tool.CAMERA_ROTATE -> {
+                add("Key camera at frame") {
+                    NativeEngine.pushUndo()
+                    for (ch in 0 until 4)
+                        NativeEngine.setCameraKey(ch, canvas.frameIndex,
+                            NativeEngine.cameraValue(ch, canvas.frameIndex))
+                    canvas.invalidate(); renderTimeline()
+                }
+                add("Clear camera keys at frame") {
+                    NativeEngine.pushUndo()
+                    NativeEngine.removeCameraKeysAt(canvas.frameIndex)
+                    canvas.invalidate(); renderTimeline()
+                }
+                add("Reset camera") { resetCamera() }
             }
             CanvasView.Tool.PAINT_BUCKET -> {
                 add("Mode: fill") { canvas.creationMode = 0; toast("Paint mode: fill") }
@@ -1518,6 +1541,47 @@ class EditorActivity : Activity() {
                 })
             }
         })
+        // Camera track: one row for all camera channels.
+        val camModes = HashMap<Int, Int>()
+        for (token in NativeEngine.cameraKeyString().split(";")) {
+            if (token.isBlank()) continue
+            val parts = token.split(",")
+            val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+            val mode = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            camModes[fr] = maxOf(camModes[fr] ?: 0, mode)
+        }
+        frameRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@EditorActivity).apply {
+                text = "Camera"
+                textSize = 9f
+                setTextColor(Color.parseColor("#FF80CBC4"))
+                layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 18))
+            })
+            for (fi in 0 until count) {
+                val mode = camModes[fi]
+                addView(TextView(this@EditorActivity).apply {
+                    text = when (mode) {
+                        null -> ""
+                        2 -> "\u25AE"
+                        1 -> "\u25C7"
+                        else -> "\u25C6"
+                    }
+                    textSize = 8f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#FF80CBC4"))
+                    setBackgroundColor(if (fi == canvas.frameIndex)
+                        Color.parseColor("#33FF6D00") else Color.TRANSPARENT)
+                    layoutParams = LinearLayout.LayoutParams(cell, Ui.dp(this@EditorActivity, 18))
+                    playheadCells.add(Triple(fi, this, false))
+                    setOnClickListener { goToFrame(fi) }
+                    if (mode != null) {
+                        setOnLongClickListener { showCameraKeyMenu(fi); true }
+                    }
+                })
+            }
+        })
         val activeLayer = NativeEngine.activeLayer()
         for (li in 0 until NativeEngine.layerCount()) {
             // frame -> channel bitmask and strongest easing, parsed once.
@@ -1711,6 +1775,62 @@ class EditorActivity : Activity() {
                 }
                 canvas.invalidate(); renderTimeline()
             }.show()
+    }
+
+    /** Delete, retime or ease the camera keys of one frame. */
+    private fun showCameraKeyMenu(frame: Int) {
+        val items = arrayOf(
+            "Delete camera keys", "Move keys to\u2026",
+            "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
+        )
+        AlertDialog.Builder(this).setTitle("Camera \u00B7 frame $frame").setItems(items) { _, which ->
+            when (which) {
+                0 -> {
+                    NativeEngine.pushUndo()
+                    NativeEngine.removeCameraKeysAt(frame)
+                }
+                1 -> moveCameraKeysDialog(frame)
+                else -> {
+                    NativeEngine.pushUndo()
+                    for (ch in 0 until 4)
+                        NativeEngine.setCameraKeyInterp(ch, frame, which - 2)
+                }
+            }
+            canvas.invalidate(); renderTimeline()
+        }.show()
+    }
+
+    private fun moveCameraKeysDialog(from: Int) {
+        val input = EditText(this).apply {
+            setText("$from")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Move camera keys from frame $from")
+            .setView(input)
+            .setPositiveButton("Move") { _, _ ->
+                val to = input.text.toString().toIntOrNull()?.coerceAtLeast(0)
+                    ?: return@setPositiveButton
+                if (to == from) return@setPositiveButton
+                val keys = ArrayList<Triple<Int, Float, Int>>()
+                for (token in NativeEngine.cameraKeyString().split(";")) {
+                    val parts = token.split(",")
+                    val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                    val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                    if (fr != from) continue
+                    keys.add(Triple(ch, NativeEngine.cameraValue(ch, from),
+                        parts.getOrNull(2)?.toIntOrNull() ?: 0))
+                }
+                NativeEngine.pushUndo()
+                for ((ch, value, interp) in keys) {
+                    NativeEngine.removeCameraChannelKey(ch, from)
+                    NativeEngine.setCameraKey(ch, to, value)
+                    NativeEngine.setCameraKeyInterp(ch, to, interp)
+                }
+                canvas.invalidate(); renderTimeline()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun moveBoneKeyDialog(layer: Int, bone: Int, channel: Int, frame: Int) {
@@ -2155,6 +2275,24 @@ class EditorActivity : Activity() {
                 if (ids[which] >= 0 && NativeEngine.actionBoneKeyCount(ids[which], layer, bone) == 0)
                     toast("This action has no angle keys for the bone")
             }.show()
+    }
+
+    /**
+     * Puts the camera back to its default framing without destroying a camera
+     * move: when the channels are animated it keys the defaults at the
+     * playhead, otherwise it changes their rest values.
+     */
+    private fun resetCamera() {
+        NativeEngine.pushUndo()
+        val defaults = floatArrayOf(0f, 0f, 1f, 0f)
+        for (ch in 0 until 4) {
+            if (canvas.autoKey || NativeEngine.cameraChannelHasKeys(ch))
+                NativeEngine.setCameraKey(ch, canvas.frameIndex, defaults[ch])
+            else
+                NativeEngine.setCameraBaseValue(ch, defaults[ch])
+        }
+        canvas.invalidate()
+        renderTimeline()
     }
 
     private fun boneStrengthDialog() {

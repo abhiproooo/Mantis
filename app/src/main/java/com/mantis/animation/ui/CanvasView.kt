@@ -33,7 +33,7 @@ class CanvasView @JvmOverloads constructor(
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
-        BONE_ADD, BONE_ROTATE
+        BONE_ADD, BONE_ROTATE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
     }
 
     var frameIndex: Int = 0
@@ -104,6 +104,13 @@ class CanvasView @JvmOverloads constructor(
     private var boneDragIndex = -1
     private var boneDragValue = 0f
     private var boneDragStartAngle = 0f
+    private var camDragX = 0f
+    private var camDragY = 0f
+    private var camDragZoom = 1f
+    private var camDragRot = 0f
+    private var camDragAngle = 0f
+    // Camera at the current frame, paper -> camera space (identity by default).
+    private var cameraVals = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
     private var layerDragOX = 0.5f
     private var layerDragOY = 0.5f
     private var layerDragAngle = 0f
@@ -217,6 +224,16 @@ class CanvasView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Camera channels follow the same auto-key rule as layer channels. */
+    private fun writeCameraChannel(channel: Int, value: Float) {
+        if (autoKey || NativeEngine.cameraChannelHasKeys(channel))
+            NativeEngine.setCameraKey(channel, frameIndex, value)
+        else
+            NativeEngine.setCameraBaseValue(channel, value)
+        refreshCamera()
+        invalidate()
+    }
+
     /**
      * Moves the pivot to a point in layer space without moving the artwork:
      * the translation is compensated by (I - M)(oldOrigin - newOrigin).
@@ -323,6 +340,7 @@ class CanvasView @JvmOverloads constructor(
         canvas.drawColor(Color.WHITE)
         updateRect(aspect)
         rebuildViewMatrix()
+        refreshCamera()
         paper?.let { bmp ->
             if (gestureActive) {
                 // Cheap path: reuse the last render and just move/scale it.
@@ -369,13 +387,22 @@ class CanvasView @JvmOverloads constructor(
         viewMatrix.getValues(v)
         val pw = canvasRect.width()
         val ph = canvasRect.height()
-        val a = v[0] * pw
-        val c = v[1] * ph
-        val e = v[0] * canvasRect.left + v[1] * canvasRect.top + v[2]
-        val b = v[3] * pw
-        val d = v[4] * ph
-        val f = v[3] * canvasRect.left + v[4] * canvasRect.top + v[5]
-        val stroke = pw * viewScale / bmp.width.coerceAtLeast(1)
+        // view ∘ paperRect ∘ camera, expanded so the native renderer gets the
+        // final paper -> pixel transform in one step.
+        val ca = cameraVals[0]; val cb = cameraVals[1]
+        val cc = cameraVals[2]; val cd = cameraVals[3]
+        val ce = cameraVals[4]; val cf = cameraVals[5]
+        val a = v[0] * pw * ca + v[1] * ph * cb
+        val c = v[0] * pw * cc + v[1] * ph * cd
+        val e = v[0] * (pw * ce + canvasRect.left) +
+            v[1] * (ph * cf + canvasRect.top) + v[2]
+        val b = v[3] * pw * ca + v[4] * ph * cb
+        val d = v[3] * pw * cc + v[4] * ph * cd
+        val f = v[3] * (pw * ce + canvasRect.left) +
+            v[4] * (ph * cf + canvasRect.top) + v[5]
+        val camZoom = kotlin.math.sqrt(
+            kotlin.math.abs(ca * cd - cb * cc)).coerceIn(0.05f, 20f)
+        val stroke = pw * viewScale * camZoom / bmp.width.coerceAtLeast(1)
         NativeEngine.renderWorkspace(bmp, frameIndex, a, b, c, d, e, f, stroke)
         // Text is painted by Android into the same bitmap with the same
         // matrix, so it lines up with the artwork and zooms crisply.
@@ -589,10 +616,19 @@ class CanvasView @JvmOverloads constructor(
         }
     }
 
+    private fun refreshCamera() {
+        val m = NativeEngine.cameraMatrix(frameIndex)
+        if (m.size >= 6) cameraVals = m
+    }
+
     private fun viewPoint(nx: Float, ny: Float): Pt {
+        // Paper coordinates first pass through the camera, then the paper rect
+        // inside the viewport, then the workspace view.
+        val cx = cameraVals[0] * nx + cameraVals[2] * ny + cameraVals[4]
+        val cy = cameraVals[1] * nx + cameraVals[3] * ny + cameraVals[5]
         val pts = floatArrayOf(
-            canvasRect.left + nx * canvasRect.width(),
-            canvasRect.top + ny * canvasRect.height()
+            canvasRect.left + cx * canvasRect.width(),
+            canvasRect.top + cy * canvasRect.height()
         )
         viewMatrix.mapPoints(pts)
         return Pt(pts[0], pts[1])
@@ -867,6 +903,7 @@ class CanvasView @JvmOverloads constructor(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         updateRect(aspect)
+        refreshCamera()
 
         // Two fingers always drive the viewport. Starting a gesture cancels any
         // in-progress stroke so a pinch never leaves a stray mark on the paper.
@@ -907,6 +944,19 @@ class CanvasView @JvmOverloads constructor(
         var x = (base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)
         var y = (base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)
 
+        // Tools edit the document, not the camera: undo the camera framing.
+        // Camera tools act in camera space themselves.
+        if (tool != Tool.CAMERA_TRACK && tool != Tool.CAMERA_ZOOM &&
+            tool != Tool.CAMERA_ROTATE) {
+            val det = cameraVals[0] * cameraVals[3] - cameraVals[1] * cameraVals[2]
+            if (kotlin.math.abs(det) > 1e-9f) {
+                val dx = x - cameraVals[4]
+                val dy = y - cameraVals[5]
+                x = (cameraVals[3] * dx - cameraVals[2] * dy) / det
+                y = (-cameraVals[1] * dx + cameraVals[0] * dy) / det
+            }
+        }
+
         // Style panel eyedropper: consume the next tap as a color sample.
         if (pickColorMode && event.actionMasked == MotionEvent.ACTION_DOWN) {
             val picked = sampleColor(x, y)
@@ -922,7 +972,8 @@ class CanvasView @JvmOverloads constructor(
         // transform, so the stroke lands under the finger.
         if (tool != Tool.LAYER_TRANSFORM && tool != Tool.LAYER_ORIGIN &&
             tool != Tool.LAYER_ROTATE && tool != Tool.LAYER_SHEAR &&
-            tool != Tool.LAYER_Z) {
+            tool != Tool.LAYER_Z && tool != Tool.CAMERA_TRACK &&
+            tool != Tool.CAMERA_ZOOM && tool != Tool.CAMERA_ROTATE) {
             val local = activeLayerToLocal(x, y)
             x = local.x
             y = local.y
@@ -980,6 +1031,27 @@ class CanvasView @JvmOverloads constructor(
                             y - (layerDragOY + layerDragY), x - (layerDragOX + layerDragX))
                     }
                     Tool.BONE_ADD -> Unit
+                    Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE -> {
+                        camDragX = NativeEngine.cameraValue(0, frameIndex)
+                        camDragY = NativeEngine.cameraValue(1, frameIndex)
+                        camDragZoom = NativeEngine.cameraValue(2, frameIndex)
+                        camDragRot = NativeEngine.cameraValue(3, frameIndex)
+                        camDragAngle = atan2(y - 0.5f, x - 0.5f)
+                    }
+                    Tool.CAMERA_TRACK -> {
+                        // The scene follows the finger, so the camera moves the
+                        // opposite way; the paper centre is the pivot.
+                        writeCameraChannel(0, camDragX - (x - start.x))
+                        writeCameraChannel(1, camDragY - (y - start.y))
+                    }
+                    Tool.CAMERA_ZOOM ->
+                        writeCameraChannel(2,
+                            (camDragZoom * kotlin.math.exp(-(y - start.y) * 3f))
+                                .coerceIn(0.1f, 8f))
+                    Tool.CAMERA_ROTATE -> {
+                        val a = atan2(y - 0.5f, x - 0.5f)
+                        writeCameraChannel(3, camDragRot + (a - camDragAngle))
+                    }
                     Tool.BONE_ROTATE -> {
                         val layer = NativeEngine.activeLayer()
                         val count = NativeEngine.boneCount(layer)
@@ -1167,6 +1239,20 @@ class CanvasView @JvmOverloads constructor(
                         writeLayerChannel(NativeEngine.CH_Z,
                             (layerDragZ - (y - layerDragStart.y) * 2f)
                                 .coerceIn(-0.9f, 20f))
+                    Tool.CAMERA_TRACK -> {
+                        // The scene follows the finger, so the camera moves the
+                        // opposite way; the paper centre is the pivot.
+                        writeCameraChannel(0, camDragX - (x - start.x))
+                        writeCameraChannel(1, camDragY - (y - start.y))
+                    }
+                    Tool.CAMERA_ZOOM ->
+                        writeCameraChannel(2,
+                            (camDragZoom * kotlin.math.exp(-(y - start.y) * 3f))
+                                .coerceIn(0.1f, 8f))
+                    Tool.CAMERA_ROTATE -> {
+                        val a = atan2(y - 0.5f, x - 0.5f)
+                        writeCameraChannel(3, camDragRot + (a - camDragAngle))
+                    }
                     Tool.BONE_ROTATE -> {
                         if (boneDragIndex >= 0) {
                             val layer = NativeEngine.activeLayer()
@@ -1277,6 +1363,8 @@ class CanvasView @JvmOverloads constructor(
                         }
                     }
                     Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
+                    Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE ->
+                        onCommit?.invoke()
                     Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
                     Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN, Tool.LAYER_Z -> onCommit?.invoke()
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> {

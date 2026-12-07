@@ -33,6 +33,19 @@ object NativeEngine {
     /** Snapshots the document before a gesture or action; pairs with undo(). */
     external fun pushUndo()
 
+    // Camera channels: 0 x, 1 y, 2 zoom, 3 rotation.
+    external fun cameraMatrix(frame: Int): FloatArray
+    external fun cameraValue(channel: Int, frame: Int): Float
+    external fun cameraChannelHasKeys(channel: Int): Boolean
+    external fun setCameraKey(channel: Int, frame: Int, value: Float)
+    external fun setCameraBaseValue(channel: Int, value: Float)
+    external fun cameraBaseValue(channel: Int): Float
+    external fun cameraKeyString(): String
+    external fun removeCameraChannelKey(channel: Int, frame: Int)
+    external fun removeCameraKeysAt(frame: Int)
+    external fun clearCameraKeys()
+    external fun setCameraKeyInterp(channel: Int, frame: Int, interp: Int)
+
     // Reusable actions: a named clip captured from a frame range.
     external fun actionCount(): Int
     /** name|length|key count */

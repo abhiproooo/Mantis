@@ -21,14 +21,15 @@ class ToolsPanel @JvmOverloads constructor(
     context: Context
 ) : LinearLayout(context) {
 
-    enum class Page { DRAW, LAYER, BONE }
+    enum class Page { DRAW, LAYER, BONE, CAMERA }
 
     enum class Action {
         SHAPES,
         TRANSFORM_LAYER, SET_ORIGIN, ROTATE_LAYER, SHEAR_LAYER, TRANSLATE_Z,
         FOLLOW_CURVE, TEXT, EYEDROPPER,
         ADD_BONE, ROTATE_BONE, SELECT_BONE, BONE_STRENGTH, SMART_BONE,
-        DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE
+        DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE,
+        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_RESET
     }
 
     sealed class Item {
@@ -48,6 +49,7 @@ class ToolsPanel @JvmOverloads constructor(
     private val drawTab: TextView
     private val layerTab: TextView
     private val boneTab: TextView
+    private val cameraTab: TextView
     private val chevron: TextView
     private var page = Page.DRAW
     private var collapsed = false
@@ -76,6 +78,13 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.DELETE_BONE, IconButton.Icon.DELETE),
         Item.ActionItem(Action.CLEAR_BONE_KEYS, IconButton.Icon.DIAMOND),
         Item.ActionItem(Action.DESELECT_BONE, IconButton.Icon.CLOSE)
+    )
+
+    private val cameraItems = listOf(
+        Item.ActionItem(Action.CAMERA_TRACK, IconButton.Icon.MOVE),
+        Item.ActionItem(Action.CAMERA_ZOOM, IconButton.Icon.ZOOM_IN),
+        Item.ActionItem(Action.CAMERA_ROTATE, IconButton.Icon.REDO),
+        Item.ActionItem(Action.CAMERA_RESET, IconButton.Icon.RESET_VIEW)
     )
 
     private val layerItems = listOf(
@@ -131,9 +140,11 @@ class ToolsPanel @JvmOverloads constructor(
         drawTab = tab("Draw") { page = Page.DRAW; updatePage() }
         layerTab = tab("Layer") { page = Page.LAYER; updatePage() }
         boneTab = tab("Bone") { page = Page.BONE; updatePage() }
+        cameraTab = tab("Camera") { page = Page.CAMERA; updatePage() }
         tabRow.addView(drawTab, LayoutParams(0, dp(24), 1f))
         tabRow.addView(layerTab, LayoutParams(0, dp(24), 1f))
         tabRow.addView(boneTab, LayoutParams(0, dp(24), 1f))
+        tabRow.addView(cameraTab, LayoutParams(0, dp(24), 1f))
         addView(tabRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(24)))
 
         bodyColumn = LinearLayout(context).apply {
@@ -167,11 +178,14 @@ class ToolsPanel @JvmOverloads constructor(
             if (page == Page.LAYER) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
         boneTab.setBackgroundColor(
             if (page == Page.BONE) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+        cameraTab.setBackgroundColor(
+            if (page == Page.CAMERA) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
         bodyColumn.removeAllViews()
         grid(when (page) {
             Page.DRAW -> drawItems
             Page.LAYER -> layerItems
             Page.BONE -> boneItems
+            Page.CAMERA -> cameraItems
         })
         styleSlot.removeAllViews()
         if (page == Page.DRAW && styleBar != null && !collapsed) styleSlot.addView(styleBar)

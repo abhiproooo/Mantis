@@ -156,6 +156,14 @@ struct Action {
     std::vector<ActionKey> keys;
 };
 
+// The document camera. Values are paper-space: x/y shift the framing centre,
+// zoom magnifies, rot rolls. Like layers, each channel has a rest value and
+// sparse keys, so camera moves are ordinary keyframe animation.
+struct Camera {
+    float base[4] = {0.0f, 0.0f, 1.0f, 0.0f}; // x, y, zoom, rotation
+    std::vector<Key> keys[4];
+};
+
 struct Project {
     std::string name = "Untitled";
     int width = 1280;
@@ -177,6 +185,7 @@ struct Project {
     int activeLayer = 0;
     int selectedBone = -1;
     std::vector<Action> actions;
+    Camera camera;
 };
 
 Project g;
@@ -931,6 +940,51 @@ Aff layerWorldAff(int id, int frame) {
     return affCompose(perspectiveAff(layerDepthZ(id, frame)), m);
 }
 
+// Camera channels: x, y, zoom, rotation. A missing key falls back to the
+// rest value, and zoom is clamped so the matrix never degenerates.
+float cameraValue(const Camera& cam, int ch, int frame) {
+    if (ch < 0 || ch > 3) return 0.0f;
+    return evalKeyTrack(cam.keys[ch], cam.base[ch], frame);
+}
+
+// paper -> camera view. Default (0,0,1,0) is the identity, so projects
+// without camera keys render exactly as before.
+Aff cameraAff(const Camera& cam, int frame) {
+    float x = cameraValue(cam, 0, frame);
+    float y = cameraValue(cam, 1, frame);
+    float zoom = std::max(0.05f, std::min(20.0f, cameraValue(cam, 2, frame)));
+    float rot = cameraValue(cam, 3, frame);
+    Aff m;
+    float c = std::cos(-rot) * zoom;
+    float sn = std::sin(-rot) * zoom;
+    m.a = c;
+    m.b = sn;
+    m.c = -sn;
+    m.d = c;
+    float cx = 0.5f + x;
+    float cy = 0.5f + y;
+    m.e = 0.5f - (m.a * cx + m.c * cy);
+    m.f = 0.5f - (m.b * cx + m.d * cy);
+    return m;
+}
+
+// Folds the camera into a paper -> pixel mapping. The editor already includes
+// it in its view matrix; the flat renders (thumbnail, MP4 export) need it here
+// so the video matches what the canvas shows.
+ViewMap applyCameraToView(const ViewMap& base, const Camera& cam, int frame) {
+    Aff c = cameraAff(cam, frame);
+    ViewMap m = base;
+    m.a = base.a * c.a + base.c * c.b;
+    m.b = base.b * c.a + base.d * c.b;
+    m.c = base.a * c.c + base.c * c.d;
+    m.d = base.b * c.c + base.d * c.d;
+    m.e = base.a * c.e + base.c * c.f + base.e;
+    m.f = base.b * c.e + base.d * c.f + base.f;
+    float zoom = std::sqrt(std::abs(c.a * c.d - c.b * c.c));
+    if (zoom > 1e-4f) m.stroke = base.stroke * zoom;
+    return m;
+}
+
 // The child a switch layer shows at a frame: -1 when it has none. Children
 // are taken in layer order, like Moho's switch list.
 int switchActiveChild(int switchId, int frame) {
@@ -1658,6 +1712,13 @@ std::string serialize() {
             }
         }
     }
+    // Camera: C<bases>; then Q<channel>,<frame>,<value>,<easing> keys.
+    o << "C" << g.camera.base[0] << "," << g.camera.base[1] << ","
+      << g.camera.base[2] << "," << g.camera.base[3] << ";";
+    for (int ch = 0; ch < 4; ++ch) {
+        for (const Key& k : g.camera.keys[ch])
+            o << "Q" << ch << "," << k.frame << "," << k.value << "," << k.interp << ";";
+    }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -1831,6 +1892,30 @@ void load(const std::string& data) {
                 ++index;
             }
             next.actions.push_back(act);
+        }
+    }
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'C') {
+        std::vector<std::string> cp = split(t[index].substr(1), ',');
+        for (int ch = 0; ch < 4 && ch < static_cast<int>(cp.size()); ++ch)
+            next.camera.base[ch] = static_cast<float>(std::atof(cp[ch].c_str()));
+        ++index;
+        while (index < t.size() && !t[index].empty() && t[index][0] == 'Q') {
+            std::vector<std::string> kp = split(t[index].substr(1), ',');
+            if (kp.size() >= 4) {
+                int ch = std::atoi(kp[0].c_str());
+                if (ch >= 0 && ch < 4) {
+                    Key k;
+                    k.frame = std::atoi(kp[1].c_str());
+                    k.value = static_cast<float>(std::atof(kp[2].c_str()));
+                    k.interp = std::atoi(kp[3].c_str());
+                    next.camera.keys[ch].push_back(k);
+                }
+            }
+            ++index;
+        }
+        for (int ch = 0; ch < 4; ++ch) {
+            std::sort(next.camera.keys[ch].begin(), next.camera.keys[ch].end(),
+                [](const Key& a, const Key& b) { return a.frame < b.frame; });
         }
     }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
@@ -2274,6 +2359,112 @@ Java_com_mantis_animation_nativebridge_NativeEngine_applyAction(
     applyAction(index, frame);
 }
 
+// ---------------------------------------------------------------------------
+// Camera channels: x, y, zoom, rotation, keyed like layers.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_cameraMatrix(
+        JNIEnv* env, jclass, jint frame) {
+    Aff m = cameraAff(g.camera, frame);
+    jfloat vals[6] = {m.a, m.b, m.c, m.d, m.e, m.f};
+    jfloatArray arr = env->NewFloatArray(6);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 6, vals);
+    return arr;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_cameraValue(
+        JNIEnv*, jclass, jint ch, jint frame) {
+    return cameraValue(g.camera, ch, frame);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_cameraChannelHasKeys(
+        JNIEnv*, jclass, jint ch) {
+    if (ch < 0 || ch > 3) return JNI_FALSE;
+    return g.camera.keys[ch].empty() ? JNI_FALSE : JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setCameraKey(
+        JNIEnv*, jclass, jint ch, jint frame, jfloat value) {
+    if (ch < 0 || ch > 3) return;
+    std::vector<Key>& keys = g.camera.keys[ch];
+    for (Key& k : keys) {
+        if (k.frame == frame) { k.value = value; return; }
+    }
+    Key k;
+    k.frame = frame;
+    k.value = value;
+    keys.push_back(k);
+    std::sort(keys.begin(), keys.end(),
+        [](const Key& a, const Key& b) { return a.frame < b.frame; });
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setCameraBaseValue(
+        JNIEnv*, jclass, jint ch, jfloat value) {
+    if (ch >= 0 && ch < 4) g.camera.base[ch] = value;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_cameraBaseValue(
+        JNIEnv*, jclass, jint ch) {
+    return (ch >= 0 && ch < 4) ? g.camera.base[ch] : 0.0f;
+}
+
+// "channel,frame,easing" for every camera key.
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_cameraKeyString(JNIEnv* env, jclass) {
+    std::ostringstream o;
+    bool first = true;
+    for (int ch = 0; ch < 4; ++ch) {
+        for (const Key& k : g.camera.keys[ch]) {
+            if (!first) o << ";";
+            first = false;
+            o << ch << "," << k.frame << "," << k.interp;
+        }
+    }
+    return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeCameraChannelKey(
+        JNIEnv*, jclass, jint ch, jint frame) {
+    if (ch < 0 || ch > 3) return;
+    std::vector<Key>& keys = g.camera.keys[ch];
+    keys.erase(std::remove_if(keys.begin(), keys.end(),
+        [frame](const Key& k) { return k.frame == frame; }), keys.end());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeCameraKeysAt(
+        JNIEnv*, jclass, jint frame) {
+    for (int ch = 0; ch < 4; ++ch) {
+        std::vector<Key>& keys = g.camera.keys[ch];
+        keys.erase(std::remove_if(keys.begin(), keys.end(),
+            [frame](const Key& k) { return k.frame == frame; }), keys.end());
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_clearCameraKeys(JNIEnv*, jclass) {
+    for (int ch = 0; ch < 4; ++ch) g.camera.keys[ch].clear();
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setCameraKeyInterp(
+        JNIEnv*, jclass, jint ch, jint frame, jint interp) {
+    if (ch < 0 || ch > 3) return;
+    for (Key& k : g.camera.keys[ch]) {
+        if (k.frame == frame) {
+            k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
+            return;
+        }
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_deleteAction(JNIEnv*, jclass, jint index) {
     if (index >= 0 && index < static_cast<int>(g.actions.size()))
@@ -2318,7 +2509,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
     }
     ViewMap identity{static_cast<float>(w), 0.0f, 0.0f, static_cast<float>(h),
                      0.0f, 0.0f, 1.0f, w, h};
-    drawFrameLayered(tmp.data(), w, h, g.frames[index], identity, index);
+    drawFrameLayered(tmp.data(), w, h, g.frames[index],
+        applyCameraToView(identity, g.camera, index), index);
     drawVectorOverlay(tmp.data(), w, h, g.frames[index]);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
@@ -2350,7 +2542,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
         static_cast<uint32_t>(g.background));
     ViewMap identity{static_cast<float>(w), 0.0f, 0.0f, static_cast<float>(h),
                      0.0f, 0.0f, 1.0f, w, h};
-    drawFrameLayered(tmp.data(), w, h, g.frames[index], identity, index);
+    drawFrameLayered(tmp.data(), w, h, g.frames[index],
+        applyCameraToView(identity, g.camera, index), index);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
     AndroidBitmap_unlockPixels(env, bitmap);
