@@ -52,7 +52,9 @@ object VideoExporter {
         var muxerStarted = false
         var bitmap: Bitmap? = null
 
-        try {
+        // The whole body is one expression: the result is returned after the
+        // finally block has released the encoder and the muxer.
+        return try {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h)
             format.setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
