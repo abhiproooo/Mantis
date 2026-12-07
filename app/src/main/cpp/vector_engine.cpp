@@ -2450,7 +2450,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_createProject(
     g.width = width;
     g.height = height;
     g.fps = fps;
-    g.frames.push_back(Frame());
+    // Moho starts with a timeline length, not a single frame: two seconds is
+    // enough to scrub immediately and can be changed in project settings.
+    g.frames.assign(static_cast<size_t>(std::max(1, fps * 2)), Frame());
     ensureLayers();
     if (chars) env->ReleaseStringUTFChars(name, chars);
 }
@@ -2500,6 +2502,18 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addFrame(JNIEnv*, jclass) {
     // default; Clear Frame still empties one.)
     g.frames.insert(g.frames.begin() + g.current + 1, g.frames[g.current]);
     ++g.current;
+}
+
+// Sets the timeline length directly: extends by repeating the last pose (the
+// same rule as adding a frame) or trims from the end. Always keeps one frame.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setFrameCount(JNIEnv*, jclass, jint count) {
+    if (g.frames.empty()) g.frames.push_back(Frame());
+    int target = std::max(1, static_cast<int>(count));
+    while (static_cast<int>(g.frames.size()) < target) g.frames.push_back(g.frames.back());
+    if (static_cast<int>(g.frames.size()) > target) g.frames.resize(target);
+    if (g.current >= static_cast<int>(g.frames.size()))
+        g.current = static_cast<int>(g.frames.size()) - 1;
 }
 
 JNIEXPORT void JNICALL

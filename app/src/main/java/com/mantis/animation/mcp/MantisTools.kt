@@ -221,6 +221,15 @@ class MantisTools(private val context: Context) {
                     .put("currentFrame", NativeEngine.currentFrame())
             }
         },
+        Tool("frame.setCount", "Set the timeline length in frames.",
+            schema(mapOf("count" to prop("integer", "Number of frames")), listOf("count"))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                NativeEngine.setFrameCount(args.getInt("count").coerceIn(1, 2000))
+                JSONObject().put("frames", NativeEngine.frameCount())
+                    .put("currentFrame", NativeEngine.currentFrame())
+            }
+        },
         Tool("frame.duplicate", "Duplicate the current frame.", schema(emptyMap())) {
             onUi {
                 NativeEngine.pushUndo()

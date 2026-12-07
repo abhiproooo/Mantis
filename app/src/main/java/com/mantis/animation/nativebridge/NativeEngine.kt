@@ -18,6 +18,8 @@ object NativeEngine {
     external fun selectFrame(index: Int)
     external fun addFrame()
     external fun duplicateFrame()
+    /** Sets the timeline length; grows by repeating the last pose or trims. */
+    external fun setFrameCount(count: Int)
     external fun deleteFrame()
     external fun clearFrames()
     external fun addFrameWithDuration(durationMs: Long)

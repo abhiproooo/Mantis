@@ -1351,7 +1351,7 @@ class EditorActivity : Activity() {
                     4 -> canvas.fitView()
                     5 -> duplicateFrame()
                     6 -> deleteFrame()
-                    7 -> toast("Canvas ${canvas.aspect}, $fps FPS")
+                    7 -> showProjectSettings()
                     8 -> pickCharacterFolder()
                     9 -> showActionsDialog()
                 }
@@ -2297,6 +2297,20 @@ class EditorActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 8), Ui.dp(this@EditorActivity, 14))
             })
+            val type = when {
+                (info.getOrNull(10) ?: "0") == "1" -> "S"
+                (info.getOrNull(11)?.toIntOrNull() ?: 0) > 0 -> "B"
+                layerHasChildren(i) -> "G"
+                else -> "V"
+            }
+            row.addView(TextView(this).apply {
+                text = type
+                textSize = 8f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#FFB0BEC5"))
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 11), ViewGroup.LayoutParams.MATCH_PARENT)
+            })
             row.addView(TextView(this).apply {
                 val depth = layerDepth(i)
                 val isSwitchLayer = (info.getOrNull(10) ?: "0") == "1"
@@ -2341,6 +2355,7 @@ class EditorActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 28), Ui.dp(this@EditorActivity, 28))
                 onClick = { NativeEngine.pushUndo(); NativeEngine.addLayer(); renderLayers() }
+                setOnLongClickListener { showAddLayerMenu(); true }
             })
             addView(IconButton(this@EditorActivity).apply {
                 icon = IconButton.Icon.MORE
@@ -2453,6 +2468,48 @@ class EditorActivity : Activity() {
                 if (ids[which] >= 0 && NativeEngine.actionBoneKeyCount(ids[which], layer, bone) == 0)
                     toast("This action has no angle keys for the bone")
             }.show()
+    }
+
+    /**
+     * Project settings: name and timeline length. The length is a first-class
+     * value, like Moho's, so a workflow can lay out a timeline before drawing.
+     */
+    private fun showProjectSettings() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), 0)
+        }
+        val name = EditText(this).apply {
+            hint = "Project name"
+            setText(NativeEngine.projectName())
+        }
+        val frames = EditText(this).apply {
+            hint = "Timeline length (frames)"
+            setText("${NativeEngine.frameCount()}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        box.addView(name)
+        box.addView(frames)
+        box.addView(TextView(this).apply {
+            text = "Canvas ${NativeEngine.projectWidth()}\u00D7${NativeEngine.projectHeight()}" +
+                " \u00B7 ${NativeEngine.projectFps()} FPS"
+            textSize = 11f
+            setPadding(0, Ui.dp(this@EditorActivity, 8), 0, 0)
+        })
+        AlertDialog.Builder(this).setTitle("Project settings")
+            .setView(box)
+            .setPositiveButton("Apply") { _, _ ->
+                NativeEngine.pushUndo()
+                NativeEngine.setProjectName(name.text.toString().ifBlank { "Untitled" })
+                frames.text.toString().toIntOrNull()?.let {
+                    NativeEngine.setFrameCount(it.coerceIn(1, 2000))
+                }
+                canvas.frameIndex = NativeEngine.currentFrame()
+                canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**
@@ -2643,6 +2700,42 @@ class EditorActivity : Activity() {
                 canvas.invalidate(); renderLayers(); renderTimeline()
             }
             .show()
+    }
+
+    private fun layerHasChildren(id: Int): Boolean {
+        for (i in 0 until NativeEngine.layerCount()) {
+            val parent = NativeEngine.layerInfo(i).split("|").getOrNull(3)?.toIntOrNull() ?: -1
+            if (parent == id) return true
+        }
+        return false
+    }
+
+    /**
+     * The kinds Moho offers when creating a layer. Our layers are one struct
+     * whose behaviour comes from what you put in them (children, bones, switch
+     * flag), so this menu sets up the intended kind instead of hiding it.
+     */
+    private fun showAddLayerMenu() {
+        val items = arrayOf("Vector layer", "Group", "Switch layer", "Bone layer")
+        AlertDialog.Builder(this).setTitle("New layer").setItems(items) { _, which ->
+            NativeEngine.pushUndo()
+            val id = NativeEngine.addLayer()
+            when (which) {
+                1 -> NativeEngine.renameLayer(id, "Group ${id + 1}")
+                2 -> {
+                    NativeEngine.renameLayer(id, "Switch ${id + 1}")
+                    NativeEngine.setSwitchLayer(id, true)
+                }
+                3 -> {
+                    NativeEngine.renameLayer(id, "Bone ${id + 1}")
+                    // A bone layer is useful only with bones, so go straight to
+                    // the Add Bone tool.
+                    selectTool(CanvasView.Tool.BONE_ADD)
+                }
+                else -> NativeEngine.renameLayer(id, "Layer ${id + 1}")
+            }
+            canvas.invalidate(); renderLayers(); renderTimeline()
+        }.show()
     }
 
     /** Nesting depth from parent links, for indenting the Layers dock. */
