@@ -417,6 +417,49 @@ int fadeColor(int color, float opacity) {
 }
 
 // Adds a path to the frame and tags it with the active layer.
+
+// Forward declarations: the project parser is defined further down.
+std::string serialize();
+void load(const std::string& data);
+
+// ---------------------------------------------------------------------------
+// Undo history. Each entry is a serialized document, which is far smaller than
+// keeping whole object graphs alive and restores artwork, layers and keys in
+// one step. One entry is pushed per gesture or discrete action.
+// ---------------------------------------------------------------------------
+
+std::vector<std::string> undoStack;
+std::vector<std::string> redoStack;
+const size_t kUndoLimit = 30;
+
+void pushUndo() {
+    undoStack.push_back(serialize());
+    if (undoStack.size() > kUndoLimit) undoStack.erase(undoStack.begin());
+    redoStack.clear();
+}
+
+void undoStep() {
+    if (undoStack.empty()) return;
+    int cur = g.current;
+    redoStack.push_back(serialize());
+    std::string data = undoStack.back();
+    undoStack.pop_back();
+    load(data);
+    g.current = std::max(0, std::min(cur, static_cast<int>(g.frames.size()) - 1));
+    g.selected = -1;
+}
+
+void redoStep() {
+    if (redoStack.empty()) return;
+    int cur = g.current;
+    undoStack.push_back(serialize());
+    std::string data = redoStack.back();
+    redoStack.pop_back();
+    load(data);
+    g.current = std::max(0, std::min(cur, static_cast<int>(g.frames.size()) - 1));
+    g.selected = -1;
+}
+
 int addPath(Frame& f, Path p) {
     ensureLayers();
     p.layerId = g.activeLayer;
@@ -1666,10 +1709,20 @@ Java_com_mantis_animation_nativebridge_NativeEngine_fill(JNIEnv*, jclass, jint c
     f.shapes.insert(f.shapes.begin(), s);
 }
 
+// Called by the UI before a gesture or action that changes the document.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_pushUndo(JNIEnv*, jclass) {
+    pushUndo();
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_undo(JNIEnv*, jclass) {
-    Frame& f = currentFrame();
-    if (!f.shapes.empty()) f.shapes.pop_back();
+    undoStep();
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_redo(JNIEnv*, jclass) {
+    redoStep();
 }
 
 JNIEXPORT void JNICALL

@@ -29,6 +29,9 @@ object NativeEngine {
     external fun addText(text: String, x: Float, y: Float, size: Float, color: Int)
     external fun fill(color: Int)
     external fun undo()
+    external fun redo()
+    /** Snapshots the document before a gesture or action; pairs with undo(). */
+    external fun pushUndo()
     external fun clear()
     external fun setRuler(enabled: Boolean)
 

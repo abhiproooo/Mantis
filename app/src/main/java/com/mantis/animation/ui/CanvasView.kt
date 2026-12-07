@@ -848,6 +848,9 @@ class CanvasView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 start = Pt(x, y); last = start
+                // One undo step per gesture: snapshot before the tool changes
+                // anything. Select Points only selects, so it is skipped.
+                if (tool != Tool.SELECT_POINT) NativeEngine.pushUndo()
                 // Grab a Bezier handle of the selected point before the tool
                 // gets the event, so handles can always be manipulated.
                 if (tool in vectorTools && showHandles) {
@@ -865,6 +868,7 @@ class CanvasView @JvmOverloads constructor(
                                 else -> -1
                             }
                             if (handleDragWhich >= 0) {
+                                if (tool == Tool.SELECT_POINT) NativeEngine.pushUndo()
                                 handleDragPath = hp
                                 handleDragAnchor = ha
                                 handleAnchorPos = Pt(ax, ay)

@@ -205,10 +205,10 @@ class EditorActivity : Activity() {
             setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 6), 0, 0)
             gravity = Gravity.CENTER_VERTICAL
         }
-        actions.addView(icon(IconButton.Icon.UNDO) { canvas.undo() })
-        actions.addView(icon(IconButton.Icon.REDO) { toast("Redo is not implemented yet") })
+        actions.addView(icon(IconButton.Icon.UNDO) { undo() })
+        actions.addView(icon(IconButton.Icon.REDO) { redo() })
         actions.addView(icon(IconButton.Icon.COPY) { canvas.copySelected(); toast("Copied") })
-        actions.addView(icon(IconButton.Icon.PASTE) { canvas.pasteSelected() })
+        actions.addView(icon(IconButton.Icon.PASTE) { NativeEngine.pushUndo(); canvas.pasteSelected() })
         actions.addView(icon(IconButton.Icon.IMAGE) { toast("Media import arrives in a later phase") })
         actions.addView(icon(IconButton.Icon.SELECT) { selectTool(CanvasView.Tool.LASSO) })
         // These lived in the old side palette; keep them reachable now that
@@ -517,9 +517,9 @@ class EditorActivity : Activity() {
             }
             CanvasView.Tool.LASSO -> {
                 add("Select") { toast("Tap a shape to select, drag to move") }
-                add("Move right") { canvas.moveSelected(0.02f, 0f) }
-                add("Move left") { canvas.moveSelected(-0.02f, 0f) }
-                add("Delete") { canvas.deleteSelected() }
+                add("Move right") { NativeEngine.pushUndo(); canvas.moveSelected(0.02f, 0f) }
+                add("Move left") { NativeEngine.pushUndo(); canvas.moveSelected(-0.02f, 0f) }
+                add("Delete") { NativeEngine.pushUndo(); canvas.deleteSelected() }
             }
             CanvasView.Tool.FILL -> {
                 add("Color") { colorDialog() }
@@ -544,7 +544,7 @@ class EditorActivity : Activity() {
                 add("Line width") { seekDialog("Line width", 1, 100, canvas.strokeWidth.toInt()) { canvas.setStrokeWidthValue(it.toFloat()) } }
                 add("Fill on/off") { canvas.setFillEnabled(!canvas.autoFill) }
                 add("Outline on/off") { canvas.setStrokeEnabled(!canvas.autoOutline) }
-                add("Apply style") { canvas.applySelectedStyle(canvas.autoFill, canvas.autoOutline) }
+                add("Apply style") { NativeEngine.pushUndo(); canvas.applySelectedStyle(canvas.autoFill, canvas.autoOutline) }
                 add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
             }
             CanvasView.Tool.FREEHAND, CanvasView.Tool.BLOB_BRUSH -> {
@@ -570,24 +570,24 @@ class EditorActivity : Activity() {
                 add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
                 add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate() }
                 add("Connect") { canvas.selectConnectedPoints() }
-                add("Scale up") { NativeEngine.vectorScaleSelected(1.1f); canvas.invalidate() }
-                add("Scale down") { NativeEngine.vectorScaleSelected(0.9f); canvas.invalidate() }
-                add("Rotate") { NativeEngine.vectorRotateSelected(15f); canvas.invalidate() }
-                add("Width") { seekDialog("Point width", 1, 100, canvas.strokeWidth.toInt()) { canvas.applySelectedPointWidth(it / 1000f) } }
-                add("Color") { colorDialog { canvas.applySelectedPointColor(it) } }
-                add("Hide") { canvas.hideSelectedPoints() }
-                add("Show all") { canvas.showAllPoints() }
-                add("Delete") { canvas.deleteSelectedPoints() }
-                add("Split") { canvas.splitSelectedSegment() }
-                add("Round") { seekDialog("Round radius", 1, 50, 8) { canvas.roundSelectedCorners(it / 1000f) } }
-                add("Merge") { canvas.mergeSelectedPaths() }
+                add("Scale up") { NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(1.1f); canvas.invalidate() }
+                add("Scale down") { NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(0.9f); canvas.invalidate() }
+                add("Rotate") { NativeEngine.pushUndo(); NativeEngine.vectorRotateSelected(15f); canvas.invalidate() }
+                add("Width") { NativeEngine.pushUndo(); seekDialog("Point width", 1, 100, canvas.strokeWidth.toInt()) { canvas.applySelectedPointWidth(it / 1000f) } }
+                add("Color") { NativeEngine.pushUndo(); colorDialog { canvas.applySelectedPointColor(it) } }
+                add("Hide") { NativeEngine.pushUndo(); canvas.hideSelectedPoints() }
+                add("Show all") { NativeEngine.pushUndo(); canvas.showAllPoints() }
+                add("Delete") { NativeEngine.pushUndo(); canvas.deleteSelectedPoints() }
+                add("Split") { NativeEngine.pushUndo(); canvas.splitSelectedSegment() }
+                add("Round") { NativeEngine.pushUndo(); seekDialog("Round radius", 1, 50, 8) { canvas.roundSelectedCorners(it / 1000f) } }
+                add("Merge") { NativeEngine.pushUndo(); canvas.mergeSelectedPaths() }
                 add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate() }
             }
             CanvasView.Tool.CURVATURE -> {
                 add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate() }
-                add("Peak") { applyCurvature(0) }
-                add("Smooth") { applyCurvature(1) }
-                add("Correct") { applyCurvature(1) }
+                add("Peak") { NativeEngine.pushUndo(); applyCurvature(0) }
+                add("Smooth") { NativeEngine.pushUndo(); applyCurvature(1) }
+                add("Correct") { NativeEngine.pushUndo(); applyCurvature(1) }
                 add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate() }
             }
             CanvasView.Tool.ERASE_EDGE -> {
@@ -1297,12 +1297,14 @@ class EditorActivity : Activity() {
     }
 
     private fun addFrame() {
+        NativeEngine.pushUndo()
         NativeEngine.addFrame()
         canvas.frameIndex = NativeEngine.currentFrame()
         canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
     }
 
     private fun duplicateFrame() {
+        NativeEngine.pushUndo()
         NativeEngine.duplicateFrame()
         canvas.frameIndex = NativeEngine.currentFrame()
         canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
@@ -1313,6 +1315,7 @@ class EditorActivity : Activity() {
             toast("Keep at least one frame")
             return
         }
+        NativeEngine.pushUndo()
         NativeEngine.deleteFrame()
         val count = NativeEngine.frameCount().coerceAtLeast(1)
         canvas.frameIndex = NativeEngine.currentFrame().coerceIn(0, count - 1)
@@ -1487,6 +1490,7 @@ class EditorActivity : Activity() {
         )
         AlertDialog.Builder(this).setTitle("$label \u00B7 frame $frame")
             .setItems(items) { _, which ->
+                if (which != 1) NativeEngine.pushUndo()
                 when (which) {
                     0 -> NativeEngine.removeLayerChannelKey(layer, channel, frame)
                     1 -> moveKeysDialog(layer, frame, channel)
@@ -1514,6 +1518,7 @@ class EditorActivity : Activity() {
                 val to = input.text.toString().toIntOrNull()?.coerceAtLeast(0)
                     ?: return@setPositiveButton
                 if (to == from) return@setPositiveButton
+                NativeEngine.pushUndo()
                 // Snapshot first: the string is the only key list we get.
                 val moves = ArrayList<Triple<Int, Float, Int>>()
                 for (token in NativeEngine.layerKeyString(layer).split(";")) {
@@ -1545,6 +1550,7 @@ class EditorActivity : Activity() {
             .setView(input)
             .setPositiveButton("Add") { _, _ ->
                 val n = input.text.toString().toIntOrNull()?.coerceIn(1, 240) ?: 12
+                NativeEngine.pushUndo()
                 repeat(n) { NativeEngine.addFrame() }
                 canvas.frameIndex = NativeEngine.currentFrame()
                 canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
@@ -1555,6 +1561,7 @@ class EditorActivity : Activity() {
 
     /** Adds transform keys for the active layer at the playhead. */
     private fun keyActiveLayer() {
+        NativeEngine.pushUndo()
         val layer = NativeEngine.activeLayer()
         val frame = canvas.frameIndex
         for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY, NativeEngine.CH_SCALE,
@@ -1568,6 +1575,7 @@ class EditorActivity : Activity() {
     }
 
     private fun clearKeysAtPlayhead() {
+        NativeEngine.pushUndo()
         NativeEngine.removeLayerKeysAt(NativeEngine.activeLayer(), canvas.frameIndex)
         renderTimeline(); renderTracks(); canvas.invalidate()
         toast("Keys removed at frame ${canvas.frameIndex}")
@@ -1579,6 +1587,7 @@ class EditorActivity : Activity() {
      * animated, otherwise change the layer's rest value.
      */
     private fun setLayerOpacity(layer: Int, value: Float) {
+        NativeEngine.pushUndo()
         NativeEngine.setLayerOpacity(layer, value)
         if (canvas.autoKey || NativeEngine.layerChannelHasKeys(layer, NativeEngine.CH_OPACITY))
             NativeEngine.setLayerChannelKey(layer, NativeEngine.CH_OPACITY,
@@ -1586,6 +1595,7 @@ class EditorActivity : Activity() {
     }
 
     private fun setLayerVisible(layer: Int, visible: Boolean) {
+        NativeEngine.pushUndo()
         NativeEngine.setLayerVisible(layer, visible)
         if (canvas.autoKey || NativeEngine.layerChannelHasKeys(layer, NativeEngine.CH_VISIBLE))
             NativeEngine.setLayerChannelKey(layer, NativeEngine.CH_VISIBLE,
@@ -1598,6 +1608,7 @@ class EditorActivity : Activity() {
             "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
         )
         AlertDialog.Builder(this).setTitle("Frame $frame").setItems(items) { _, which ->
+            if (which != 3) NativeEngine.pushUndo()
             when (which) {
                 0 -> {
                     for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY,
@@ -1761,7 +1772,7 @@ class EditorActivity : Activity() {
                 compact = true
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 28), Ui.dp(this@EditorActivity, 28))
-                onClick = { NativeEngine.addLayer(); renderLayers() }
+                onClick = { NativeEngine.pushUndo(); NativeEngine.addLayer(); renderLayers() }
             })
             addView(IconButton(this@EditorActivity).apply {
                 icon = IconButton.Icon.MORE
@@ -1820,11 +1831,11 @@ class EditorActivity : Activity() {
                     setLayerOpacity(index, it / 100f)
                     canvas.invalidate(); renderLayers()
                 }
-                3 -> NativeEngine.moveLayer(index, 1)
-                4 -> NativeEngine.moveLayer(index, -1)
+                3 -> { NativeEngine.pushUndo(); NativeEngine.moveLayer(index, 1) }
+                4 -> { NativeEngine.pushUndo(); NativeEngine.moveLayer(index, -1) }
                 5 -> showParentPicker(index)
                 6 -> showMaskDialog(index)
-                7 -> NativeEngine.deleteLayer(index)
+                7 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
@@ -1852,6 +1863,7 @@ class EditorActivity : Activity() {
             "Group base alpha: $baseName"
         )
         AlertDialog.Builder(this).setTitle("Masking \u00B7 $name").setItems(items) { _, which ->
+            NativeEngine.pushUndo()
             when (which) {
                 0 -> NativeEngine.setLayerMask(index, (mode + 1) % 3)
                 1 -> NativeEngine.setLayerMaskOptions(index, !invisible, expand)
@@ -1880,6 +1892,7 @@ class EditorActivity : Activity() {
         }
         AlertDialog.Builder(this).setTitle("Parent layer")
             .setItems(names.toTypedArray()) { _, which ->
+                NativeEngine.pushUndo()
                 NativeEngine.setLayerParent(index, ids[which])
                 canvas.invalidate(); renderLayers(); renderTimeline()
             }
@@ -1903,11 +1916,32 @@ class EditorActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Rename layer")
             .setView(edit)
             .setPositiveButton("OK") { _, _ ->
+                NativeEngine.pushUndo()
                 NativeEngine.renameLayer(index, edit.text.toString())
                 renderLayers()
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /** Undo/redo restore the whole document, so every view has to refresh. */
+    private fun undo() {
+        NativeEngine.undo()
+        afterHistory()
+    }
+
+    private fun redo() {
+        NativeEngine.redo()
+        afterHistory()
+    }
+
+    private fun afterHistory() {
+        canvas.frameIndex = NativeEngine.currentFrame()
+        // Path ids may have shifted with the restored document, so drop any
+        // selection that points into the old state.
+        NativeEngine.vectorClearSelection()
+        canvas.invalidate()
+        renderLayers(); renderTimeline(); renderTracks(); updateTime()
     }
 
     private fun updateTime() {
