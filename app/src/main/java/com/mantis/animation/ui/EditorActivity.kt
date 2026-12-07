@@ -2028,6 +2028,9 @@ class EditorActivity : Activity() {
         }
         val masking = "Masking\u2026 (as mask: $maskRole, group: $groupRole)"
         val isSwitch = (info.getOrNull(10) ?: "0") == "1"
+        val flips = (info.getOrNull(12) ?: "0,0").split(",")
+        val flipH = flips.getOrNull(0) == "1"
+        val flipV = flips.getOrNull(1) == "1"
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -2041,6 +2044,8 @@ class EditorActivity : Activity() {
             "Parent to…",
             masking,
             if (isSwitch) "Switch layer: on (shape: $activeShape)" else "Switch layer: off",
+            if (flipH) "Flip horizontal: on" else "Flip horizontal: off",
+            if (flipV) "Flip vertical: on" else "Flip vertical: off",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -2056,7 +2061,9 @@ class EditorActivity : Activity() {
                 5 -> showParentPicker(index)
                 6 -> showMaskDialog(index)
                 7 -> toggleSwitchLayer(index, !isSwitch)
-                8 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                8 -> { NativeEngine.pushUndo(); NativeEngine.setLayerFlip(index, !flipH, flipV) }
+                9 -> { NativeEngine.pushUndo(); NativeEngine.setLayerFlip(index, flipH, !flipV) }
+                10 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()

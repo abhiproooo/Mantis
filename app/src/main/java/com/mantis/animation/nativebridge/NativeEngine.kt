@@ -174,6 +174,8 @@ object NativeEngine {
     external fun setLayerColor(id: Int, color: Int)
     /** Parent layer for transform inheritance; -1 detaches. */
     external fun setLayerParent(id: Int, parent: Int)
+    /** Mirrors a layer around its origin, like Moho's Flip Layer. */
+    external fun setLayerFlip(id: Int, flipH: Boolean, flipV: Boolean)
     /** World matrix [a,b,c,d,e,f] of the layer at a frame, parents composed. */
     external fun layerWorldMatrix(id: Int, frame: Int): FloatArray
 

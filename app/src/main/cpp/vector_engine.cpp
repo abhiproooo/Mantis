@@ -125,6 +125,9 @@ struct Layer {
     // Skeleton. A layer with bones deforms its own artwork and every
     // descendant's, like a Moho bone layer.
     std::vector<Bone> bones;
+    // Mirrors around the layer origin, like Moho's Flip Layer.
+    bool flipH = false;
+    bool flipV = false;
 };
 
 struct Frame {
@@ -751,6 +754,8 @@ struct Aff {
     V2 applyVector(V2 v) const { return V2{a * v.x + c * v.y, b * v.x + d * v.y}; }
 };
 
+Aff affCompose(const Aff& p, const Aff& q);
+
 Aff layerLocalAff(const Layer& l, int frame) {
     float k = layerChannel(l, CH_SCALE, frame);
     float rot = layerChannel(l, CH_ROT, frame);
@@ -760,11 +765,16 @@ Aff layerLocalAff(const Layer& l, int frame) {
     float tx = layerChannel(l, CH_TX, frame);
     float ty = layerChannel(l, CH_TY, frame);
     float c = std::cos(rot), s = std::sin(rot);
-    Aff m;
-    m.a = c * k;
-    m.b = s * k;
-    m.c = (shear * c - s) * k;
-    m.d = (shear * s + c) * k;
+    Aff sh;                       // shear along x by y
+    sh.c = shear;
+    Aff rs;                       // rotate then scale
+    rs.a = c * k; rs.b = s * k;
+    rs.c = -s * k; rs.d = c * k;
+    Aff fl;                       // mirror around the origin
+    fl.a = l.flipH ? -1.0f : 1.0f;
+    fl.d = l.flipV ? -1.0f : 1.0f;
+    Aff linear = affCompose(fl, affCompose(rs, sh));
+    Aff m = linear;
     m.e = ox + tx - (m.a * ox + m.c * oy);
     m.f = oy + ty - (m.b * ox + m.d * oy);
     return m;
@@ -1426,6 +1436,8 @@ std::string serialize() {
           << (l.maskExpand ? 1 : 0) << "," << l.maskBase;
         if (l.isSwitch || l.switchBase != 0)
             o << "|W" << (l.isSwitch ? 1 : 0) << "," << l.switchBase;
+        if (l.flipH || l.flipV)
+            o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
         for (size_t bi = 0; bi < l.bones.size(); ++bi) {
             const Bone& b = l.bones[bi];
             o << "|N" << sanitize(b.name) << "," << b.parent
@@ -1493,6 +1505,12 @@ void load(const std::string& data) {
             }
             for (size_t pi = 6 + CH_COUNT; pi < parts.size(); ++pi) {
                 const std::string& kv = parts[pi];
+                if (kv.size() > 1 && kv[0] == 'X') {
+                    std::vector<std::string> xp = split(kv.substr(1), ',');
+                    if (xp.size() > 0) l.flipH = std::atoi(xp[0].c_str()) != 0;
+                    if (xp.size() > 1) l.flipV = std::atoi(xp[1].c_str()) != 0;
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'N') {
                     std::vector<std::string> np = split(kv.substr(1), ',');
                     Bone b;
@@ -3717,6 +3735,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneKeysAt(
         keys.erase(std::remove_if(keys.begin(), keys.end(),
             [frame](const Key& k) { return k.frame == frame; }), keys.end());
     }
+}
+
+// Mirror a layer around its origin, like Moho's Flip Layer.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFlip(
+        JNIEnv*, jclass, jint id, jboolean flipH, jboolean flipV) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].flipH = flipH != JNI_FALSE;
+    g.layers[id].flipV = flipV != JNI_FALSE;
 }
 
 // Makes a layer a switch: its children become alternatives and the switch
