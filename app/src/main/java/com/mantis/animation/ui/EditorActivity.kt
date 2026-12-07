@@ -492,6 +492,15 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.TRANSLATE_Z -> selectTool(CanvasView.Tool.LAYER_Z)
             ToolsPanel.Action.ADD_BONE -> selectTool(CanvasView.Tool.BONE_ADD)
             ToolsPanel.Action.ROTATE_BONE -> selectTool(CanvasView.Tool.BONE_ROTATE)
+            ToolsPanel.Action.SELECT_BONE -> pickBone(NativeEngine.activeLayer())
+            ToolsPanel.Action.BONE_STRENGTH -> boneStrengthDialog()
+            ToolsPanel.Action.SMART_BONE -> boneSmartActionDialog()
+            ToolsPanel.Action.DELETE_BONE -> deleteSelectedBone()
+            ToolsPanel.Action.CLEAR_BONE_KEYS -> clearSelectedBoneKeys()
+            ToolsPanel.Action.DESELECT_BONE -> {
+                NativeEngine.selectBone(NativeEngine.activeLayer(), -1)
+                canvas.invalidate()
+            }
             ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
         }
     }
@@ -604,39 +613,12 @@ class EditorActivity : Activity() {
                 add("Radius") { seekDialog("Erase radius", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
             }
             CanvasView.Tool.BONE_ADD, CanvasView.Tool.BONE_ROTATE -> {
-                val layer = NativeEngine.activeLayer()
-                val bone = NativeEngine.selectedBone()
-                add("Select bone\u2026") { pickBone(layer) }
-                if (bone >= 0) {
-                    add("Deselect bone (next bone is a root)") {
-                        NativeEngine.selectBone(layer, -1)
-                        canvas.invalidate()
-                    }
-                    val strength = NativeEngine.boneInfo(layer, bone).split("|")
-                        .getOrNull(2)?.toFloatOrNull() ?: 0.2f
-                    add("Influence ${(strength * 100).toInt()}") {
-                        seekDialog("Bone influence", 1, 100, (strength * 100).toInt()) {
-                            NativeEngine.pushUndo()
-                            NativeEngine.setBoneStrength(layer, bone, it / 100f)
-                            canvas.invalidate()
-                        }
-                    }
-                    val smart = NativeEngine.boneInfo(layer, bone).split("|")
-                        .getOrNull(3)?.toIntOrNull() ?: -1
-                    val smartName = if (smart >= 0)
-                        NativeEngine.actionInfo(smart).split("|").getOrNull(0) ?: "Action"
-                    else "off"
-                    add("Smart bone action: $smartName\u2026") { pickSmartAction(layer, bone) }
-                    add("Delete bone") {
-                        NativeEngine.pushUndo()
-                        NativeEngine.deleteBone(layer, bone)
-                        canvas.invalidate(); renderLayers()
-                    }
-                    add("Clear bone keys at frame") {
-                        NativeEngine.pushUndo()
-                        NativeEngine.removeBoneKeysAt(layer, bone, canvas.frameIndex)
-                        canvas.invalidate()
-                    }
+                add("Select bone\u2026") { pickBone(NativeEngine.activeLayer()) }
+                if (NativeEngine.selectedBone() >= 0) {
+                    add("Influence\u2026") { boneStrengthDialog() }
+                    add("Smart bone action\u2026") { boneSmartActionDialog() }
+                    add("Delete bone") { deleteSelectedBone() }
+                    add("Clear bone keys at frame") { clearSelectedBoneKeys() }
                 }
             }
             CanvasView.Tool.PAINT_BUCKET -> {
@@ -2173,6 +2155,43 @@ class EditorActivity : Activity() {
                 if (ids[which] >= 0 && NativeEngine.actionBoneKeyCount(ids[which], layer, bone) == 0)
                     toast("This action has no angle keys for the bone")
             }.show()
+    }
+
+    private fun boneStrengthDialog() {
+        val layer = NativeEngine.activeLayer()
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0) { toast("Select a bone first"); return }
+        val strength = NativeEngine.boneInfo(layer, bone).split("|")
+            .getOrNull(2)?.toFloatOrNull() ?: 0.2f
+        seekDialog("Bone influence", 1, 100, (strength * 100).toInt()) {
+            NativeEngine.pushUndo()
+            NativeEngine.setBoneStrength(layer, bone, it / 100f)
+            canvas.invalidate()
+        }
+    }
+
+    private fun boneSmartActionDialog() {
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0) { toast("Select a bone first"); return }
+        pickSmartAction(NativeEngine.activeLayer(), bone)
+    }
+
+    private fun deleteSelectedBone() {
+        val layer = NativeEngine.activeLayer()
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0) { toast("Select a bone first"); return }
+        NativeEngine.pushUndo()
+        NativeEngine.deleteBone(layer, bone)
+        canvas.invalidate(); renderLayers()
+    }
+
+    private fun clearSelectedBoneKeys() {
+        val layer = NativeEngine.activeLayer()
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0) { toast("Select a bone first"); return }
+        NativeEngine.pushUndo()
+        NativeEngine.removeBoneKeysAt(layer, bone, canvas.frameIndex)
+        canvas.invalidate()
     }
 
     private fun pickBone(layer: Int) {

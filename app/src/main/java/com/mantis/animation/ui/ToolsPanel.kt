@@ -21,13 +21,14 @@ class ToolsPanel @JvmOverloads constructor(
     context: Context
 ) : LinearLayout(context) {
 
-    enum class Page { DRAW, LAYER }
+    enum class Page { DRAW, LAYER, BONE }
 
     enum class Action {
         SHAPES,
         TRANSFORM_LAYER, SET_ORIGIN, ROTATE_LAYER, SHEAR_LAYER, TRANSLATE_Z,
-        ADD_BONE, ROTATE_BONE, FOLLOW_CURVE,
-        TEXT, EYEDROPPER
+        FOLLOW_CURVE, TEXT, EYEDROPPER,
+        ADD_BONE, ROTATE_BONE, SELECT_BONE, BONE_STRENGTH, SMART_BONE,
+        DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE
     }
 
     sealed class Item {
@@ -46,6 +47,7 @@ class ToolsPanel @JvmOverloads constructor(
     private val optionsRow: LinearLayout
     private val drawTab: TextView
     private val layerTab: TextView
+    private val boneTab: TextView
     private val chevron: TextView
     private var page = Page.DRAW
     private var collapsed = false
@@ -65,14 +67,23 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION)
     )
 
+    private val boneItems = listOf(
+        Item.ActionItem(Action.ADD_BONE, IconButton.Icon.BONE),
+        Item.ActionItem(Action.ROTATE_BONE, IconButton.Icon.BONE_ROTATE),
+        Item.ActionItem(Action.SELECT_BONE, IconButton.Icon.POINT_SELECT),
+        Item.ActionItem(Action.BONE_STRENGTH, IconButton.Icon.MAGNET),
+        Item.ActionItem(Action.SMART_BONE, IconButton.Icon.CURVE),
+        Item.ActionItem(Action.DELETE_BONE, IconButton.Icon.DELETE),
+        Item.ActionItem(Action.CLEAR_BONE_KEYS, IconButton.Icon.DIAMOND),
+        Item.ActionItem(Action.DESELECT_BONE, IconButton.Icon.CLOSE)
+    )
+
     private val layerItems = listOf(
         Item.ActionItem(Action.TRANSFORM_LAYER, IconButton.Icon.TRANSFORM),
         Item.ActionItem(Action.SET_ORIGIN, IconButton.Icon.PLUS_CIRCLE),
         Item.ActionItem(Action.ROTATE_LAYER, IconButton.Icon.REDO),
         Item.ActionItem(Action.SHEAR_LAYER, IconButton.Icon.PERSPECTIVE_POINTS),
         Item.ActionItem(Action.TRANSLATE_Z, IconButton.Icon.Z_AXIS),
-        Item.ActionItem(Action.ADD_BONE, IconButton.Icon.BONE),
-        Item.ActionItem(Action.ROTATE_BONE, IconButton.Icon.BONE_ROTATE),
         Item.ActionItem(Action.FOLLOW_CURVE, IconButton.Icon.CURVE),
         Item.ActionItem(Action.TEXT, IconButton.Icon.TEXT),
         Item.ActionItem(Action.EYEDROPPER, IconButton.Icon.EYEDROPPER)
@@ -119,8 +130,10 @@ class ToolsPanel @JvmOverloads constructor(
         }
         drawTab = tab("Draw") { page = Page.DRAW; updatePage() }
         layerTab = tab("Layer") { page = Page.LAYER; updatePage() }
+        boneTab = tab("Bone") { page = Page.BONE; updatePage() }
         tabRow.addView(drawTab, LayoutParams(0, dp(24), 1f))
         tabRow.addView(layerTab, LayoutParams(0, dp(24), 1f))
+        tabRow.addView(boneTab, LayoutParams(0, dp(24), 1f))
         addView(tabRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(24)))
 
         bodyColumn = LinearLayout(context).apply {
@@ -152,8 +165,14 @@ class ToolsPanel @JvmOverloads constructor(
             if (page == Page.DRAW) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
         layerTab.setBackgroundColor(
             if (page == Page.LAYER) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+        boneTab.setBackgroundColor(
+            if (page == Page.BONE) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
         bodyColumn.removeAllViews()
-        grid(if (page == Page.DRAW) drawItems else layerItems)
+        grid(when (page) {
+            Page.DRAW -> drawItems
+            Page.LAYER -> layerItems
+            Page.BONE -> boneItems
+        })
         styleSlot.removeAllViews()
         if (page == Page.DRAW && styleBar != null && !collapsed) styleSlot.addView(styleBar)
         styleSlot.visibility = if (page == Page.DRAW && !collapsed) View.VISIBLE else View.GONE
