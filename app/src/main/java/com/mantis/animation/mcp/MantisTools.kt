@@ -317,6 +317,83 @@ class MantisTools(private val context: Context) {
                     .put("shape", layerName(children[index]))
             }
         },
+        Tool("vector.importSvg", "Import SVG artwork into a layer; new paths are appended.",
+            schema(mapOf(
+                "svg" to prop("string", "SVG document text"),
+                "layer" to prop("integer", "Layer id, default the active layer")
+            ), listOf("svg"))) { args ->
+            onUi {
+                val layer = if (args.has("layer")) requireLayer(args) else NativeEngine.activeLayer()
+                NativeEngine.selectLayer(layer)
+                val before = NativeEngine.vectorPathCount()
+                NativeEngine.pushUndo()
+                val imported = NativeEngine.vectorImportSvg(args.getString("svg"))
+                JSONObject().put("layer", layer).put("imported", imported)
+                    .put("firstPath", before)
+                    .put("paths", NativeEngine.vectorPathCount() - before)
+            }
+        },
+        Tool("layer.origin", "Move a layer's pivot (origin) in layer coordinates.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "x" to prop("number", "Origin x"),
+                "y" to prop("number", "Origin y")
+            ), listOf("layer", "x", "y"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                NativeEngine.pushUndo()
+                NativeEngine.setLayerBaseValue(id, NativeEngine.CH_ORIGIN_X,
+                    args.getDouble("x").toFloat())
+                NativeEngine.setLayerBaseValue(id, NativeEngine.CH_ORIGIN_Y,
+                    args.getDouble("y").toFloat())
+                layerJson(id)
+            }
+        },
+        Tool("bone.add", "Add a bone from head to tail in layer space; parent nests it.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "x0" to prop("number", "Head x"),
+                "y0" to prop("number", "Head y"),
+                "x1" to prop("number", "Tail x"),
+                "y1" to prop("number", "Tail y"),
+                "parent" to prop("integer", "Parent bone index, -1 for root")
+            ), listOf("layer", "x0", "y0", "x1", "y1"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                NativeEngine.pushUndo()
+                val bone = NativeEngine.addBone(id,
+                    args.getDouble("x0").toFloat(), args.getDouble("y0").toFloat(),
+                    args.getDouble("x1").toFloat(), args.getDouble("y1").toFloat(),
+                    args.optInt("parent", -1))
+                JSONObject().put("layer", id).put("bone", bone)
+            }
+        },
+        Tool("bone.delete", "Delete a bone; its children inherit its parent.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index")
+            ), listOf("layer", "bone"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                NativeEngine.pushUndo()
+                NativeEngine.deleteBone(id, args.getInt("bone"))
+                JSONObject().put("layer", id).put("bones", NativeEngine.boneCount(id))
+            }
+        },
+        Tool("bone.influence", "Set how far a bone pulls points (paper units).",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index"),
+                "strength" to prop("number", "Influence radius")
+            ), listOf("layer", "bone", "strength"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                NativeEngine.pushUndo()
+                NativeEngine.setBoneStrength(id, args.getInt("bone"),
+                    args.getDouble("strength").toFloat())
+                JSONObject().put("layer", id).put("bone", args.getInt("bone"))
+            }
+        },
         Tool("project.save", "Save the project and return the file path.",
             schema(mapOf("name" to prop("string", "Project name")))) { args ->
             onUi {
