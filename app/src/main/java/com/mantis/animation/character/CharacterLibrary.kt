@@ -44,8 +44,8 @@ object CharacterLibrary {
     fun readManifest(context: Context, tree: Uri): Pair<DocumentFile, Manifest>? {
         val root = DocumentFile.fromTreeUri(context, tree) ?: return null
         val jsonFile = root.findFile("character.json") ?: return null
-        val text = jsonFile.openInputStream(context)?.bufferedReader()?.use { it.readText() }
-            ?: return null
+        val text = context.contentResolver.openInputStream(jsonFile.uri)
+            ?.bufferedReader()?.use { it.readText() } ?: return null
         return try {
             root to parse(JSONObject(text))
         } catch (t: Throwable) {
@@ -88,8 +88,10 @@ object CharacterLibrary {
         val sources = ArrayList<PartSource>()
         val missing = ArrayList<String>()
         for (part in manifest.parts[view].orEmpty()) {
-            val svg = resolve(root, part.file)
-                ?.openInputStream(context)?.bufferedReader()?.use { it.readText() }
+            val svg = resolve(root, part.file)?.let { file ->
+                context.contentResolver.openInputStream(file.uri)
+                    ?.bufferedReader()?.use { it.readText() }
+            }
             if (svg == null) missing.add(part.file) else sources.add(PartSource(part, svg))
         }
         return sources to missing
