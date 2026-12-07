@@ -3658,6 +3658,54 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneChannelHasKeys(
     return g.layers[id].bones[bone].keys[channel].empty() ? JNI_FALSE : JNI_TRUE;
 }
 
+// "bone,channel,frame,easing" for every bone key on a layer.
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneKeyString(
+        JNIEnv* env, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return env->NewStringUTF("");
+    std::ostringstream o;
+    bool first = true;
+    const std::vector<Bone>& bones = g.layers[id].bones;
+    for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
+        for (int ch = 0; ch < 3; ++ch) {
+            for (const Key& k : bones[bi].keys[ch]) {
+                if (!first) o << ";";
+                first = false;
+                o << bi << "," << ch << "," << k.frame << "," << k.interp;
+            }
+        }
+    }
+    return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneKeyInterp(
+        JNIEnv*, jclass, jint id, jint bone, jint channel, jint frame, jint interp) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    if (channel < 0 || channel > 2) return;
+    for (Key& k : g.layers[id].bones[bone].keys[channel]) {
+        if (k.frame == frame) {
+            k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
+            return;
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneChannelKey(
+        JNIEnv*, jclass, jint id, jint bone, jint channel, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    if (channel < 0 || channel > 2) return;
+    std::vector<Key>& keys = g.layers[id].bones[bone].keys[channel];
+    keys.erase(std::remove_if(keys.begin(), keys.end(),
+        [frame](const Key& k) { return k.frame == frame; }), keys.end());
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneKeysAt(
         JNIEnv*, jclass, jint id, jint bone, jint frame) {
@@ -3763,6 +3811,11 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerKeysAt(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     for (int ch = 0; ch <= CH_SWITCH; ++ch) removeLayerKey(g.layers[id], ch, frame);
+    for (Bone& b : g.layers[id].bones)
+        for (int ch = 0; ch < 3; ++ch) {
+            b.keys[ch].erase(std::remove_if(b.keys[ch].begin(), b.keys[ch].end(),
+                [frame](const Key& k) { return k.frame == frame; }), b.keys[ch].end());
+        }
 }
 
 JNIEXPORT void JNICALL
@@ -3771,6 +3824,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_clearLayerKeys(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     for (int ch = 0; ch <= CH_SWITCH; ++ch) channelKeys(g.layers[id], ch).clear();
+    for (Bone& b : g.layers[id].bones)
+        for (int ch = 0; ch < 3; ++ch) b.keys[ch].clear();
 }
 
 JNIEXPORT jboolean JNICALL

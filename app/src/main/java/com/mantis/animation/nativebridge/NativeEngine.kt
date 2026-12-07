@@ -211,6 +211,10 @@ object NativeEngine {
     external fun setBoneBaseValue(id: Int, bone: Int, channel: Int, value: Float)
     external fun boneChannelHasKeys(id: Int, bone: Int, channel: Int): Boolean
     external fun removeBoneKeysAt(id: Int, bone: Int, frame: Int)
+    /** "bone,channel,frame,easing" for every bone key on a layer. */
+    external fun boneKeyString(id: Int): String
+    external fun setBoneKeyInterp(id: Int, bone: Int, channel: Int, frame: Int, interp: Int)
+    external fun removeBoneChannelKey(id: Int, bone: Int, channel: Int, frame: Int)
 
     // Animatable layer channels. A channel without keys is static.
     const val CH_TX = 0

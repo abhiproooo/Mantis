@@ -262,7 +262,9 @@ class MantisTools(private val context: Context) {
                         .put("poseHead", JSONArray().put(data[o + 5]).put(data[o + 6]))
                         .put("poseTail", JSONArray().put(data[o + 7]).put(data[o + 8])))
                 }
-                JSONObject().put("layer", id).put("bones", arr)
+                JSONObject().put("layer", id)
+                    .put("keys", NativeEngine.boneKeyString(id))
+                    .put("bones", arr)
             }
         },
         Tool("bone.pose", "Key a bone angle (radians) at a frame.",

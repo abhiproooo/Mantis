@@ -1510,6 +1510,107 @@ class EditorActivity : Activity() {
                 }
             })
         }
+
+        // Bone keys of the selected layer, one row per animated bone channel.
+        val perBone = HashMap<Pair<Int, Int>, HashMap<Int, Int>>()
+        for (token in NativeEngine.boneKeyString(activeLayer).split(";")) {
+            if (token.isBlank()) continue
+            val parts = token.split(",")
+            val bi = parts.getOrNull(0)?.toIntOrNull() ?: continue
+            val ch = parts.getOrNull(1)?.toIntOrNull() ?: continue
+            val fr = parts.getOrNull(2)?.toIntOrNull() ?: continue
+            val mode = parts.getOrNull(3)?.toIntOrNull() ?: 0
+            perBone.getOrPut(Pair(bi, ch)) { HashMap() }[fr] = mode
+        }
+        val boneChannelNames = arrayOf("Angle", "X", "Y")
+        for ((boneChannel, keys) in perBone.entries.sortedBy { it.key.first * 10 + it.key.second }) {
+            val (bi, ch) = boneChannel
+            val boneName = NativeEngine.boneInfo(activeLayer, bi).split("|").getOrNull(0)
+                ?: "Bone ${bi + 1}"
+            frameRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@EditorActivity).apply {
+                    text = "  $boneName ${boneChannelNames.getOrNull(ch) ?: ch}"
+                    textSize = 8f
+                    maxLines = 1
+                    setTextColor(Color.parseColor("#FF80CBC4"))
+                    layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 14))
+                })
+                for (fi in 0 until count) {
+                    val mode = keys[fi]
+                    addView(TextView(this@EditorActivity).apply {
+                        text = when (mode) {
+                            null -> ""
+                            2 -> "\u25AE"
+                            1 -> "\u25C7"
+                            else -> "\u25C6"
+                        }
+                        textSize = 7f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.parseColor("#FF80CBC4"))
+                        layoutParams = LinearLayout.LayoutParams(
+                            cell, Ui.dp(this@EditorActivity, 14))
+                        playheadCells.add(Triple(fi, this, false))
+                        setOnClickListener { goToFrame(fi) }
+                        if (mode != null) {
+                            setOnLongClickListener {
+                                showBoneKeyMenu(activeLayer, bi, ch, fi)
+                                true
+                            }
+                        }
+                    })
+                }
+            })
+        }
+    }
+
+    /** Delete, retime or ease one bone key. */
+    private fun showBoneKeyMenu(layer: Int, bone: Int, channel: Int, frame: Int) {
+        val names = arrayOf("Angle", "X", "Y")
+        val boneName = NativeEngine.boneInfo(layer, bone).split("|").getOrNull(0) ?: "Bone"
+        val items = arrayOf(
+            "Delete key", "Move key to\u2026",
+            "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("$boneName \u00B7 ${names.getOrNull(channel) ?: channel} \u00B7 frame $frame")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        NativeEngine.pushUndo()
+                        NativeEngine.removeBoneChannelKey(layer, bone, channel, frame)
+                    }
+                    1 -> moveBoneKeyDialog(layer, bone, channel, frame)
+                    else -> {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setBoneKeyInterp(layer, bone, channel, frame, which - 2)
+                    }
+                }
+                canvas.invalidate(); renderTimeline()
+            }.show()
+    }
+
+    private fun moveBoneKeyDialog(layer: Int, bone: Int, channel: Int, frame: Int) {
+        val value = NativeEngine.boneChannelValue(layer, bone, channel, frame)
+        val input = EditText(this).apply {
+            setText("$frame")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Move bone key from frame $frame")
+            .setView(input)
+            .setPositiveButton("Move") { _, _ ->
+                val to = input.text.toString().toIntOrNull()?.coerceAtLeast(0)
+                    ?: return@setPositiveButton
+                if (to == frame) return@setPositiveButton
+                NativeEngine.pushUndo()
+                NativeEngine.removeBoneChannelKey(layer, bone, channel, frame)
+                NativeEngine.setBoneChannelKey(layer, bone, channel, to, value)
+                canvas.invalidate(); renderTimeline()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Key menu for one channel at one frame. */
