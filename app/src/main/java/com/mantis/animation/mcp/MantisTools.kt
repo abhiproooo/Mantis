@@ -398,6 +398,39 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
             }
         },
+        Tool("camera.info", "Camera pan, zoom, rotation and keys.",
+            schema(mapOf("frame" to prop("integer", "Frame, default the playhead")))) { args ->
+            onUi {
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                JSONObject()
+                    .put("x", NativeEngine.cameraValue(0, frame))
+                    .put("y", NativeEngine.cameraValue(1, frame))
+                    .put("zoom", NativeEngine.cameraValue(2, frame))
+                    .put("rotation", NativeEngine.cameraValue(3, frame))
+                    .put("keys", NativeEngine.cameraKeyString())
+            }
+        },
+        Tool("camera.key", "Key camera pan, zoom or rotation at a frame.",
+            schema(mapOf(
+                "frame" to prop("integer", "Frame, default the playhead"),
+                "x" to prop("number", "Pan x"),
+                "y" to prop("number", "Pan y"),
+                "zoom" to prop("number", "Zoom"),
+                "rotation" to prop("number", "Rotation in radians")
+            ))) { args ->
+            onUi {
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                val channels = listOf("x" to 0, "y" to 1, "zoom" to 2, "rotation" to 3)
+                NativeEngine.pushUndo()
+                var count = 0
+                for ((name, ch) in channels) {
+                    if (!args.has(name)) continue
+                    NativeEngine.setCameraKey(ch, frame, args.getDouble(name).toFloat())
+                    count++
+                }
+                JSONObject().put("frame", frame).put("channels", count)
+            }
+        },
         Tool("action.list", "Named actions and their length.", schema(emptyMap())) {
             onUi {
                 val arr = JSONArray()
