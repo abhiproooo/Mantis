@@ -102,6 +102,7 @@ object NativeEngine {
     external fun vectorImportSvg(svg: String): Int
     external fun vectorOverlay(enabled: Boolean)
     external fun vectorPathCount(): Int
+    external fun vectorPathLayer(pathId: Int): Int
     external fun vectorSelectedPath(): Int
     external fun vectorSelectedAnchor(): Int
     external fun vectorSelectedSegment(): Int
@@ -161,4 +162,28 @@ object NativeEngine {
     external fun layerContentFrames(id: Int): IntArray
     /** Returns name|visible|opacity|parent|locked|color. */
     external fun layerInfo(id: Int): String
+
+    // Animatable layer channels. A channel without keys is static.
+    const val CH_TX = 0
+    const val CH_TY = 1
+    const val CH_SCALE = 2
+    const val CH_ROT = 3
+    const val CH_SHEAR = 4
+    const val CH_OPACITY = 5
+    const val CH_VISIBLE = 6
+    const val CH_ORIGIN_X = 7
+    const val CH_ORIGIN_Y = 8
+    const val CH_Z = 9
+    const val CH_COUNT = 10
+
+    external fun setLayerChannelKey(id: Int, channel: Int, frame: Int, value: Float)
+    external fun removeLayerChannelKey(id: Int, channel: Int, frame: Int)
+    external fun removeLayerKeysAt(id: Int, frame: Int)
+    external fun clearLayerKeys(id: Int)
+    external fun layerChannelHasKeys(id: Int, channel: Int): Boolean
+    external fun layerChannelValue(id: Int, channel: Int, frame: Int): Float
+    external fun layerBaseValue(id: Int, channel: Int): Float
+    external fun setLayerBaseValue(id: Int, channel: Int, value: Float)
+    /** "channel,frame;..." for every key on the layer. */
+    external fun layerKeyString(id: Int): String
 }

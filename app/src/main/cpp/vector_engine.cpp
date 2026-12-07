@@ -57,6 +57,19 @@ struct Shape {
     int layerId = 0;
 };
 
+// Animatable layer channels. A channel with no keys is static and reports its
+// base value; keys interpolate the same three ways Moho does (smooth default,
+// step for visibility).
+enum Channel {
+    CH_TX = 0, CH_TY, CH_SCALE, CH_ROT, CH_SHEAR,
+    CH_OPACITY, CH_VISIBLE, CH_ORIGIN_X, CH_ORIGIN_Y, CH_Z, CH_COUNT
+};
+
+struct Key {
+    int frame = 0;
+    float value = 0.0f;
+};
+
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
 struct Layer {
     std::string name = "Layer";
@@ -65,6 +78,10 @@ struct Layer {
     float opacity = 1.0f;
     int parent = -1;
     int color = 0xFF66BB6A;
+    // Base (rest) value per channel; keys override it once a channel is keyed.
+    float base[CH_COUNT] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                            1.0f, 1.0f, 0.5f, 0.5f, 0.0f};
+    std::vector<Key> keys[CH_COUNT];
 };
 
 struct Frame {
@@ -304,6 +321,64 @@ void ensureLayers() {
     if (g.activeLayer < 0 || g.activeLayer >= static_cast<int>(g.layers.size())) {
         g.activeLayer = 0;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Layer channel keys. Keys are kept sorted by frame so evaluation is a scan
+// and the timeline can read them directly.
+// ---------------------------------------------------------------------------
+
+float smoothStep(float t) {
+    t = std::max(0.0f, std::min(1.0f, t));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float layerChannel(const Layer& l, int ch, int frame) {
+    if (ch < 0 || ch >= CH_COUNT) return 0.0f;
+    const std::vector<Key>& keys = l.keys[ch];
+    if (keys.empty()) return l.base[ch];
+    if (frame <= keys.front().frame) return keys.front().value;
+    if (frame >= keys.back().frame) return keys.back().value;
+    for (size_t i = 1; i < keys.size(); ++i) {
+        if (frame > keys[i].frame) continue;
+        const Key& a = keys[i - 1];
+        const Key& b = keys[i];
+        if (b.frame == a.frame) return b.value;
+        float t = static_cast<float>(frame - a.frame) /
+                  static_cast<float>(b.frame - a.frame);
+        // Visibility holds its value until the next key; Moho's visibility
+        // channel is a step channel, not a ramp.
+        if (ch == CH_VISIBLE) return a.value;
+        return a.value + (b.value - a.value) * smoothStep(t);
+    }
+    return keys.back().value;
+}
+
+void setLayerKey(Layer& l, int ch, int frame, float value) {
+    if (ch < 0 || ch >= CH_COUNT) return;
+    std::vector<Key>& keys = l.keys[ch];
+    for (Key& k : keys) {
+        if (k.frame == frame) { k.value = value; return; }
+    }
+    Key k;
+    k.frame = frame;
+    k.value = value;
+    keys.push_back(k);
+    std::sort(keys.begin(), keys.end(),
+              [](const Key& a, const Key& b) { return a.frame < b.frame; });
+}
+
+bool layerKeyAt(const Layer& l, int ch, int frame) {
+    if (ch < 0 || ch >= CH_COUNT) return false;
+    for (const Key& k : l.keys[ch]) if (k.frame == frame) return true;
+    return false;
+}
+
+void removeLayerKey(Layer& l, int ch, int frame) {
+    if (ch < 0 || ch >= CH_COUNT) return;
+    std::vector<Key>& keys = l.keys[ch];
+    keys.erase(std::remove_if(keys.begin(), keys.end(),
+        [frame](const Key& k) { return k.frame == frame; }), keys.end());
 }
 
 int fadeColor(int color, float opacity) {
@@ -547,41 +622,90 @@ Anchor mapAnchor(const Anchor& in, const ViewMap& m) {
     return out;
 }
 
-Path mapPath(const Path& in, const ViewMap& m) {
+// Layer transform sampled at a frame: translate, scale, rotate and shear
+// about the layer origin. This is the paper-space half of Moho's layer
+// transform; the view transform is applied afterwards.
+struct LayerXf {
+    float tx = 0.0f, ty = 0.0f, sx = 1.0f;
+    float rot = 0.0f, shear = 0.0f;
+    float ox = 0.5f, oy = 0.5f;
+};
+
+LayerXf layerXfAt(const Layer& l, int frame) {
+    LayerXf x;
+    x.tx = layerChannel(l, CH_TX, frame);
+    x.ty = layerChannel(l, CH_TY, frame);
+    x.sx = layerChannel(l, CH_SCALE, frame);
+    x.rot = layerChannel(l, CH_ROT, frame);
+    x.shear = layerChannel(l, CH_SHEAR, frame);
+    x.ox = layerChannel(l, CH_ORIGIN_X, frame);
+    x.oy = layerChannel(l, CH_ORIGIN_Y, frame);
+    return x;
+}
+
+V2 xfPoint(const LayerXf& x, V2 p) {
+    float dx = p.x - x.ox;
+    float dy = p.y - x.oy;
+    float shearedX = dx + x.shear * dy;
+    float c = std::cos(x.rot), s = std::sin(x.rot);
+    float rx = shearedX * c - dy * s;
+    float ry = shearedX * s + dy * c;
+    return V2{x.ox + rx * x.sx + x.tx, x.oy + ry * x.sx + x.ty};
+}
+
+V2 xfVector(const LayerXf& x, V2 v) {
+    float shearedX = v.x + x.shear * v.y;
+    float c = std::cos(x.rot), s = std::sin(x.rot);
+    return V2{(shearedX * c - v.y * s) * x.sx, (shearedX * s + v.y * c) * x.sx};
+}
+
+Path mapPath(const Path& in, const ViewMap& m, const LayerXf& xf) {
     Path out = in;
-    for (Anchor& a : out.anchors) a = mapAnchor(a, m);
-    out.strokeWidth = in.strokeWidth * m.stroke;
+    for (Anchor& a : out.anchors) {
+        a.pos = xfPoint(xf, a.pos);
+        a.inHandle = xfVector(xf, a.inHandle);
+        a.outHandle = xfVector(xf, a.outHandle);
+        a = mapAnchor(a, m);
+    }
+    out.strokeWidth = in.strokeWidth * m.stroke * xf.sx;
     return out;
 }
 
-Shape mapShape(const Shape& in, const ViewMap& m) {
+Shape mapShape(const Shape& in, const ViewMap& m, const LayerXf& xf) {
     Shape out = in;
     for (Pt& p : out.pts) {
-        float nx = p.x, ny = p.y;
-        p.x = (m.a * nx + m.c * ny + m.e) / static_cast<float>(m.bw);
-        p.y = (m.b * nx + m.d * ny + m.f) / static_cast<float>(m.bh);
+        V2 q = xfPoint(xf, V2{p.x, p.y});
+        p.x = (m.a * q.x + m.c * q.y + m.e) / static_cast<float>(m.bw);
+        p.y = (m.b * q.x + m.d * q.y + m.f) / static_cast<float>(m.bh);
     }
-    out.width = in.width * m.stroke;
+    out.width = in.width * m.stroke * xf.sx;
     return out;
 }
 
 // Draws a frame group by group, in layer order, honouring visibility and
 // opacity. Layer order is the stacking order (the Layers panel moves it).
-void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m) {
+void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
+                      const ViewMap& m, int frameIndex) {
     ensureLayers();
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
         const Layer& layer = g.layers[li];
-        if (!layer.visible) continue;
-        float op = std::max(0.0f, std::min(1.0f, layer.opacity));
+        bool visible = layer.visible;
+        if (!layer.keys[CH_VISIBLE].empty())
+            visible = layerChannel(layer, CH_VISIBLE, frameIndex) >= 0.5f;
+        if (!visible) continue;
+        float op = layerChannel(layer, CH_OPACITY, frameIndex);
+        op = std::max(0.0f, std::min(1.0f, op));
+        LayerXf xf = layerXfAt(layer, frameIndex);
+        if (std::abs(xf.sx) < 1e-4f) continue;
         for (const Shape& s : frame.shapes) {
             if (s.layerId != li) continue;
-            Shape q = mapShape(s, m);
+            Shape q = mapShape(s, m, xf);
             if (op < 0.999f) q.color = fadeColor(q.color, op);
             drawShape(px, w, h, q);
         }
         for (const Path& p : frame.paths) {
             if (p.layerId != li) continue;
-            Path q = mapPath(p, m);
+            Path q = mapPath(p, m, xf);
             if (op < 0.999f) {
                 q.fillColor = fadeColor(q.fillColor, op);
                 q.strokeColor = fadeColor(q.strokeColor, op);
@@ -746,7 +870,16 @@ std::string serialize() {
     o << "L" << g.layers.size() << ";";
     for (const Layer& l : g.layers) {
         o << "Z" << sanitize(l.name) << "|" << (l.visible ? 1 : 0) << "|" << l.opacity
-          << "|" << l.parent << "|" << (l.locked ? 1 : 0) << "|" << l.color << ";";
+          << "|" << l.parent << "|" << (l.locked ? 1 : 0) << "|" << l.color;
+        for (int ch = 0; ch < CH_COUNT; ++ch) o << "|" << l.base[ch];
+        size_t keyCount = 0;
+        for (int ch = 0; ch < CH_COUNT; ++ch) keyCount += l.keys[ch].size();
+        o << "|" << keyCount;
+        for (int ch = 0; ch < CH_COUNT; ++ch) {
+            for (const Key& k : l.keys[ch])
+                o << "|K" << ch << "," << k.frame << "," << k.value;
+        }
+        o << ";";
     }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
@@ -788,6 +921,32 @@ void load(const std::string& data) {
             if (parts.size() > 3) l.parent = std::atoi(parts[3].c_str());
             if (parts.size() > 4) l.locked = std::atoi(parts[4].c_str()) != 0;
             if (parts.size() > 5) l.color = std::atoi(parts[5].c_str());
+            // Channel bases, then optional K<channel>,<frame>,<value> keys.
+            for (int ch = 0; ch < CH_COUNT && static_cast<int>(parts.size()) > 6 + ch; ++ch) {
+                l.base[ch] = static_cast<float>(std::atof(parts[6 + ch].c_str()));
+            }
+            for (size_t pi = 6 + CH_COUNT; pi < parts.size(); ++pi) {
+                const std::string& kv = parts[pi];
+                if (kv.size() < 2 || kv[0] != 'K') continue;
+                std::vector<std::string> kp = split(kv.substr(1), ',');
+                if (kp.size() < 3) continue;
+                int ch = std::atoi(kp[0].c_str());
+                int kf = std::atoi(kp[1].c_str());
+                float value = static_cast<float>(std::atof(kp[2].c_str()));
+                if (ch < 0 || ch >= CH_COUNT) continue;
+                Key k;
+                k.frame = kf;
+                k.value = value;
+                l.keys[ch].push_back(k);
+            }
+            for (int ch = 0; ch < CH_COUNT; ++ch) {
+                std::sort(l.keys[ch].begin(), l.keys[ch].end(),
+                    [](const Key& a, const Key& b) { return a.frame < b.frame; });
+            }
+            // Visibility and opacity live in the header fields too; keep the
+            // channel bases in sync with them for older files.
+            l.base[CH_VISIBLE] = l.visible ? 1.0f : 0.0f;
+            l.base[CH_OPACITY] = l.opacity;
             next.layers.push_back(l);
         }
     }
@@ -1202,7 +1361,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_selectFrame(JNIEnv*, jclass,
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_addFrame(JNIEnv*, jclass) {
-    g.frames.insert(g.frames.begin() + g.current + 1, Frame());
+    // Keyframe workflow: a new frame holds the current pose, so layer channels
+    // can animate it. (Frame-by-frame blank frames are the exception, not the
+    // default; Clear Frame still empties one.)
+    g.frames.insert(g.frames.begin() + g.current + 1, g.frames[g.current]);
     ++g.current;
 }
 
@@ -1318,7 +1480,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
     }
     ViewMap identity{static_cast<float>(w), 0.0f, 0.0f, static_cast<float>(h),
                      0.0f, 0.0f, 1.0f, w, h};
-    drawFrameLayered(tmp.data(), w, h, g.frames[index], identity);
+    drawFrameLayered(tmp.data(), w, h, g.frames[index], identity, index);
     drawVectorOverlay(tmp.data(), w, h, g.frames[index]);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
@@ -1352,7 +1514,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
     std::vector<uint32_t> tmp(static_cast<size_t>(w * h),
         static_cast<uint32_t>(g.background));
     ViewMap m{a, b, c, d, e, f, strokeScale, w, h};
-    drawFrameLayered(tmp.data(), w, h, g.frames[index], m);
+    drawFrameLayered(tmp.data(), w, h, g.frames[index], m, index);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
     AndroidBitmap_unlockPixels(env, bitmap);
@@ -1986,6 +2148,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorPathCount(JNIEnv*, jcl
     return static_cast<jint>(currentFrame().paths.size());
 }
 
+// Which layer owns a path. The editor overlay uses it to apply the layer
+// transform before drawing points, so handles stay on the artwork.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorPathLayer(
+        JNIEnv*, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return -1;
+    return static_cast<jint>(f.paths[pathId].layerId);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_vectorSelectedPath(JNIEnv*, jclass) {
     return static_cast<jint>(g.selectedPath);
@@ -2608,16 +2780,20 @@ JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setLayerVisible(
         JNIEnv*, jclass, jint id, jboolean visible) {
     ensureLayers();
-    if (id >= 0 && id < static_cast<int>(g.layers.size()))
+    if (id >= 0 && id < static_cast<int>(g.layers.size())) {
         g.layers[id].visible = visible == JNI_TRUE;
+        g.layers[id].base[CH_VISIBLE] = g.layers[id].visible ? 1.0f : 0.0f;
+    }
 }
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setLayerOpacity(
         JNIEnv*, jclass, jint id, jfloat value) {
     ensureLayers();
-    if (id >= 0 && id < static_cast<int>(g.layers.size()))
+    if (id >= 0 && id < static_cast<int>(g.layers.size())) {
         g.layers[id].opacity = std::max(0.0f, std::min(1.0f, value));
+        g.layers[id].base[CH_OPACITY] = g.layers[id].opacity;
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -2655,7 +2831,103 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renameLayer(
     }
 }
 
-// name|visible|opacity|parent
+// A layer token is name|visible|opacity|parent|locked|color|channel bases|keys.
+// ---------------------------------------------------------------------------
+// Layer channel keys (animation). The timeline reads frames from here and the
+// canvas writes edits back, so keying never has to walk the scene graph.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerChannelKey(
+        JNIEnv*, jclass, jint id, jint channel, jint frame, jfloat value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    setLayerKey(g.layers[id], channel, frame, value);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerChannelKey(
+        JNIEnv*, jclass, jint id, jint channel, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    removeLayerKey(g.layers[id], channel, frame);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerKeysAt(
+        JNIEnv*, jclass, jint id, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    for (int ch = 0; ch < CH_COUNT; ++ch) removeLayerKey(g.layers[id], ch, frame);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_clearLayerKeys(
+        JNIEnv*, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    for (int ch = 0; ch < CH_COUNT; ++ch) g.layers[id].keys[ch].clear();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerChannelHasKeys(
+        JNIEnv*, jclass, jint id, jint channel) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
+    if (channel < 0 || channel >= CH_COUNT) return JNI_FALSE;
+    return g.layers[id].keys[channel].empty() ? JNI_FALSE : JNI_TRUE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerChannelValue(
+        JNIEnv*, jclass, jint id, jint channel, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
+    return layerChannel(g.layers[id], channel, frame);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerBaseValue(
+        JNIEnv*, jclass, jint id, jint channel) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
+    if (channel < 0 || channel >= CH_COUNT) return 0.0f;
+    return g.layers[id].base[channel];
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBaseValue(
+        JNIEnv*, jclass, jint id, jint channel, jfloat value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (channel < 0 || channel >= CH_COUNT) return;
+    g.layers[id].base[channel] = value;
+    if (channel == CH_OPACITY)
+        g.layers[id].opacity = std::max(0.0f, std::min(1.0f, value));
+    if (channel == CH_VISIBLE) g.layers[id].visible = value >= 0.5f;
+}
+
+// "channel,frame;channel,frame;..." for every key on the layer. One JNI call
+// per layer instead of one per timeline cell.
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerKeyString(
+        JNIEnv* env, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size()))
+        return env->NewStringUTF("");
+    const Layer& l = g.layers[id];
+    std::ostringstream o;
+    bool first = true;
+    for (int ch = 0; ch < CH_COUNT; ++ch) {
+        for (const Key& k : l.keys[ch]) {
+            if (!first) o << ";";
+            first = false;
+            o << ch << "," << k.frame;
+        }
+    }
+    return env->NewStringUTF(o.str().c_str());
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
         JNIEnv* env, jclass, jint id) {

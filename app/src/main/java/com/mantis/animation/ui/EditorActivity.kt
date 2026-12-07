@@ -82,7 +82,7 @@ class EditorActivity : Activity() {
                 canvas.frameIndex = (canvas.frameIndex + 1) % NativeEngine.frameCount()
                 NativeEngine.selectFrame(canvas.frameIndex)
                 canvas.invalidate()
-                renderTimeline(); renderTracks(); updateTime()
+                updatePlayhead(); updateTime()
             }
             handler.postDelayed(this, (1000L / fps.coerceAtLeast(1)).coerceAtLeast(16L))
         }
@@ -225,6 +225,9 @@ class EditorActivity : Activity() {
     }
 
     private var canvasAspect: Float = 16f / 9f
+    // Timeline cells kept so playback can move the playhead without rebuilding
+    // every row: (frame, view, isRuler).
+    private val playheadCells = ArrayList<Triple<Int, TextView, Boolean>>()
 
     private fun icon(type: IconButton.Icon, selected: Boolean = false, onClick: () -> Unit): IconButton =
         IconButton(this).apply {
@@ -270,6 +273,10 @@ class EditorActivity : Activity() {
         CanvasView.Tool.SHEAR_POINTS -> IconButton.Icon.SHEAR_POINTS
         CanvasView.Tool.BEND_POINTS -> IconButton.Icon.BEND_POINTS
         CanvasView.Tool.NOISE -> IconButton.Icon.NOISE
+        CanvasView.Tool.LAYER_TRANSFORM -> IconButton.Icon.TRANSFORM
+        CanvasView.Tool.LAYER_ORIGIN -> IconButton.Icon.MOVE
+        CanvasView.Tool.LAYER_ROTATE -> IconButton.Icon.CURVE
+        CanvasView.Tool.LAYER_SHEAR -> IconButton.Icon.SHEAR_POINTS
         else -> IconButton.Icon.SELECT
     }
 
@@ -433,6 +440,31 @@ class EditorActivity : Activity() {
                 }
                 chip("Shift constrains")
             }
+            CanvasView.Tool.LAYER_TRANSFORM, CanvasView.Tool.LAYER_ORIGIN,
+            CanvasView.Tool.LAYER_ROTATE, CanvasView.Tool.LAYER_SHEAR -> {
+                chip("Auto-key", canvas.autoKey) {
+                    canvas.autoKey = !canvas.autoKey; refresh()
+                }
+                chip("Set key") { keyActiveLayer(); refresh() }
+                chip("Clear keys") {
+                    NativeEngine.clearLayerKeys(NativeEngine.activeLayer())
+                    renderTimeline(); renderTracks(); canvas.invalidate(); refresh()
+                }
+                chip("Reset") {
+                    val layer = NativeEngine.activeLayer()
+                    val defaults = listOf(
+                        NativeEngine.CH_TX to 0f, NativeEngine.CH_TY to 0f,
+                        NativeEngine.CH_SCALE to 1f, NativeEngine.CH_ROT to 0f,
+                        NativeEngine.CH_SHEAR to 0f, NativeEngine.CH_ORIGIN_X to 0.5f,
+                        NativeEngine.CH_ORIGIN_Y to 0.5f)
+                    for ((ch, v) in defaults) {
+                        if (NativeEngine.layerChannelHasKeys(layer, ch))
+                            NativeEngine.setLayerChannelKey(layer, ch, canvas.frameIndex, v)
+                        else NativeEngine.setLayerBaseValue(layer, ch, v)
+                    }
+                    canvas.invalidate(); renderTimeline(); renderTracks()
+                }
+            }
             else -> chip(tool.name.lowercase().replace('_', ' '))
         }
         return row
@@ -443,10 +475,10 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.SHAPES -> showShapePicker()
             ToolsPanel.Action.TEXT -> selectTool(CanvasView.Tool.TEXT)
             ToolsPanel.Action.EYEDROPPER -> startEyedropper(styleTarget)
-            ToolsPanel.Action.TRANSFORM_LAYER -> showLayerDashboard(NativeEngine.activeLayer())
-            ToolsPanel.Action.SET_ORIGIN -> toast("Layer origin arrives with the 2.5D transform")
-            ToolsPanel.Action.ROTATE_LAYER -> toast("Layer rotate arrives with the 2.5D transform")
-            ToolsPanel.Action.SHEAR_LAYER -> toast("Layer shear arrives with the 2.5D transform")
+            ToolsPanel.Action.TRANSFORM_LAYER -> selectTool(CanvasView.Tool.LAYER_TRANSFORM)
+            ToolsPanel.Action.SET_ORIGIN -> selectTool(CanvasView.Tool.LAYER_ORIGIN)
+            ToolsPanel.Action.ROTATE_LAYER -> selectTool(CanvasView.Tool.LAYER_ROTATE)
+            ToolsPanel.Action.SHEAR_LAYER -> selectTool(CanvasView.Tool.LAYER_SHEAR)
             ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
         }
     }
@@ -1285,21 +1317,29 @@ class EditorActivity : Activity() {
         canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
     }
 
-    /** Moho-style timeline: channel tabs, frame ruler, playhead, layer tracks. */
+    /** Moho-style timeline: channel tabs, frame ruler, playhead, keyed tracks. */
     private fun renderTimeline() {
         frameRow.removeAllViews()
+        playheadCells.clear()
+        val nameW = Ui.dp(this, 54)
         frameRow.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            addView(View(this@EditorActivity), LinearLayout.LayoutParams(nameW, 1))
             addView(timelineTab("Channels", true) {})
-            addView(timelineTab("Sequencer", false) { toast("Sequencer arrives with keyframes") })
-            addView(timelineTab("Motion Graph", false) { toast("Motion Graph arrives with keyframes") })
-            addView(timelineTab("+", false) { addFrame() })
+            addView(timelineTab("Sequencer", false) { toast("Sequencer arrives with actions") })
+            addView(timelineTab("Graph", false) { toast("Motion Graph arrives with interpolation editing") })
+            addView(timelineTab("\u25C6+", false) { keyActiveLayer() })
+            addView(timelineTab("\u25C6-", false) { clearKeysAtPlayhead() })
+            addView(timelineTab("+", false) { addFrame() }.apply {
+                setOnLongClickListener { addFramesDialog(); true }
+            })
         })
         val count = NativeEngine.frameCount().coerceAtLeast(1)
         val cell = Ui.dp(this, 13)
         frameRow.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            addView(View(this@EditorActivity), LinearLayout.LayoutParams(nameW, 1))
             for (fi in 0 until count) {
                 addView(TextView(this@EditorActivity).apply {
                     text = if (fi % 5 == 0) "$fi" else ""
@@ -1311,28 +1351,118 @@ class EditorActivity : Activity() {
                         Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
                     layoutParams = LinearLayout.LayoutParams(cell, Ui.dp(this@EditorActivity, 14))
                     setOnClickListener { goToFrame(fi) }
+                    playheadCells.add(Triple(fi, this, true))
                 })
             }
         })
+        val activeLayer = NativeEngine.activeLayer()
         for (li in 0 until NativeEngine.layerCount()) {
-            val content = NativeEngine.layerContentFrames(li).toHashSet()
+            // frame -> channel bitmask, parsed once per layer.
+            val keyFrames = HashMap<Int, Int>()
+            for (token in NativeEngine.layerKeyString(li).split(";")) {
+                if (token.isBlank()) continue
+                val parts = token.split(",")
+                val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                keyFrames[fr] = (keyFrames[fr] ?: 0) or (1 shl ch)
+            }
+            val name = NativeEngine.layerInfo(li).split("|")
+                .getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${li + 1}"
             frameRow.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@EditorActivity).apply {
+                    text = (if (li == activeLayer) "\u25B8 " else "") + name
+                    textSize = 9f
+                    maxLines = 1
+                    setTextColor(if (li == activeLayer) Color.parseColor("#FFFFB74D")
+                        else Color.parseColor("#FFBDBDBD"))
+                    layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 18))
+                })
                 for (fi in 0 until count) {
+                    val mask = keyFrames[fi] ?: 0
                     addView(TextView(this@EditorActivity).apply {
-                        text = if (fi in content) "•" else ""
-                        textSize = 9f
+                        text = if (mask != 0) "\u25C6" else ""
+                        textSize = 8f
                         gravity = Gravity.CENTER
-                        setTextColor(Color.WHITE)
+                        setTextColor(if (mask != 0) Color.parseColor("#FFFFB74D") else Color.WHITE)
                         setBackgroundColor(if (fi == canvas.frameIndex)
                             Color.parseColor("#33FF6D00") else Color.TRANSPARENT)
                         layoutParams = LinearLayout.LayoutParams(
                             cell, Ui.dp(this@EditorActivity, 18))
-                        setOnClickListener { goToFrame(fi) }
+                        playheadCells.add(Triple(fi, this, false))
+                        setOnClickListener {
+                            NativeEngine.selectLayer(li)
+                            renderLayers(); renderTimeline()
+                            goToFrame(fi)
+                        }
+                        setOnLongClickListener {
+                            NativeEngine.selectLayer(li)
+                            renderLayers()
+                            goToFrame(fi)
+                            showKeyMenu(li, fi)
+                            true
+                        }
                     })
                 }
             })
         }
+    }
+
+    private fun addFramesDialog() {
+        val input = android.widget.EditText(this).apply {
+            setText("12")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this).setTitle("Add frames")
+            .setView(input)
+            .setPositiveButton("Add") { _, _ ->
+                val n = input.text.toString().toIntOrNull()?.coerceIn(1, 240) ?: 12
+                repeat(n) { NativeEngine.addFrame() }
+                canvas.frameIndex = NativeEngine.currentFrame()
+                canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Adds transform keys for the active layer at the playhead. */
+    private fun keyActiveLayer() {
+        val layer = NativeEngine.activeLayer()
+        val frame = canvas.frameIndex
+        for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY, NativeEngine.CH_SCALE,
+                NativeEngine.CH_ROT, NativeEngine.CH_SHEAR,
+                NativeEngine.CH_ORIGIN_X, NativeEngine.CH_ORIGIN_Y)) {
+            NativeEngine.setLayerChannelKey(layer, ch, frame,
+                NativeEngine.layerChannelValue(layer, ch, frame))
+        }
+        renderTimeline(); renderTracks()
+        toast("Key set at frame $frame")
+    }
+
+    private fun clearKeysAtPlayhead() {
+        NativeEngine.removeLayerKeysAt(NativeEngine.activeLayer(), canvas.frameIndex)
+        renderTimeline(); renderTracks(); canvas.invalidate()
+        toast("Keys removed at frame ${canvas.frameIndex}")
+    }
+
+    private fun showKeyMenu(layer: Int, frame: Int) {
+        val items = arrayOf("Set key", "Delete key", "Clear all keys on layer")
+        AlertDialog.Builder(this).setTitle("Frame $frame").setItems(items) { _, which ->
+            when (which) {
+                0 -> {
+                    for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY,
+                            NativeEngine.CH_SCALE, NativeEngine.CH_ROT, NativeEngine.CH_SHEAR,
+                            NativeEngine.CH_ORIGIN_X, NativeEngine.CH_ORIGIN_Y)) {
+                        NativeEngine.setLayerChannelKey(layer, ch, frame,
+                            NativeEngine.layerChannelValue(layer, ch, frame))
+                    }
+                }
+                1 -> NativeEngine.removeLayerKeysAt(layer, frame)
+                2 -> NativeEngine.clearLayerKeys(layer)
+            }
+            renderTimeline(); renderTracks(); canvas.invalidate()
+        }.show()
     }
 
     private fun timelineTab(name: String, active: Boolean, onClick: () -> Unit): TextView =
@@ -1351,7 +1481,19 @@ class EditorActivity : Activity() {
     private fun goToFrame(index: Int) {
         canvas.frameIndex = index
         NativeEngine.selectFrame(index)
-        canvas.invalidate(); renderTimeline(); updateTime()
+        canvas.invalidate(); updatePlayhead(); updateTime()
+    }
+
+    /** Moves just the playhead highlight; used by playback and scrubbing. */
+    private fun updatePlayhead() {
+        for ((fi, view, isRuler) in playheadCells) {
+            val current = fi == canvas.frameIndex
+            view.setBackgroundColor(when {
+                isRuler && current -> Color.parseColor("#FFFF6D00")
+                !isRuler && current -> Color.parseColor("#33FF6D00")
+                else -> Color.TRANSPARENT
+            })
+        }
     }
 
     private fun frameChip(index: Int): View {
@@ -1402,7 +1544,7 @@ class EditorActivity : Activity() {
                     .apply { setMargins(0, 0, 0, Ui.dp(this@EditorActivity, 2)) }
                 setOnClickListener {
                     NativeEngine.selectLayer(i)
-                    renderLayers()
+                    renderLayers(); renderTimeline()
                 }
                 setOnLongClickListener {
                     showLayerDashboard(i)
@@ -1430,9 +1572,11 @@ class EditorActivity : Activity() {
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             })
             row.addView(TextView(this).apply {
-                text = "V"
+                val keyed = NativeEngine.layerKeyString(i).isNotBlank()
+                text = if (keyed) "\u25C6" else "V"
                 textSize = 9f
-                setTextColor(Color.parseColor("#FFBDBDBD"))
+                setTextColor(if (keyed) Color.parseColor("#FFFFB74D")
+                    else Color.parseColor("#FFBDBDBD"))
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 14), ViewGroup.LayoutParams.MATCH_PARENT)

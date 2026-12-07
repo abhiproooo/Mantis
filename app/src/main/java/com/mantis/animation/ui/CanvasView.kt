@@ -31,7 +31,8 @@ class CanvasView @JvmOverloads constructor(
         VECTOR_LINE, VECTOR_RECT, VECTOR_ELLIPSE, VECTOR_TRIANGLE, VECTOR_DIAMOND,
         FREEHAND, BLOB_BRUSH, INSERT_POINT, CURVE, SELECT_POINT, TRANSFORM_POINTS,
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
-        MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE
+        MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
+        LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR
     }
 
     var frameIndex: Int = 0
@@ -63,6 +64,9 @@ class CanvasView @JvmOverloads constructor(
     var autoWeld: Boolean = true
     // When off (default), dragging one Bezier handle only bends its own side.
     var linkHandles: Boolean = false
+    // Auto-key: layer edits create keys at the playhead. With it off, edits
+    // change the rest pose unless the channel is already animated.
+    var autoKey: Boolean = true
     var fillColor: Int = Color.WHITE
     var strokeColor: Int = Color.BLACK
     // Paint Bucket + creation mode: 0 fill, 1 stroke, 2 both.
@@ -88,6 +92,16 @@ class CanvasView @JvmOverloads constructor(
     private var start = Pt(0f, 0f)
     private var last = Pt(0f, 0f)
     private var draft = mutableListOf<Pt>()
+    // Layer transform drag state (Transform / Rotate / Shear / Origin tools).
+    private var layerDragLayer = -1
+    private var layerDragStart = Pt(0f, 0f)
+    private var layerDragX = 0f
+    private var layerDragY = 0f
+    private var layerDragRot = 0f
+    private var layerDragShear = 0f
+    private var layerDragOX = 0.5f
+    private var layerDragOY = 0.5f
+    private var layerDragAngle = 0f
     private var selectedIndex = -1
     private var activeVectorPath = -1
     private var activeAnchor = -1
@@ -169,6 +183,99 @@ class CanvasView @JvmOverloads constructor(
     private fun widthNorm(): Float = (strokeWidth / 500f).coerceIn(0.0005f, 0.2f)
     private fun tolerance(): Float =
         (brushSize / paperW.coerceAtLeast(1) * 3.0f).coerceIn(0.018f, 0.07f)
+
+    /**
+     * Writes one layer channel for the current edit. A key is written when
+     * auto-key is on or the channel is already animated; otherwise the change
+     * becomes the layer's rest value. Locked layers never change.
+     */
+    private fun writeLayerChannel(channel: Int, value: Float) {
+        val layer = if (layerDragLayer >= 0) layerDragLayer else NativeEngine.activeLayer()
+        val info = NativeEngine.layerInfo(layer).split("|")
+        if ((info.getOrNull(4) ?: "0") == "1") return
+        if (autoKey || NativeEngine.layerChannelHasKeys(layer, channel)) {
+            NativeEngine.setLayerChannelKey(layer, channel, frameIndex, value)
+        } else {
+            NativeEngine.setLayerBaseValue(layer, channel, value)
+        }
+        invalidate()
+    }
+
+    /**
+     * Moves the pivot to a point in layer space without moving the artwork:
+     * the translation is compensated by (I - M)(oldOrigin - newOrigin).
+     */
+    private fun moveLayerOrigin(newOx: Float, newOy: Float) {
+        val l = NativeEngine.activeLayer()
+        val tx = NativeEngine.layerChannelValue(l, NativeEngine.CH_TX, frameIndex)
+        val ty = NativeEngine.layerChannelValue(l, NativeEngine.CH_TY, frameIndex)
+        val s = NativeEngine.layerChannelValue(l, NativeEngine.CH_SCALE, frameIndex)
+        val rot = NativeEngine.layerChannelValue(l, NativeEngine.CH_ROT, frameIndex)
+        val shear = NativeEngine.layerChannelValue(l, NativeEngine.CH_SHEAR, frameIndex)
+        val ox = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_X, frameIndex)
+        val oy = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_Y, frameIndex)
+        val dx = ox - newOx
+        val dy = oy - newOy
+        val shx = dx + shear * dy
+        val c = kotlin.math.cos(rot)
+        val sn = kotlin.math.sin(rot)
+        val mx = (shx * c - dy * sn) * s
+        val my = (shx * sn + dy * c) * s
+        writeLayerChannel(NativeEngine.CH_TX, tx + dx - mx)
+        writeLayerChannel(NativeEngine.CH_TY, ty + dy - my)
+        writeLayerChannel(NativeEngine.CH_ORIGIN_X, newOx)
+        writeLayerChannel(NativeEngine.CH_ORIGIN_Y, newOy)
+    }
+
+    /** Paper point -> active layer's own coordinates (inverse layer transform). */
+    private fun activeLayerToLocal(px: Float, py: Float): Pt {
+        val l = NativeEngine.activeLayer()
+        val tx = NativeEngine.layerChannelValue(l, NativeEngine.CH_TX, frameIndex)
+        val ty = NativeEngine.layerChannelValue(l, NativeEngine.CH_TY, frameIndex)
+        val s = NativeEngine.layerChannelValue(l, NativeEngine.CH_SCALE, frameIndex)
+        val rot = NativeEngine.layerChannelValue(l, NativeEngine.CH_ROT, frameIndex)
+        val shear = NativeEngine.layerChannelValue(l, NativeEngine.CH_SHEAR, frameIndex)
+        val ox = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_X, frameIndex)
+        val oy = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_Y, frameIndex)
+        if (kotlin.math.abs(s) < 1e-4f) return Pt(px, py)
+        val rx = (px - ox - tx) / s
+        val ry = (py - oy - ty) / s
+        val c = kotlin.math.cos(rot)
+        val sn = kotlin.math.sin(rot)
+        val vx = rx * c + ry * sn
+        val vy = -rx * sn + ry * c
+        return Pt(ox + vx - shear * vy, oy + vy)
+    }
+
+    /** Layer-local point -> paper point (forward layer transform). */
+    private fun layerPoint(layerId: Int, px: Float, py: Float): Pt {
+        if (layerId < 0) return Pt(px, py)
+        val tx = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_TX, frameIndex)
+        val ty = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_TY, frameIndex)
+        val s = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SCALE, frameIndex)
+        val rot = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ROT, frameIndex)
+        val shear = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SHEAR, frameIndex)
+        val ox = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ORIGIN_X, frameIndex)
+        val oy = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ORIGIN_Y, frameIndex)
+        val dx = px - ox
+        val dy = py - oy
+        val shx = dx + shear * dy
+        val c = kotlin.math.cos(rot)
+        val sn = kotlin.math.sin(rot)
+        return Pt(ox + (shx * c - dy * sn) * s + tx, oy + (shx * sn + dy * c) * s + ty)
+    }
+
+    /** Layer-local vector -> paper vector (rotation/scale/shear only). */
+    private fun layerVector(layerId: Int, vx: Float, vy: Float): Pt {
+        if (layerId < 0) return Pt(vx, vy)
+        val s = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SCALE, frameIndex)
+        val rot = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_ROT, frameIndex)
+        val shear = NativeEngine.layerChannelValue(layerId, NativeEngine.CH_SHEAR, frameIndex)
+        val shx = vx + shear * vy
+        val c = kotlin.math.cos(rot)
+        val sn = kotlin.math.sin(rot)
+        return Pt((shx * c - vy * sn) * s, (shx * sn + vy * c) * s)
+    }
 
     /**
      * Freehand "Pixel tolerance": ignore touch samples that are closer to the
@@ -312,6 +419,7 @@ class CanvasView @JvmOverloads constructor(
         val pathCount = NativeEngine.vectorPathCount()
         for (pathId in 0 until pathCount) {
             val pathSelected = NativeEngine.vectorPathSelected(pathId)
+            val layerId = NativeEngine.vectorPathLayer(pathId)
             val anchors = NativeEngine.vectorAnchorData(pathId)
 
             if (showPathOverlay) {
@@ -321,7 +429,8 @@ class CanvasView @JvmOverloads constructor(
                     var first = true
                     var i = 0
                     while (i + 1 < sample.size) {
-                        val v = viewPoint(sample[i], sample[i + 1])
+                        val lp = layerPoint(layerId, sample[i], sample[i + 1])
+                        val v = viewPoint(lp.x, lp.y)
                         if (first) { path.moveTo(v.x, v.y); first = false }
                         else path.lineTo(v.x, v.y)
                         i += 2
@@ -343,9 +452,12 @@ class CanvasView @JvmOverloads constructor(
                 val anchorSelected = anchors[i + 6] > 0.5f
                 val hidden = anchors[i + 7] > 0.5f
                 if (!hidden) {
-                    val p = viewPoint(ax, ay)
-                    val inP = viewPoint(ax + inX, ay + inY)
-                    val outP = viewPoint(ax + outX, ay + outY)
+                    val ap = layerPoint(layerId, ax, ay)
+                    val inV = layerVector(layerId, inX, inY)
+                    val outV = layerVector(layerId, outX, outY)
+                    val p = viewPoint(ap.x, ap.y)
+                    val inP = viewPoint(ap.x + inV.x, ap.y + inV.y)
+                    val outP = viewPoint(ap.x + outV.x, ap.y + outV.y)
                     // Only the selected point shows its Bezier handles. Showing
                     // handles on every anchor makes a normal stroke look like it
                     // has twice as many points as it really does.
@@ -371,10 +483,14 @@ class CanvasView @JvmOverloads constructor(
             if (pathSelected) {
                 val b = NativeEngine.vectorPathBounds(pathId)
                 if (b.size == 4) {
-                    val tl = viewPoint(b[0], b[1])
-                    val tr = viewPoint(b[2], b[1])
-                    val br = viewPoint(b[2], b[3])
-                    val bl = viewPoint(b[0], b[3])
+                    val c0 = layerPoint(layerId, b[0], b[1])
+                    val c1 = layerPoint(layerId, b[2], b[1])
+                    val c2 = layerPoint(layerId, b[2], b[3])
+                    val c3 = layerPoint(layerId, b[0], b[3])
+                    val tl = viewPoint(c0.x, c0.y)
+                    val tr = viewPoint(c1.x, c1.y)
+                    val br = viewPoint(c2.x, c2.y)
+                    val bl = viewPoint(c3.x, c3.y)
                     val box = android.graphics.Path()
                     box.moveTo(tl.x, tl.y)
                     box.lineTo(tr.x, tr.y)
@@ -390,8 +506,11 @@ class CanvasView @JvmOverloads constructor(
         val ms = marqueeStart
         val me = marqueeEnd
         if (ms != null && me != null) {
-            val a = viewPoint(ms.x, ms.y)
-            val b = viewPoint(me.x, me.y)
+            val active = NativeEngine.activeLayer()
+            val s0 = layerPoint(active, ms.x, ms.y)
+            val e0 = layerPoint(active, me.x, me.y)
+            val a = viewPoint(s0.x, s0.y)
+            val b = viewPoint(e0.x, e0.y)
             canvas.drawRect(minOf(a.x, b.x), minOf(a.y, b.y),
                 maxOf(a.x, b.x), maxOf(a.y, b.y), selectionPaint)
         }
@@ -712,8 +831,8 @@ class CanvasView @JvmOverloads constructor(
         val base = toBase(event.x, event.y)
         // No 0..1 clamp: the workspace extends around the paper, so drawing
         // outside the camera frame is allowed.
-        val x = (base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)
-        val y = (base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)
+        var x = (base.x - canvasRect.left) / canvasRect.width().coerceAtLeast(1f)
+        var y = (base.y - canvasRect.top) / canvasRect.height().coerceAtLeast(1f)
 
         // Style panel eyedropper: consume the next tap as a color sample.
         if (pickColorMode && event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -723,6 +842,16 @@ class CanvasView @JvmOverloads constructor(
             onColorPicked?.invoke(picked)
             invalidate()
             return true
+        }
+
+        // Editing happens in layer space: a transformed layer draws and
+        // hit-tests in its own coordinates, and the render applies the same
+        // transform, so the stroke lands under the finger.
+        if (tool != Tool.LAYER_TRANSFORM && tool != Tool.LAYER_ORIGIN &&
+            tool != Tool.LAYER_ROTATE && tool != Tool.LAYER_SHEAR) {
+            val local = activeLayerToLocal(x, y)
+            x = local.x
+            y = local.y
         }
 
         when (event.actionMasked) {
@@ -755,6 +884,22 @@ class CanvasView @JvmOverloads constructor(
                     }
                 }
                 when (tool) {
+                    // Layer transform tools: the drag edits layer channels,
+                    // keyed at the playhead when auto-key is on.
+                    Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
+                    Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN -> {
+                        val l = NativeEngine.activeLayer()
+                        layerDragLayer = l
+                        layerDragStart = Pt(x, y)
+                        layerDragX = NativeEngine.layerChannelValue(l, NativeEngine.CH_TX, frameIndex)
+                        layerDragY = NativeEngine.layerChannelValue(l, NativeEngine.CH_TY, frameIndex)
+                        layerDragRot = NativeEngine.layerChannelValue(l, NativeEngine.CH_ROT, frameIndex)
+                        layerDragShear = NativeEngine.layerChannelValue(l, NativeEngine.CH_SHEAR, frameIndex)
+                        layerDragOX = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_X, frameIndex)
+                        layerDragOY = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_Y, frameIndex)
+                        layerDragAngle = kotlin.math.atan2(
+                            y - (layerDragOY + layerDragY), x - (layerDragOX + layerDragX))
+                    }
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft = mutableListOf(start)
                     Tool.ERASER -> {
                         // LM_Eraser: erase along the stroke; ctrl/cmd first
@@ -900,6 +1045,24 @@ class CanvasView @JvmOverloads constructor(
                     return true
                 }
                 when (tool) {
+                    Tool.LAYER_TRANSFORM -> {
+                        writeLayerChannel(NativeEngine.CH_TX, layerDragX + (x - layerDragStart.x))
+                        writeLayerChannel(NativeEngine.CH_TY, layerDragY + (y - layerDragStart.y))
+                    }
+                    Tool.LAYER_ROTATE -> {
+                        val a = kotlin.math.atan2(
+                            y - (layerDragOY + layerDragY), x - (layerDragOX + layerDragX))
+                        writeLayerChannel(NativeEngine.CH_ROT, layerDragRot + (a - layerDragAngle))
+                    }
+                    Tool.LAYER_SHEAR ->
+                        writeLayerChannel(NativeEngine.CH_SHEAR,
+                            layerDragShear + (x - layerDragStart.x) * 2f)
+                    Tool.LAYER_ORIGIN -> {
+                        if (hypot(x - layerDragStart.x, y - layerDragStart.y) < tolerance()) {
+                            val local = activeLayerToLocal(x, y)
+                            moveLayerOrigin(local.x, local.y)
+                        }
+                    }
                     Tool.SELECT_POINT -> {
                         val s = marqueeStart
                         if (s != null) {
@@ -978,6 +1141,8 @@ class CanvasView @JvmOverloads constructor(
                     return true
                 }
                 when (tool) {
+                    Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
+                    Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN -> onCommit?.invoke()
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> {
                         if (draft.isNotEmpty()) {
                             NativeEngine.addStroke(draft.flatMap { listOf(it.x, it.y) }.toFloatArray(),
