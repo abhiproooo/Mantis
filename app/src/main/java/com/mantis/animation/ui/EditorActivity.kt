@@ -34,6 +34,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.mantis.animation.Paths
+import com.mantis.animation.VideoExporter
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
 import java.io.File
@@ -1696,11 +1697,18 @@ class EditorActivity : Activity() {
     }
 
     private fun showExportMenu() {
-        val items = arrayOf("Save project", "Export SVG frames (ZIP)", "Export animated SVG", "Share last export")
+        val items = arrayOf(
+            "Save project",
+            "Export MP4 video (H.264)",
+            "Export SVG frames (ZIP)",
+            "Export animated SVG",
+            "Share last export"
+        )
         AlertDialog.Builder(this).setTitle("Export").setItems(items) { _, which ->
             when (which) {
                 0 -> share(saveProject(), "application/octet-stream")
-                1 -> {
+                1 -> chooseVideoSize()
+                2 -> {
                     val zip = File(Paths.exports(this), "mantis_frames_${System.currentTimeMillis()}.zip")
                     ZipOutputStream(FileOutputStream(zip)).use { out ->
                         for (i in 0 until NativeEngine.frameCount()) {
@@ -1711,17 +1719,80 @@ class EditorActivity : Activity() {
                     }
                     share(zip, "application/zip")
                 }
-                2 -> {
+                3 -> {
                     val svg = File(Paths.exports(this), "mantis_animation_${System.currentTimeMillis()}.svg")
                     svg.writeText(NativeEngine.animatedSvg())
                     share(svg, "image/svg+xml")
                 }
-                3 -> {
+                4 -> {
                     val last = Paths.exports(this).listFiles()?.maxByOrNull { it.lastModified() }
                     if (last != null) share(last, "*/*") else toast("No export yet")
                 }
             }
         }.show()
+    }
+
+    /** Video size options; the project's own canvas is always the first choice. */
+    private fun chooseVideoSize() {
+        val pw = NativeEngine.projectWidth()
+        val ph = NativeEngine.projectHeight()
+        val labels = arrayOf(
+            "Project size (${pw}\u00D7${ph})",
+            "720p (1280\u00D7720)",
+            "1080p (1920\u00D71080)",
+            "Square 720 (720\u00D7720)"
+        )
+        AlertDialog.Builder(this).setTitle("Export MP4").setItems(labels) { _, which ->
+            val size = when (which) {
+                0 -> pw to ph
+                1 -> 1280 to 720
+                2 -> 1920 to 1080
+                else -> 720 to 720
+            }
+            exportVideo(size.first, size.second)
+        }.show()
+    }
+
+    /**
+     * Renders every frame off the UI thread and muxes them into an MP4, then
+     * offers it to the share sheet. Playback is stopped first so the frame the
+     * encoder asks for is the frame the engine draws.
+     */
+    private fun exportVideo(width: Int, height: Int) {
+        val count = NativeEngine.frameCount()
+        if (count <= 0) {
+            toast("Nothing to export")
+            return
+        }
+        if (playing) togglePlay()
+        val out = File(Paths.exports(this), "mantis_${System.currentTimeMillis()}.mp4")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Rendering video")
+            .setMessage("0 / $count frames")
+            .setCancelable(false)
+            .create()
+        dialog.show()
+        val rate = fps
+        Thread {
+            val result = VideoExporter.export(
+                out, width, height, rate, count,
+                frameRenderer = { bmp, index -> NativeEngine.renderClean(bmp, index) },
+                onProgress = { done ->
+                    runOnUiThread { dialog.setMessage("$done / $count frames") }
+                }
+            )
+            runOnUiThread {
+                dialog.dismiss()
+                if (result.ok) {
+                    toast("Saved ${out.name}")
+                    share(out, "video/mp4")
+                } else {
+                    // Never leave a truncated MP4 behind pretending to be an export.
+                    out.delete()
+                    toast("Video export failed: ${result.message}")
+                }
+            }
+        }.start()
     }
 
     private fun share(file: File, mime: String) {

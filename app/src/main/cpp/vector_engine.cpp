@@ -1538,6 +1538,48 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
     AndroidBitmap_unlockPixels(env, bitmap);
 }
 
+// One frame for export: background and artwork only. Guides, the grid and the
+// point/handle overlay are editor aids, so a rendered video must never show
+// them. The caller asks for the frame it wants, so export never disturbs the
+// playhead the user is working at.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
+        JNIEnv* env, jclass, jobject bitmap, jint frameIndex) {
+    if (g.frames.empty()) return;
+    AndroidBitmapInfo info;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) < 0) return;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) < 0) return;
+    uint32_t* px = static_cast<uint32_t*>(pixels);
+    int w = static_cast<int>(info.width);
+    int h = static_cast<int>(info.height);
+    int stride = static_cast<int>(info.stride) / 4;
+    if (stride < w) stride = w;
+
+    int index = std::max(0, std::min(static_cast<int>(frameIndex),
+        static_cast<int>(g.frames.size()) - 1));
+    std::vector<uint32_t> tmp(static_cast<size_t>(w * h),
+        static_cast<uint32_t>(g.background));
+    ViewMap identity{static_cast<float>(w), 0.0f, 0.0f, static_cast<float>(h),
+                     0.0f, 0.0f, 1.0f, w, h};
+    drawFrameLayered(tmp.data(), w, h, g.frames[index], identity, index);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
+    AndroidBitmap_unlockPixels(env, bitmap);
+}
+
+// Project canvas size, so an export can keep the project's aspect ratio.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_projectWidth(JNIEnv*, jclass) {
+    return g.width > 0 ? g.width : 1280;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_projectHeight(JNIEnv*, jclass) {
+    return g.height > 0 ? g.height : 720;
+}
+
 // Render the workspace through the editor view transform. Geometry stays in
 // normalised paper coordinates; the transform maps it into the viewport, so
 // art outside 0..1 is visible and zooming never magnifies a raster.

@@ -33,6 +33,10 @@ object NativeEngine {
     external fun setRuler(enabled: Boolean)
 
     external fun render(bitmap: Bitmap, frameIndex: Int)
+    /** Export-quality frame: artwork and background only, no editor overlay. */
+    external fun renderClean(bitmap: Bitmap, frameIndex: Int)
+    external fun projectWidth(): Int
+    external fun projectHeight(): Int
     external fun hitTest(x: Float, y: Float): Int
     external fun moveSelected(dx: Float, dy: Float)
     external fun deleteSelected()
