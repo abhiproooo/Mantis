@@ -145,6 +145,14 @@ class CreateProjectActivity : Activity() {
         val s = sizes[sizeIndex]
         val name = nameEdit.text.toString().trim().ifEmpty { "Untitled" }
         NativeEngine.createProject(name, s.w, s.h, fps)
+        // The chosen background is part of the project. A gallery image is not
+        // supported by the vector engine yet, so the preset colour is used and
+        // the user is told rather than silently losing the picture.
+        NativeEngine.setBackground(presets[presetIndex])
+        if (backgroundUri != null) {
+            Toast.makeText(this, "Image backgrounds aren't supported yet - using the preset colour",
+                Toast.LENGTH_LONG).show()
+        }
         val file = ProjectStore.save(this, NativeEngine.serializeProject(), name)
         startActivity(Intent(this, EditorActivity::class.java)
             .putExtra("projectPath", file.absolutePath)

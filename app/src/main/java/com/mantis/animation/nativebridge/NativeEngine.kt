@@ -42,6 +42,9 @@ object NativeEngine {
     external fun frameTexts(frameIndex: Int): String
     external fun projectWidth(): Int
     external fun projectHeight(): Int
+    /** Paper background colour (ARGB); saved with the project. */
+    external fun setBackground(color: Int)
+    external fun background(): Int
     external fun hitTest(x: Float, y: Float): Int
     external fun moveSelected(dx: Float, dy: Float)
     external fun deleteSelected()

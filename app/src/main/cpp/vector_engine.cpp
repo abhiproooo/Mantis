@@ -1119,8 +1119,9 @@ bool parsePathToken(const std::string& token, Path& p) {
 std::string serialize() {
     ensureLayers();
     std::ostringstream o;
+    // B<argb> is the paper background; older files simply start with F.
     o << "MANTIS2;" << sanitize(g.name) << ";" << g.width << ";" << g.height << ";" << g.fps
-      << ";F" << g.frames.size() << ";";
+      << ";B" << g.background << ";F" << g.frames.size() << ";";
     // Layer block: L<count>; then name|visible|opacity|parent per layer.
     o << "L" << g.layers.size() << ";";
     for (const Layer& l : g.layers) {
@@ -1164,8 +1165,15 @@ void load(const std::string& data) {
     next.width = std::atoi(t[2].c_str());
     next.height = std::atoi(t[3].c_str());
     next.fps = std::atoi(t[4].c_str());
-    int frameCount = std::atoi(t[5].substr(1).c_str());
+    int frameCount = 0;
     size_t index = 6;
+    if (t.size() > 6 && !t[5].empty() && t[5][0] == 'B') {
+        next.background = std::atoi(t[5].substr(1).c_str());
+        frameCount = std::atoi(t[6].substr(1).c_str());
+        index = 7;
+    } else {
+        frameCount = std::atoi(t[5].substr(1).c_str());
+    }
     // Optional layer block (newer files): L<count>; then Z tokens.
     if (index < t.size() && !t[index].empty() && t[index][0] == 'L') {
         int layerCount = std::atoi(t[index].substr(1).c_str());
@@ -1826,6 +1834,17 @@ Java_com_mantis_animation_nativebridge_NativeEngine_frameTexts(
 }
 
 // Project canvas size, so an export can keep the project's aspect ratio.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBackground(
+        JNIEnv*, jclass, jint color) {
+    g.background = color;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_background(JNIEnv*, jclass) {
+    return g.background;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_projectWidth(JNIEnv*, jclass) {
     return g.width > 0 ? g.width : 1280;
