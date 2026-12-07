@@ -2362,7 +2362,7 @@ class EditorActivity : Activity() {
                 compact = true
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 28), Ui.dp(this@EditorActivity, 28))
-                onClick = { showLayerDashboard(NativeEngine.activeLayer()) }
+                onClick = { showLayerSettings(NativeEngine.activeLayer()) }
             })
         })
     }
@@ -2678,6 +2678,175 @@ class EditorActivity : Activity() {
             }
             canvas.invalidate(); renderLayers(); showMaskDialog(index)
         }.show()
+    }
+
+    /**
+     * Full layer settings, the equivalent of Moho's Layer Settings dialog:
+     * general properties, transform, masking and switch options in one panel,
+     * applied together (one undo step) instead of a chain of menus.
+     */
+    private fun showLayerSettings(index: Int) {
+        if (index < 0 || index >= NativeEngine.layerCount()) return
+        val info = NativeEngine.layerInfo(index).split("|")
+        val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${index + 1}"
+        val visible = (info.getOrNull(1) ?: "1") == "1"
+        val parent = info.getOrNull(3)?.toIntOrNull() ?: -1
+        val locked = (info.getOrNull(4) ?: "0") == "1"
+        val opacity = ((info.getOrNull(2)?.toFloatOrNull() ?: 1f) * 100).toInt()
+        val maskMode = info.getOrNull(6)?.toIntOrNull() ?: 0
+        val maskInvisible = (info.getOrNull(7) ?: "0") == "1"
+        val maskExpand = (info.getOrNull(8) ?: "0") == "1"
+        val maskBase = info.getOrNull(9)?.toIntOrNull() ?: -1
+        val isSwitch = (info.getOrNull(10) ?: "0") == "1"
+        val boneCount = info.getOrNull(11)?.toIntOrNull() ?: 0
+        val flips = (info.getOrNull(12) ?: "0,0").split(",")
+        val children = switchChildNames(index)
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), Ui.dp(this@EditorActivity, 8))
+        }
+        fun header(text: String) {
+            box.addView(TextView(this).apply {
+                this.text = text
+                textSize = 10f
+                setTextColor(Color.parseColor("#FFFF6D00"))
+                setPadding(0, Ui.dp(this@EditorActivity, 12), 0,
+                    Ui.dp(this@EditorActivity, 2))
+            })
+        }
+        fun check(text: String, checked: Boolean): CheckBox =
+            CheckBox(this).apply {
+                this.text = text
+                isChecked = checked
+                textSize = 12f
+                box.addView(this)
+            }
+
+        header("General")
+        val nameEdit = EditText(this).apply {
+            hint = "Layer name"
+            setText(name)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+        box.addView(nameEdit)
+        val visibleBox = check("Visible", visible)
+        val lockedBox = check("Locked", locked)
+
+        val parentNames = ArrayList<String>()
+        val parentIds = ArrayList<Int>()
+        parentNames.add("None (root)"); parentIds.add(-1)
+        for (i in 0 until NativeEngine.layerCount()) {
+            if (i == index) continue
+            parentNames.add(NativeEngine.layerInfo(i).split("|").getOrNull(0)
+                ?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}")
+            parentIds.add(i)
+        }
+        box.addView(TextView(this).apply { text = "Parent" })
+        val parentSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, parentNames)
+            setSelection(parentIds.indexOf(parent).coerceAtLeast(0))
+        }
+        box.addView(parentSpinner)
+
+        header("Transform")
+        val opacityLabel = TextView(this).apply { text = "Opacity $opacity%" }
+        box.addView(opacityLabel)
+        val opacitySeek = SeekBar(this).apply {
+            max = 100
+            progress = opacity
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
+                    opacityLabel.text = "Opacity $value%"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        box.addView(opacitySeek)
+        val flipHBox = check("Flip horizontal", flips.getOrNull(0) == "1")
+        val flipVBox = check("Flip vertical", flips.getOrNull(1) == "1")
+
+        header("Masking")
+        box.addView(TextView(this).apply { text = "Use this layer as a mask" })
+        val maskSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("Off", "Add to mask", "Subtract from mask"))
+            setSelection(maskMode.coerceIn(0, 2))
+        }
+        box.addView(maskSpinner)
+        val maskInvisibleBox = check("Invisible mask", maskInvisible)
+        val maskExpandBox = check("Expand by a pixel", maskExpand)
+        box.addView(TextView(this).apply { text = "Group base alpha" })
+        val maskBaseSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("Off", "Reveal all", "Hide all"))
+            setSelection((maskBase + 1).coerceIn(0, 2))
+        }
+        box.addView(maskBaseSpinner)
+
+        header("Switch")
+        val switchBox = check("Switch layer", isSwitch)
+        val shapeSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                if (children.isEmpty()) arrayOf("No children") else children.toTypedArray())
+            val active = NativeEngine.layerChannelValue(index,
+                NativeEngine.CH_SWITCH, canvas.frameIndex).toInt()
+            setSelection(active.coerceIn(0, (children.size - 1).coerceAtLeast(0)))
+            isEnabled = children.isNotEmpty()
+        }
+        box.addView(shapeSpinner)
+
+        header("Bones")
+        box.addView(TextView(this).apply {
+            text = if (boneCount == 0) "No bones. Use the Bone page to add them."
+            else "$boneCount bone(s). Use the Bone page to pose, bind or key them."
+            textSize = 12f
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Apply") { _, _ ->
+                NativeEngine.pushUndo()
+                NativeEngine.renameLayer(index,
+                    nameEdit.text.toString().ifBlank { "Layer ${index + 1}" })
+                NativeEngine.setLayerVisible(index, visibleBox.isChecked)
+                NativeEngine.setLayerLocked(index, lockedBox.isChecked)
+                NativeEngine.setLayerOpacity(index, opacitySeek.progress / 100f)
+                NativeEngine.setLayerParent(index, parentIds[parentSpinner.selectedItemPosition])
+                NativeEngine.setLayerFlip(index, flipHBox.isChecked, flipVBox.isChecked)
+                NativeEngine.setLayerMask(index, maskSpinner.selectedItemPosition)
+                NativeEngine.setLayerMaskOptions(index, maskInvisibleBox.isChecked,
+                    maskExpandBox.isChecked)
+                NativeEngine.setGroupMaskBase(index, maskBaseSpinner.selectedItemPosition - 1)
+                NativeEngine.setSwitchLayer(index, switchBox.isChecked)
+                if (switchBox.isChecked && children.isNotEmpty()) {
+                    val shape = shapeSpinner.selectedItemPosition.toFloat()
+                    if (canvas.autoKey ||
+                        NativeEngine.layerChannelHasKeys(index, NativeEngine.CH_SWITCH)
+                    ) {
+                        NativeEngine.setLayerChannelKey(index, NativeEngine.CH_SWITCH,
+                            canvas.frameIndex, shape)
+                    } else {
+                        NativeEngine.setLayerBaseValue(index, NativeEngine.CH_SWITCH, shape)
+                    }
+                }
+                canvas.invalidate()
+                renderLayers(); renderTimeline(); renderTracks()
+            }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Delete") { _, _ ->
+                NativeEngine.pushUndo()
+                NativeEngine.deleteLayer(index)
+                canvas.invalidate(); renderLayers(); renderTimeline()
+            }
+            .show()
     }
 
     /** Choose a parent layer; transforms and opacity then inherit from it. */
