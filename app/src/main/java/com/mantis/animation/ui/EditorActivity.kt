@@ -235,6 +235,10 @@ class EditorActivity : Activity() {
     // Timeline cells kept so playback can move the playhead without rebuilding
     // every row: (frame, view, isRuler).
     private val playheadCells = ArrayList<Triple<Int, TextView, Boolean>>()
+    // Timeline body: 0 channels/tracks, 1 motion graph.
+    private var timelineMode = 0
+    private var graphChannel = 0
+    private var graphView: GraphView? = null
 
     private fun icon(type: IconButton.Icon, selected: Boolean = false, onClick: () -> Unit): IconButton =
         IconButton(this).apply {
@@ -1524,14 +1528,21 @@ class EditorActivity : Activity() {
     private fun renderTimeline() {
         frameRow.removeAllViews()
         playheadCells.clear()
+        graphView = null
         val nameW = Ui.dp(this, 54)
         frameRow.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(View(this@EditorActivity), LinearLayout.LayoutParams(nameW, 1))
-            addView(timelineTab("Channels", true) {})
+            addView(timelineTab("Channels", timelineMode == 0) {
+                timelineMode = 0
+                renderTimeline()
+            })
             addView(timelineTab("Sequencer", false) { toast("Sequencer arrives with actions") })
-            addView(timelineTab("Graph", false) { toast("Motion Graph arrives with interpolation editing") })
+            addView(timelineTab("Graph", timelineMode == 1) {
+                timelineMode = 1
+                renderTimeline()
+            })
             addView(timelineTab("\u25C6+", false) { keyActiveLayer() })
             addView(timelineTab("\u25C6-", false) { clearKeysAtPlayhead() })
             addView(timelineTab("+", false) { addFrame() }.apply {
@@ -1558,6 +1569,11 @@ class EditorActivity : Activity() {
                 })
             }
         })
+        if (timelineMode == 1) {
+            renderGraphRows()
+            return
+        }
+
         // Camera track: one row for all camera channels.
         val camModes = HashMap<Int, Int>()
         for (token in NativeEngine.cameraKeyString().split(";")) {
@@ -1810,6 +1826,80 @@ class EditorActivity : Activity() {
                 }
             })
         }
+    }
+
+    /**
+     * Motion graph body: one chip per keyed channel and a draggable curve for
+     * the chosen one. Dragging a key writes its value back at that frame.
+     */
+    private fun renderGraphRows() {
+        val layer = NativeEngine.activeLayer()
+        val keyed = LinkedHashSet<Int>()
+        for (token in NativeEngine.layerKeyString(layer).split(";")) {
+            val ch = token.split(",").getOrNull(0)?.toIntOrNull() ?: continue
+            keyed.add(ch)
+        }
+        if (keyed.isEmpty()) {
+            frameRow.addView(TextView(this).apply {
+                text = "  No keys on this layer"
+                setTextColor(Color.parseColor("#FF9E9E9E"))
+                textSize = 10f
+            })
+            return
+        }
+        if (graphChannel !in keyed) graphChannel = keyed.first()
+        val names = arrayOf("TX", "TY", "Scale", "Rotate", "Shear", "Opacity",
+            "Visible", "Origin X", "Origin Y", "Z", "Switch")
+        frameRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for (ch in keyed) {
+                addView(TextView(this@EditorActivity).apply {
+                    text = names.getOrNull(ch) ?: "Ch$ch"
+                    textSize = 9f
+                    gravity = Gravity.CENTER
+                    setPadding(Ui.dp(this@EditorActivity, 8), 0,
+                        Ui.dp(this@EditorActivity, 8), 0)
+                    setTextColor(if (ch == graphChannel) Color.BLACK else Color.WHITE)
+                    setBackgroundColor(if (ch == graphChannel)
+                        Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+                    setOnClickListener {
+                        graphChannel = ch
+                        renderTimeline()
+                    }
+                })
+            }
+        })
+        val keys = ArrayList<Triple<Int, Float, Int>>()
+        for (token in NativeEngine.layerKeyString(layer).split(";")) {
+            val parts = token.split(",")
+            val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
+            if (ch != graphChannel) continue
+            val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+            val interp = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            keys.add(Triple(fr, NativeEngine.layerChannelValue(layer, ch, fr), interp))
+        }
+        val count = NativeEngine.frameCount().coerceAtLeast(1)
+        val cell = Ui.dp(this, 13)
+        val nameW = Ui.dp(this, 54)
+        val view = GraphView(this).apply {
+            frameCount = count
+            playhead = canvas.frameIndex
+            this.keys = keys
+            layoutParams = LinearLayout.LayoutParams(
+                nameW + count * cell, Ui.dp(this@EditorActivity, 150))
+            onDragStart = { NativeEngine.pushUndo() }
+            onKeyMoved = { frame, value ->
+                NativeEngine.setLayerChannelKey(layer, graphChannel, frame, value)
+                canvas.invalidate()
+            }
+            onDragEnd = {
+                // Rebuilding the row from inside its own touch handler is not
+                // safe, so refresh on the next loop.
+                frameRow.post { renderTimeline() }
+            }
+        }
+        graphView = view
+        frameRow.addView(view)
     }
 
     /** Delete or ease every point key at one frame. */
@@ -2127,6 +2217,10 @@ class EditorActivity : Activity() {
 
     /** Moves just the playhead highlight; used by playback and scrubbing. */
     private fun updatePlayhead() {
+        graphView?.let {
+            it.playhead = canvas.frameIndex
+            it.invalidate()
+        }
         for ((fi, view, isRuler) in playheadCells) {
             val current = fi == canvas.frameIndex
             view.setBackgroundColor(when {
