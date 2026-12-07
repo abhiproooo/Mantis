@@ -596,9 +596,21 @@ class EditorActivity : Activity() {
                 add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
                 add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate() }
                 add("Connect") { canvas.selectConnectedPoints() }
-                add("Scale up") { NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(1.1f); canvas.invalidate() }
-                add("Scale down") { NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(0.9f); canvas.invalidate() }
-                add("Rotate") { NativeEngine.pushUndo(); NativeEngine.vectorRotateSelected(15f); canvas.invalidate() }
+                add("Scale up") {
+                    NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(1.1f)
+                    NativeEngine.recordPointKeys(canvas.frameIndex, canvas.autoKey)
+                    canvas.invalidate()
+                }
+                add("Scale down") {
+                    NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(0.9f)
+                    NativeEngine.recordPointKeys(canvas.frameIndex, canvas.autoKey)
+                    canvas.invalidate()
+                }
+                add("Rotate") {
+                    NativeEngine.pushUndo(); NativeEngine.vectorRotateSelected(15f)
+                    NativeEngine.recordPointKeys(canvas.frameIndex, canvas.autoKey)
+                    canvas.invalidate()
+                }
                 add("Width") { NativeEngine.pushUndo(); seekDialog("Point width", 1, 100, canvas.strokeWidth.toInt()) { canvas.applySelectedPointWidth(it / 1000f) } }
                 add("Color") { NativeEngine.pushUndo(); colorDialog { canvas.applySelectedPointColor(it) } }
                 add("Hide") { NativeEngine.pushUndo(); canvas.hideSelectedPoints() }
@@ -1749,6 +1761,73 @@ class EditorActivity : Activity() {
                 }
             })
         }
+
+        // Point animation keys of the selected layer, one row aggregated per
+        // frame so hundreds of anchors do not explode the timeline.
+        val pointModes = HashMap<Int, Int>()
+        for (token in NativeEngine.pointKeyString(activeLayer).split(";")) {
+            if (token.isBlank()) continue
+            val parts = token.split(",")
+            val fr = parts.getOrNull(2)?.toIntOrNull() ?: continue
+            val mode = parts.getOrNull(3)?.toIntOrNull() ?: 0
+            pointModes[fr] = maxOf(pointModes[fr] ?: 0, mode)
+        }
+        if (pointModes.isNotEmpty()) {
+            frameRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@EditorActivity).apply {
+                    text = "  Points"
+                    textSize = 8f
+                    setTextColor(Color.parseColor("#FFF48FB1"))
+                    layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 14))
+                })
+                for (fi in 0 until count) {
+                    val mode = pointModes[fi]
+                    addView(TextView(this@EditorActivity).apply {
+                        text = when (mode) {
+                            null -> ""
+                            2 -> "\u25AE"
+                            1 -> "\u25C7"
+                            else -> "\u25C6"
+                        }
+                        textSize = 7f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.parseColor("#FFF48FB1"))
+                        layoutParams = LinearLayout.LayoutParams(
+                            cell, Ui.dp(this@EditorActivity, 14))
+                        playheadCells.add(Triple(fi, this, false))
+                        setOnClickListener { goToFrame(fi) }
+                        if (mode != null) {
+                            setOnLongClickListener { showPointKeyMenu(activeLayer, fi); true }
+                        }
+                    })
+                }
+            })
+        }
+    }
+
+    /** Delete or ease every point key at one frame. */
+    private fun showPointKeyMenu(layer: Int, frame: Int) {
+        val items = arrayOf(
+            "Delete point keys",
+            "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
+        )
+        AlertDialog.Builder(this).setTitle("Points \u00B7 frame $frame").setItems(items) { _, which ->
+            NativeEngine.pushUndo()
+            if (which == 0) {
+                NativeEngine.removePointKeysAt(layer, frame)
+            } else {
+                for (token in NativeEngine.pointKeyString(layer).split(";")) {
+                    val parts = token.split(",")
+                    val uid = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                    val ch = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                    val fr = parts.getOrNull(2)?.toIntOrNull() ?: continue
+                    if (fr == frame) NativeEngine.setPointKeyInterp(layer, uid, ch, frame, which - 1)
+                }
+            }
+            canvas.invalidate(); renderTimeline()
+        }.show()
     }
 
     /** Delete, retime or ease one bone key. */

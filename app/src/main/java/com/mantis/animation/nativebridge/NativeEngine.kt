@@ -137,6 +137,18 @@ object NativeEngine {
     external fun vectorImportSvg(svg: String): Int
     external fun vectorOverlay(enabled: Boolean)
     external fun vectorPathCount(): Int
+    /** Anchor ids of a path, in order (stable across frame copies). */
+    external fun vectorAnchorUids(pathId: Int): IntArray
+
+    // Point animation: anchor positions as keyed channels.
+    /** Keys the selected anchors at a frame; autoKey also creates new tracks. */
+    external fun recordPointKeys(frame: Int, autoKey: Boolean)
+    /** "anchorUid,channel,frame,easing" for every point key on a layer. */
+    external fun pointKeyString(layer: Int): String
+    external fun pointChannelValue(layer: Int, uid: Int, channel: Int, frame: Int): Float
+    external fun removePointKeysAt(layer: Int, frame: Int)
+    external fun removePointChannelKey(layer: Int, uid: Int, channel: Int, frame: Int)
+    external fun setPointKeyInterp(layer: Int, uid: Int, channel: Int, frame: Int, interp: Int)
     external fun vectorPathLayer(pathId: Int): Int
     external fun vectorSelectedPath(): Int
     external fun vectorSelectedAnchor(): Int

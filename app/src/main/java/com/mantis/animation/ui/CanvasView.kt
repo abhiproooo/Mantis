@@ -1285,8 +1285,10 @@ class CanvasView @JvmOverloads constructor(
                         }
                     }
                     Tool.LASSO -> {
-                        if (NativeEngine.vectorSelectedPath() >= 0)
+                        if (NativeEngine.vectorSelectedPath() >= 0) {
                             NativeEngine.vectorMoveSelected(x - last.x, y - last.y)
+                            NativeEngine.recordPointKeys(frameIndex, autoKey)
+                        }
                         if (selectedIndex >= 0) NativeEngine.moveSelected(x - last.x, y - last.y)
                     }
                     Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
@@ -1307,6 +1309,9 @@ class CanvasView @JvmOverloads constructor(
                             if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dy = 0f else dx = 0f
                         }
                         NativeEngine.vectorMoveSelected(dx, dy)
+                        // Auto-key (or an existing point track) turns the move
+                        // into keys at this frame.
+                        NativeEngine.recordPointKeys(frameIndex, autoKey)
                     }
                     Tool.MAGNET -> {
                         // Moho's magnet brush: nearby points follow the drag

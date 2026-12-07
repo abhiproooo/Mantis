@@ -30,6 +30,9 @@ struct Anchor {
     bool selected = false;
     bool hidden = false; // LK_SelectPoints fHidden / Shy group
     int color = 0;       // point.fColor override; 0 = inherit path stroke
+    // Stable identity across duplicated frames, so point animation tracks can
+    // follow the same point through the whole document.
+    int uid = 0;
 };
 
 struct Segment {
@@ -82,6 +85,13 @@ struct Key {
     int interp = INTERP_SMOOTH;
 };
 
+// One anchor's animatable position (x and y), shared by every frame copy of
+// that anchor because they all carry the same uid.
+struct PointTrack {
+    int anchorUid = 0;
+    std::vector<Key> keys[2];
+};
+
 // One bone of a layer's skeleton. Bones nest: a child's head and rest angle
 // are expressed in its parent bone's space, so moving a parent carries the
 // whole chain. The animated angle is the main driver (smart bones read it).
@@ -127,6 +137,8 @@ struct Layer {
     // Skeleton. A layer with bones deforms its own artwork and every
     // descendant's, like a Moho bone layer.
     std::vector<Bone> bones;
+    // Animated point channels, keyed by the anchor's stable uid.
+    std::vector<PointTrack> pointTracks;
     // Mirrors around the layer origin, like Moho's Flip Layer.
     bool flipH = false;
     bool flipV = false;
@@ -189,6 +201,10 @@ struct Project {
 };
 
 Project g;
+
+// Anchor ids only have to be unique inside a document, so a process-wide
+// counter is enough; loading a project bumps it past the largest stored id.
+int nextAnchorUid = 1;
 
 Frame& currentFrame();
 
@@ -464,6 +480,67 @@ float layerChannel(const Layer& l, int ch, int frame) {
         ch == CH_VISIBLE || ch == CH_SWITCH);
 }
 
+PointTrack* findPointTrack(Layer& l, int uid, bool create) {
+    for (PointTrack& t : l.pointTracks) if (t.anchorUid == uid) return &t;
+    if (!create || uid <= 0) return nullptr;
+    PointTrack t;
+    t.anchorUid = uid;
+    l.pointTracks.push_back(t);
+    return &l.pointTracks.back();
+}
+
+const PointTrack* findPointTrack(const Layer& l, int uid) {
+    for (const PointTrack& t : l.pointTracks) if (t.anchorUid == uid) return &t;
+    return nullptr;
+}
+
+// Animated value of one anchor coordinate, falling back to the stored point.
+float pointChannel(const Layer& l, int uid, int ch, int frame, float fallback) {
+    const PointTrack* t = findPointTrack(l, uid);
+    if (!t) return fallback;
+    return evalKeyTrack(t->keys[ch], fallback, frame);
+}
+
+void setPointKey(Layer& l, int uid, int ch, int frame, float value) {
+    if (ch < 0 || ch > 1) return;
+    PointTrack* t = findPointTrack(l, uid, true);
+    if (!t) return;
+    for (Key& k : t->keys[ch]) {
+        if (k.frame == frame) { k.value = value; return; }
+    }
+    Key k;
+    k.frame = frame;
+    k.value = value;
+    t->keys[ch].push_back(k);
+    std::sort(t->keys[ch].begin(), t->keys[ch].end(),
+        [](const Key& a, const Key& b) { return a.frame < b.frame; });
+}
+
+void removePointKey(Layer& l, int uid, int ch, int frame) {
+    if (ch < 0 || ch > 1) return;
+    PointTrack* t = findPointTrack(l, uid, false);
+    if (!t) return;
+    t->keys[ch].erase(std::remove_if(t->keys[ch].begin(), t->keys[ch].end(),
+        [frame](const Key& k) { return k.frame == frame; }), t->keys[ch].end());
+}
+
+// Writes animated point values into the current frame's stored anchors, so
+// hit tests, the point overlay and bounds all see what is on screen.
+void syncPointTracks(int frame) {
+    if (g.frames.empty()) return;
+    int index = std::max(0, std::min(frame, static_cast<int>(g.frames.size()) - 1));
+    Frame& f = g.frames[index];
+    for (Path& p : f.paths) {
+        if (p.layerId < 0 || p.layerId >= static_cast<int>(g.layers.size())) continue;
+        const Layer& l = g.layers[p.layerId];
+        if (l.pointTracks.empty()) continue;
+        for (Anchor& a : p.anchors) {
+            a.pos.x = pointChannel(l, a.uid, 0, index, a.pos.x);
+            a.pos.y = pointChannel(l, a.uid, 1, index, a.pos.y);
+        }
+    }
+}
+
 void setLayerKey(Layer& l, int ch, int frame, float value) {
     if (ch < 0 || ch > CH_SWITCH) return;
     std::vector<Key>& keys = channelKeys(l, ch);
@@ -607,9 +684,14 @@ void redoStep() {
     g.selected = -1;
 }
 
+void assignUids(Path& p) {
+    for (Anchor& a : p.anchors) if (a.uid <= 0) a.uid = nextAnchorUid++;
+}
+
 int addPath(Frame& f, Path p) {
     ensureLayers();
     p.layerId = g.activeLayer;
+    assignUids(p);
     f.paths.push_back(p);
     return static_cast<int>(f.paths.size()) - 1;
 }
@@ -1329,10 +1411,19 @@ Skin makeSkin(int layerId, int frame) {
     return skin;
 }
 
-Path mapPath(const Path& in, const ViewMap& m, const Aff& xf, const Skin* skin = nullptr) {
+Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
+             const Skin* skin = nullptr, int frame = 0) {
     Path out = in;
     for (Anchor& a : out.anchors) {
         V2 p{a.pos.x, a.pos.y};
+        // Point animation: a tracked anchor takes its value at this frame.
+        if (in.layerId >= 0 && in.layerId < static_cast<int>(g.layers.size())) {
+            const Layer& owner = g.layers[in.layerId];
+            if (!owner.pointTracks.empty()) {
+                p.x = pointChannel(owner, a.uid, 0, frame, p.x);
+                p.y = pointChannel(owner, a.uid, 1, frame, p.y);
+            }
+        }
         V2 ih{a.inHandle.x, a.inHandle.y};
         V2 oh{a.outHandle.x, a.outHandle.y};
         if (skin && skin->active) {
@@ -1418,7 +1509,7 @@ void buildGroupMask(std::vector<uint8_t>& mask, int w, int h, const Frame& frame
         }
         for (const Path& pt : frame.paths) {
             if (pt.layerId != li) continue;
-            drawVectorPath(scratch.data(), w, h, mapPath(pt, m, xf, &skin));
+            drawVectorPath(scratch.data(), w, h, mapPath(pt, m, xf, &skin, frameIndex));
         }
         for (size_t i = 0; i < n; ++i) {
             if (scratch[i] == 0) continue;
@@ -1448,7 +1539,8 @@ void buildGroupMask(std::vector<uint8_t>& mask, int w, int h, const Frame& frame
 
 // Draws one layer's own artwork into a buffer.
 void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
-                   const Aff& xf, float op, int li, const Skin* skin = nullptr) {
+                   const Aff& xf, float op, int li, int frameIndex,
+                   const Skin* skin = nullptr) {
     for (const Shape& s : frame.shapes) {
         if (s.layerId != li) continue;
         Shape q = mapShape(s, m, xf, skin);
@@ -1457,7 +1549,7 @@ void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap
     }
     for (const Path& p : frame.paths) {
         if (p.layerId != li) continue;
-        Path q = mapPath(p, m, xf, skin);
+        Path q = mapPath(p, m, xf, skin, frameIndex);
         if (op < 0.999f) {
             q.fillColor = fadeColor(q.fillColor, op);
             q.strokeColor = fadeColor(q.strokeColor, op);
@@ -1488,7 +1580,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         Skin skin = makeSkin(li, frameIndex);
         int grp = maskGroupOf(li);
         if (grp < 0) {
-            drawLayerInto(px, w, h, frame, m, xf, op, li, &skin);
+            drawLayerInto(px, w, h, frame, m, xf, op, li, frameIndex, &skin);
             continue;
         }
         auto it = masks.find(grp);
@@ -1499,7 +1591,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         }
         const std::vector<uint8_t>& mask = it->second;
         layerBuf.assign(static_cast<size_t>(w) * h, 0u);
-        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li, &skin);
+        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li, frameIndex, &skin);
         for (size_t i = 0; i < layerBuf.size(); ++i) {
             if (layerBuf[i] != 0 && mask[i]) blend(&px[i], layerBuf[i]);
         }
@@ -1600,7 +1692,7 @@ std::string serializePath(const Path& p) {
         o << "/A" << a.pos.x << "," << a.pos.y << "," << a.inHandle.x << "," << a.inHandle.y
           << "," << a.outHandle.x << "," << a.outHandle.y << "," << a.curvature << ","
           << a.width << "," << (a.selected ? 1 : 0) << "," << (a.hidden ? 1 : 0)
-          << "," << a.color;
+          << "," << a.color << "," << a.uid;
     }
     o << "/S";
     for (size_t i = 0; i < p.segments.size(); ++i) o << (i ? "," : "") << (p.segments[i].on ? 1 : 0);
@@ -1646,6 +1738,7 @@ bool parsePathToken(const std::string& token, Path& p) {
         anchor.selected = std::atoi(a[8].c_str()) != 0;
         anchor.hidden = a.size() > 9 && std::atoi(a[9].c_str()) != 0;
         anchor.color = a.size() > 10 ? std::atoi(a[10].c_str()) : 0;
+        anchor.uid = a.size() > 11 ? std::atoi(a[11].c_str()) : 0;
         p.anchors.push_back(anchor);
     }
     if (static_cast<int>(p.anchors.size()) < anchorCount) return false;
@@ -1683,6 +1776,13 @@ std::string serialize() {
             o << "|W" << (l.isSwitch ? 1 : 0) << "," << l.switchBase;
         if (l.flipH || l.flipV)
             o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
+        for (const PointTrack& tr : l.pointTracks) {
+            for (int ch = 0; ch < 2; ++ch) {
+                for (const Key& k : tr.keys[ch])
+                    o << "|R" << tr.anchorUid << "," << ch << "," << k.frame
+                      << "," << k.value << "," << k.interp;
+            }
+        }
         for (size_t bi = 0; bi < l.bones.size(); ++bi) {
             const Bone& b = l.bones[bi];
             o << "|N" << sanitize(b.name) << "," << b.parent
@@ -1772,6 +1872,24 @@ void load(const std::string& data) {
             }
             for (size_t pi = 6 + CH_COUNT; pi < parts.size(); ++pi) {
                 const std::string& kv = parts[pi];
+                if (kv.size() > 1 && kv[0] == 'R') {
+                    std::vector<std::string> rp = split(kv.substr(1), ',');
+                    if (rp.size() >= 4) {
+                        int uid = std::atoi(rp[0].c_str());
+                        int ch = std::atoi(rp[1].c_str());
+                        if (uid > 0 && ch >= 0 && ch < 2) {
+                            PointTrack* tr = findPointTrack(l, uid, true);
+                            if (tr) {
+                                Key k;
+                                k.frame = std::atoi(rp[2].c_str());
+                                k.value = static_cast<float>(std::atof(rp[3].c_str()));
+                                if (rp.size() > 4) k.interp = std::atoi(rp[4].c_str());
+                                tr->keys[ch].push_back(k);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'X') {
                     std::vector<std::string> xp = split(kv.substr(1), ',');
                     if (xp.size() > 0) l.flipH = std::atoi(xp[0].c_str()) != 0;
@@ -1850,6 +1968,12 @@ void load(const std::string& data) {
             for (Bone& b : l.bones) {
                 for (int ch = 0; ch < 3; ++ch) {
                     std::sort(b.keys[ch].begin(), b.keys[ch].end(),
+                        [](const Key& a, const Key& k) { return a.frame < k.frame; });
+                }
+            }
+            for (PointTrack& tr : l.pointTracks) {
+                for (int ch = 0; ch < 2; ++ch) {
+                    std::sort(tr.keys[ch].begin(), tr.keys[ch].end(),
                         [](const Key& a, const Key& k) { return a.frame < k.frame; });
                 }
             }
@@ -1966,6 +2090,15 @@ void load(const std::string& data) {
     g.selectedPath = -1;
     g.selectedAnchor = -1;
     g.selectedSegment = -1;
+    // Older files have no anchor ids. Give every anchor one and keep the
+    // counter ahead of every stored id, so point tracks stay unique.
+    int maxUid = 0;
+    for (const Frame& f : g.frames)
+        for (const Path& p : f.paths)
+            for (const Anchor& a : p.anchors) maxUid = std::max(maxUid, a.uid);
+    nextAnchorUid = std::max(nextAnchorUid, maxUid + 1);
+    for (Frame& f : g.frames)
+        for (Path& p : f.paths) assignUids(p);
 }
 
 Path makePrimitivePath(int kind, float x1, float y1, float x2, float y2,
@@ -2229,6 +2362,7 @@ JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_selectFrame(JNIEnv*, jclass, jint index) {
     g.current = std::max(0, std::min(static_cast<int>(index), static_cast<int>(g.frames.size()) - 1));
     g.selected = -1;
+    syncPointTracks(g.current);
 }
 
 JNIEXPORT void JNICALL
@@ -4175,6 +4309,111 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneChannelHasKeys(
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return JNI_FALSE;
     if (channel < 0 || channel > 2) return JNI_FALSE;
     return g.layers[id].bones[bone].keys[channel].empty() ? JNI_FALSE : JNI_TRUE;
+}
+
+// ---------------------------------------------------------------------------
+// Point animation: record the selected anchors' positions as keys.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_recordPointKeys(
+        JNIEnv*, jclass, jint frame, jboolean autoKey) {
+    Frame& f = currentFrame();
+    for (Path& p : f.paths) {
+        if (p.layerId < 0 || p.layerId >= static_cast<int>(g.layers.size())) continue;
+        Layer& l = g.layers[p.layerId];
+        for (Anchor& a : p.anchors) {
+            if (!a.selected || a.hidden) continue;
+            // Anchors created by a split or merge get their id here, since
+            // only this frame has them.
+            if (a.uid <= 0) a.uid = nextAnchorUid++;
+            // With auto-key off, only already animated anchors get new keys,
+            // matching how layer channels behave.
+            if (autoKey != JNI_TRUE && findPointTrack(l, a.uid) == nullptr) continue;
+            setPointKey(l, a.uid, 0, frame, a.pos.x);
+            setPointKey(l, a.uid, 1, frame, a.pos.y);
+        }
+    }
+}
+
+// "anchorUid,channel,frame,easing" for every point key on a layer.
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_pointKeyString(
+        JNIEnv* env, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return env->NewStringUTF("");
+    std::ostringstream o;
+    bool first = true;
+    for (const PointTrack& t : g.layers[id].pointTracks) {
+        for (int ch = 0; ch < 2; ++ch) {
+            for (const Key& k : t.keys[ch]) {
+                if (!first) o << ";";
+                first = false;
+                o << t.anchorUid << "," << ch << "," << k.frame << "," << k.interp;
+            }
+        }
+    }
+    return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_pointChannelValue(
+        JNIEnv*, jclass, jint id, jint uid, jint ch, jint frame) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
+    if (ch < 0 || ch > 1) return 0.0f;
+    const PointTrack* t = findPointTrack(g.layers[id], uid);
+    if (!t) return 0.0f;
+    return evalKeyTrack(t->keys[ch], 0.0f, frame);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removePointKeysAt(
+        JNIEnv*, jclass, jint id, jint frame) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    for (PointTrack& t : g.layers[id].pointTracks) {
+        for (int ch = 0; ch < 2; ++ch) {
+            t.keys[ch].erase(std::remove_if(t.keys[ch].begin(), t.keys[ch].end(),
+                [frame](const Key& k) { return k.frame == frame; }), t.keys[ch].end());
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removePointChannelKey(
+        JNIEnv*, jclass, jint id, jint uid, jint ch, jint frame) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    removePointKey(g.layers[id], uid, ch, frame);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setPointKeyInterp(
+        JNIEnv*, jclass, jint id, jint uid, jint ch, jint frame, jint interp) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    PointTrack* t = findPointTrack(g.layers[id], uid, false);
+    if (!t || ch < 0 || ch > 1) return;
+    for (Key& k : t->keys[ch]) {
+        if (k.frame == frame) {
+            k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
+            return;
+        }
+    }
+}
+
+// Anchor ids of one path, in order, so a client can address animated points.
+JNIEXPORT jintArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorAnchorUids(
+        JNIEnv* env, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size()))
+        return env->NewIntArray(0);
+    const Path& p = f.paths[pathId];
+    jintArray arr = env->NewIntArray(static_cast<jsize>(p.anchors.size()));
+    if (!arr) return arr;
+    std::vector<jint> uids;
+    uids.reserve(p.anchors.size());
+    for (const Anchor& a : p.anchors) uids.push_back(static_cast<jint>(a.uid));
+    env->SetIntArrayRegion(arr, 0, static_cast<jsize>(uids.size()), uids.data());
+    return arr;
 }
 
 // "bone,channel,frame,easing" for every bone key on a layer.
