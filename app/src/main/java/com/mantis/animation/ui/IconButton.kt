@@ -26,7 +26,7 @@ class IconButton @JvmOverloads constructor(
         ERASE_EDGE, PAINT_BUCKET, OPTIONS,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE,
-        PENCIL, EYEDROPPER, SHAPES, Z_AXIS
+        PENCIL, EYEDROPPER, SHAPES, Z_AXIS, BONE, BONE_ROTATE
     }
 
     var icon: Icon = Icon.MORE
@@ -428,6 +428,27 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawPath(p, paint)
                 canvas.drawArc(RectF(cx - s * 0.85f, cy - s * 0.75f, cx + s * 0.1f, cy + s * 0.15f), 90f, 120f, false, paint)
                 canvas.drawCircle(cx + s * 0.65f, cy + s * 0.65f, s * 0.16f, fillPaint)
+            }
+            Icon.BONE -> {
+                // A bone: shaft with knobs at both ends.
+                canvas.drawLine(cx - s * 0.55f, cy + s * 0.55f,
+                    cx + s * 0.55f, cy - s * 0.55f, paint)
+                canvas.drawCircle(cx - s * 0.6f, cy + s * 0.6f, s * 0.22f, fillPaint)
+                canvas.drawCircle(cx + s * 0.6f, cy - s * 0.6f, s * 0.22f, fillPaint)
+            }
+            Icon.BONE_ROTATE -> {
+                // Bone with a rotation arc around its head.
+                canvas.drawLine(cx - s * 0.35f, cy + s * 0.65f,
+                    cx + s * 0.45f, cy - s * 0.25f, paint)
+                canvas.drawCircle(cx - s * 0.42f, cy + s * 0.7f, s * 0.18f, fillPaint)
+                canvas.drawCircle(cx + s * 0.5f, cy - s * 0.3f, s * 0.18f, fillPaint)
+                val arc = android.graphics.RectF(cx - s * 0.85f, cy - s * 0.85f,
+                    cx + s * 0.15f, cy + s * 0.15f)
+                canvas.drawArc(arc, 200f, 125f, false, paint)
+                canvas.drawLine(cx - s * 0.9f, cy - s * 0.35f,
+                    cx - s * 0.65f, cy - s * 0.55f, paint)
+                canvas.drawLine(cx - s * 0.9f, cy - s * 0.35f,
+                    cx - s * 0.6f, cy - s * 0.2f, paint)
             }
             Icon.Z_AXIS -> {
                 // Depth axis: a diagonal arrow running back into the screen,

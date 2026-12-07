@@ -32,7 +32,8 @@ class CanvasView @JvmOverloads constructor(
         FREEHAND, BLOB_BRUSH, INSERT_POINT, CURVE, SELECT_POINT, TRANSFORM_POINTS,
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
-        LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z
+        LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
+        BONE_ADD, BONE_ROTATE
     }
 
     var frameIndex: Int = 0
@@ -100,6 +101,9 @@ class CanvasView @JvmOverloads constructor(
     private var layerDragRot = 0f
     private var layerDragShear = 0f
     private var layerDragZ = 0f
+    private var boneDragIndex = -1
+    private var boneDragValue = 0f
+    private var boneDragStartAngle = 0f
     private var layerDragOX = 0.5f
     private var layerDragOY = 0.5f
     private var layerDragAngle = 0f
@@ -142,6 +146,12 @@ class CanvasView @JvmOverloads constructor(
         style = Paint.Style.FILL
         typeface = android.graphics.Typeface.DEFAULT
     }
+
+    private val bonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val boneFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -346,6 +356,7 @@ class CanvasView @JvmOverloads constructor(
         canvas.drawLine(centre.x - arm, centre.y, centre.x + arm, centre.y, centerPaint)
         canvas.drawLine(centre.x, centre.y - arm, centre.x, centre.y + arm, centerPaint)
         drawVectorEditorOverlay(canvas)
+        drawBoneOverlay(canvas)
     }
 
     /**
@@ -503,6 +514,67 @@ class CanvasView @JvmOverloads constructor(
             val b = viewPoint(e0.x, e0.y)
             canvas.drawRect(minOf(a.x, b.x), minOf(a.y, b.y),
                 maxOf(a.x, b.x), maxOf(a.y, b.y), selectionPaint)
+        }
+    }
+
+    /**
+     * Bones of the active layer, drawn in view space: faint rest pose, solid
+     * posed bone, a head circle and a tail triangle. The selected bone is
+     * orange and shows its influence radius.
+     */
+    private fun drawBoneOverlay(canvas: Canvas) {
+        if (tool != Tool.BONE_ADD && tool != Tool.BONE_ROTATE) return
+        val layer = NativeEngine.activeLayer()
+        val count = NativeEngine.boneCount(layer)
+        if (count == 0) return
+        val data = NativeEngine.boneData(layer, frameIndex)
+        val world = NativeEngine.layerWorldMatrix(layer, frameIndex)
+        if (world.size < 6) return
+        fun toView(x: Float, y: Float): Pt {
+            val px = world[0] * x + world[2] * y + world[4]
+            val py = world[1] * x + world[3] * y + world[5]
+            return viewPoint(px, py)
+        }
+        val density = resources.displayMetrics.density
+        val selected = NativeEngine.selectedBone()
+        for (i in 0 until count) {
+            val o = i * 12
+            if (o + 11 >= data.size) break
+            val poseH = toView(data[o + 5], data[o + 6])
+            val poseT = toView(data[o + 7], data[o + 8])
+            val restH = toView(data[o + 1], data[o + 2])
+            val restT = toView(data[o + 3], data[o + 4])
+            val active = i == selected
+            // Rest pose stays faint so a pose reads against it.
+            bonePaint.color = Color.parseColor("#55FFFFFF")
+            bonePaint.strokeWidth = 1f * density
+            canvas.drawLine(restH.x, restH.y, restT.x, restT.y, bonePaint)
+            bonePaint.color = Color.parseColor(if (active) "#FFFF6D00" else "#FFBDBDBD")
+            bonePaint.strokeWidth = 2f * density
+            canvas.drawLine(poseH.x, poseH.y, poseT.x, poseT.y, bonePaint)
+            boneFillPaint.color = bonePaint.color
+            canvas.drawCircle(poseH.x, poseH.y, 3.5f * density, boneFillPaint)
+            val angle = atan2(poseT.y - poseH.y, poseT.x - poseH.x)
+            val wing = 4f * density
+            val tip = Pt(poseT.x + kotlin.math.cos(angle) * wing,
+                poseT.y + kotlin.math.sin(angle) * wing)
+            val a1 = Pt(poseT.x + kotlin.math.cos(angle + 2.5f) * wing,
+                poseT.y + kotlin.math.sin(angle + 2.5f) * wing)
+            val a2 = Pt(poseT.x + kotlin.math.cos(angle - 2.5f) * wing,
+                poseT.y + kotlin.math.sin(angle - 2.5f) * wing)
+            val tri = android.graphics.Path().apply {
+                moveTo(tip.x, tip.y); lineTo(a1.x, a1.y); lineTo(a2.x, a2.y); close()
+            }
+            canvas.drawPath(tri, boneFillPaint)
+            if (active) {
+                // Influence radius: points inside it follow this bone.
+                bonePaint.color = Color.parseColor("#33FF6D00")
+                bonePaint.strokeWidth = 1f * density
+                val r = data[o + 9]
+                val edge = toView(data[o + 5] + r, data[o + 6])
+                val radius = hypot(edge.x - poseH.x, edge.y - poseH.y)
+                canvas.drawCircle(poseH.x, poseH.y, radius, bonePaint)
+            }
         }
     }
 
@@ -896,6 +968,28 @@ class CanvasView @JvmOverloads constructor(
                         layerDragAngle = kotlin.math.atan2(
                             y - (layerDragOY + layerDragY), x - (layerDragOX + layerDragX))
                     }
+                    Tool.BONE_ADD -> Unit
+                    Tool.BONE_ROTATE -> {
+                        val layer = NativeEngine.activeLayer()
+                        val count = NativeEngine.boneCount(layer)
+                        val data = NativeEngine.boneData(layer, frameIndex)
+                        var best = -1
+                        var bestDist = Float.MAX_VALUE
+                        for (i in 0 until count) {
+                            val o = i * 12
+                            if (o + 6 >= data.size) break
+                            val d = hypot(x - data[o + 5], y - data[o + 6])
+                            if (d < bestDist) { bestDist = d; best = i }
+                        }
+                        if (best >= 0 && bestDist < tolerance() * 2.5f) {
+                            NativeEngine.selectBone(layer, best)
+                            boneDragIndex = best
+                            boneDragValue = NativeEngine.boneChannelValue(layer, best, 0, frameIndex)
+                            boneDragStartAngle = atan2(y - data[best * 12 + 6], x - data[best * 12 + 5])
+                        } else {
+                            boneDragIndex = -1
+                        }
+                    }
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft = mutableListOf(start)
                     Tool.ERASER -> {
                         // LM_Eraser: erase along the stroke; ctrl/cmd first
@@ -1059,6 +1153,24 @@ class CanvasView @JvmOverloads constructor(
                         writeLayerChannel(NativeEngine.CH_Z,
                             (layerDragZ - (y - layerDragStart.y) * 2f)
                                 .coerceIn(-0.9f, 20f))
+                    Tool.BONE_ROTATE -> {
+                        if (boneDragIndex >= 0) {
+                            val layer = NativeEngine.activeLayer()
+                            val data = NativeEngine.boneData(layer, frameIndex)
+                            val o = boneDragIndex * 12
+                            if (o + 6 < data.size) {
+                                val a = atan2(y - data[o + 6], x - data[o + 5])
+                                val value = boneDragValue + (a - boneDragStartAngle)
+                                if (autoKey ||
+                                    NativeEngine.boneChannelHasKeys(layer, boneDragIndex, 0)
+                                ) NativeEngine.setBoneChannelKey(
+                                    layer, boneDragIndex, 0, frameIndex, value)
+                                else NativeEngine.setBoneBaseValue(
+                                    layer, boneDragIndex, 0, value)
+                            }
+                            invalidate()
+                        }
+                    }
                     Tool.LAYER_ORIGIN -> {
                         if (hypot(x - layerDragStart.x, y - layerDragStart.y) < tolerance()) {
                             val local = activeLayerToLocal(x, y)
@@ -1143,6 +1255,14 @@ class CanvasView @JvmOverloads constructor(
                     return true
                 }
                 when (tool) {
+                    Tool.BONE_ADD -> {
+                        if (hypot(x - start.x, y - start.y) > tolerance()) {
+                            NativeEngine.addBone(NativeEngine.activeLayer(),
+                                start.x, start.y, x, y, NativeEngine.selectedBone())
+                            invalidate()
+                        }
+                    }
+                    Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
                     Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
                     Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN, Tool.LAYER_Z -> onCommit?.invoke()
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> {

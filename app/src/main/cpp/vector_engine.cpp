@@ -82,6 +82,23 @@ struct Key {
     int interp = INTERP_SMOOTH;
 };
 
+// One bone of a layer's skeleton. Bones nest: a child's head and rest angle
+// are expressed in its parent bone's space, so moving a parent carries the
+// whole chain. The animated angle is the main driver (smart bones read it).
+struct Bone {
+    std::string name = "Bone";
+    int parent = -1;
+    V2 head;              // rest head, in parent bone space (layer space for roots)
+    float restAngle = 0;  // rest direction, in parent bone space
+    float length = 0.2f;  // paper units
+    float strength = 0.2f; // influence radius for automatic binding
+    float baseAngle = 0;
+    float baseX = 0;
+    float baseY = 0;
+    // 0 angle, 1 x offset, 2 y offset
+    std::vector<Key> keys[3];
+};
+
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
 struct Layer {
     std::string name = "Layer";
@@ -105,6 +122,9 @@ struct Layer {
     bool isSwitch = false;
     int switchBase = 0;
     std::vector<Key> switchKeys;
+    // Skeleton. A layer with bones deforms its own artwork and every
+    // descendant's, like a Moho bone layer.
+    std::vector<Bone> bones;
 };
 
 struct Frame {
@@ -132,6 +152,7 @@ struct Project {
     bool showHandles = false;
     std::vector<Layer> layers;
     int activeLayer = 0;
+    int selectedBone = -1;
 };
 
 Project g;
@@ -379,10 +400,11 @@ float channelBase(const Layer& l, int ch) {
     return ch == CH_SWITCH ? static_cast<float>(l.switchBase) : l.base[ch];
 }
 
-float layerChannel(const Layer& l, int ch, int frame) {
-    if (ch < 0 || ch > CH_SWITCH) return 0.0f;
-    const std::vector<Key>& keys = channelKeys(l, ch);
-    if (keys.empty()) return channelBase(l, ch);
+// Shared key evaluation: sparse keys with smooth, linear or hold easing.
+// discrete forces hold for channels that only make sense as steps.
+float evalKeyTrack(const std::vector<Key>& keys, float base, int frame,
+                   bool discrete = false) {
+    if (keys.empty()) return base;
     if (frame <= keys.front().frame) return keys.front().value;
     if (frame >= keys.back().frame) return keys.back().value;
     for (size_t i = 1; i < keys.size(); ++i) {
@@ -392,16 +414,21 @@ float layerChannel(const Layer& l, int ch, int frame) {
         if (b.frame == a.frame) return b.value;
         float t = static_cast<float>(frame - a.frame) /
                   static_cast<float>(b.frame - a.frame);
-        // Visibility defaults to a hold: Moho's visibility channel steps
+        // Visibility and switch default to a hold: those channels step
         // instead of ramping, unless the user picks another interpolation.
         int mode = a.interp;
-        if ((ch == CH_VISIBLE || ch == CH_SWITCH) && mode == INTERP_SMOOTH)
-            mode = INTERP_HOLD;
+        if (discrete && mode == INTERP_SMOOTH) mode = INTERP_HOLD;
         if (mode == INTERP_HOLD) return a.value;
         if (mode == INTERP_LINEAR) return a.value + (b.value - a.value) * t;
         return a.value + (b.value - a.value) * smoothStep(t);
     }
     return keys.back().value;
+}
+
+float layerChannel(const Layer& l, int ch, int frame) {
+    if (ch < 0 || ch > CH_SWITCH) return 0.0f;
+    return evalKeyTrack(channelKeys(l, ch), channelBase(l, ch), frame,
+        ch == CH_VISIBLE || ch == CH_SWITCH);
 }
 
 void setLayerKey(Layer& l, int ch, int frame, float value) {
@@ -720,6 +747,8 @@ Anchor mapAnchor(const Anchor& in, const ViewMap& m) {
 // compose up the parent chain, so moving a group moves everything in it.
 struct Aff {
     float a = 1.0f, b = 0.0f, c = 0.0f, d = 1.0f, e = 0.0f, f = 0.0f;
+    V2 apply(V2 p) const { return V2{a * p.x + c * p.y + e, b * p.x + d * p.y + f}; }
+    V2 applyVector(V2 v) const { return V2{a * v.x + c * v.y, b * v.x + d * v.y}; }
 };
 
 Aff layerLocalAff(const Layer& l, int frame) {
@@ -798,7 +827,6 @@ Aff layerWorldAff(int id, int frame) {
     return affCompose(perspectiveAff(layerDepthZ(id, frame)), m);
 }
 
-// A hidden parent hides its children.
 // The child a switch layer shows at a frame: -1 when it has none. Children
 // are taken in layer order, like Moho's switch list.
 int switchActiveChild(int switchId, int frame) {
@@ -849,16 +877,219 @@ float layerOpacityAt(int id, int frame) {
     return std::max(0.0f, std::min(1.0f, op));
 }
 
-Path mapPath(const Path& in, const ViewMap& m, const Aff& xf) {
+
+// ---------------------------------------------------------------------------
+// Bones. A skeleton belongs to a layer and deforms that layer's artwork and
+// everything under it. Binding is automatic: a point is pulled by every bone
+// whose influence radius reaches it, weighted by distance, which is the same
+// idea as Moho's flexible bind.
+// ---------------------------------------------------------------------------
+
+Aff affInverse(const Aff& m) {
+    float det = m.a * m.d - m.b * m.c;
+    Aff out;
+    if (std::abs(det) < 1e-9f) return out;
+    float inv = 1.0f / det;
+    out.a = m.d * inv;
+    out.b = -m.b * inv;
+    out.c = -m.c * inv;
+    out.d = m.a * inv;
+    out.e = -(out.a * m.e + out.c * m.f);
+    out.f = -(out.b * m.e + out.d * m.f);
+    return out;
+}
+
+float boneValue(const Bone& b, int ch, int frame) {
+    if (ch == 0) return evalKeyTrack(b.keys[0], b.baseAngle, frame);
+    if (ch == 1) return evalKeyTrack(b.keys[1], b.baseX, frame);
+    return evalKeyTrack(b.keys[2], b.baseY, frame);
+}
+
+Aff boneRestLocal(const Bone& b) {
+    Aff m;
+    float c = std::cos(b.restAngle), s = std::sin(b.restAngle);
+    m.a = c; m.b = s; m.c = -s; m.d = c;
+    m.e = b.head.x; m.f = b.head.y;
+    return m;
+}
+
+Aff bonePoseLocal(const Bone& b, int frame) {
+    float angle = b.restAngle + boneValue(b, 0, frame);
+    Aff m;
+    float c = std::cos(angle), s = std::sin(angle);
+    m.a = c; m.b = s; m.c = -s; m.d = c;
+    m.e = b.head.x + boneValue(b, 1, frame);
+    m.f = b.head.y + boneValue(b, 2, frame);
+    return m;
+}
+
+Aff boneRestWorld(const std::vector<Bone>& bones, int index, int guard = 0) {
+    if (index < 0 || index >= static_cast<int>(bones.size())) return Aff();
+    if (guard > static_cast<int>(bones.size())) return Aff();
+    const Bone& b = bones[index];
+    Aff local = boneRestLocal(b);
+    if (b.parent >= 0 && b.parent < static_cast<int>(bones.size()) && b.parent != index)
+        return affCompose(boneRestWorld(bones, b.parent, guard + 1), local);
+    return local;
+}
+
+Aff bonePoseWorld(const std::vector<Bone>& bones, int index, int frame, int guard = 0) {
+    if (index < 0 || index >= static_cast<int>(bones.size())) return Aff();
+    if (guard > static_cast<int>(bones.size())) return Aff();
+    const Bone& b = bones[index];
+    Aff local = bonePoseLocal(b, frame);
+    if (b.parent >= 0 && b.parent < static_cast<int>(bones.size()) && b.parent != index)
+        return affCompose(bonePoseWorld(bones, b.parent, frame, guard + 1), local);
+    return local;
+}
+
+float distanceToSegmentV2(V2 p, V2 a, V2 b) {
+    float dx = b.x - a.x, dy = b.y - a.y;
+    float len2 = dx * dx + dy * dy;
+    float t = 0.0f;
+    if (len2 > 1e-12f)
+        t = std::max(0.0f, std::min(1.0f,
+            ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+    float px = a.x + t * dx - p.x, py = a.y + t * dy - p.y;
+    return std::sqrt(px * px + py * py);
+}
+
+// Per-bone skinning matrices for one skeleton at one frame.
+struct BoneRig {
+    const std::vector<Bone>* bones = nullptr;
+    std::vector<Aff> skin;
+    std::vector<V2> headRest, tailRest;
+
+    void build(const std::vector<Bone>& list, int frame) {
+        bones = &list;
+        int n = static_cast<int>(list.size());
+        skin.assign(n, Aff());
+        headRest.assign(n, V2());
+        tailRest.assign(n, V2());
+        for (int i = 0; i < n; ++i) {
+            Aff rest = boneRestWorld(list, i);
+            Aff pose = bonePoseWorld(list, i, frame);
+            skin[i] = affCompose(pose, affInverse(rest));
+            headRest[i] = V2{rest.e, rest.f};
+            tailRest[i] = rest.apply(V2{list[i].length, 0.0f});
+        }
+    }
+
+    int count() const { return bones ? static_cast<int>(bones->size()) : 0; }
+
+    float weights(V2 p, float* out) const {
+        float total = 0.0f;
+        for (int i = 0; i < count(); ++i) {
+            float strength = (*bones)[i].strength;
+            if (!(strength > 1e-4f)) { out[i] = 0.0f; continue; }
+            float d = distanceToSegmentV2(p, headRest[i], tailRest[i]);
+            float w = std::max(0.0f, 1.0f - d / strength);
+            w *= w;
+            out[i] = w;
+            total += w;
+        }
+        return total;
+    }
+
+};
+
+// Maps a layer's own coordinates into its skeleton owner's space, deforms,
+// and maps back. Weights are computed once per anchor and reused for its
+// handles, so a point and its Bezier handles always move together.
+struct Skin {
+    bool active = false;
+    Aff toOwner;
+    Aff fromOwner;
+    BoneRig rig;
+
+    std::vector<float> weights(V2 p) const {
+        std::vector<float> w(static_cast<size_t>(rig.count()), 0.0f);
+        if (active && !w.empty()) rig.weights(toOwner.apply(p), w.data());
+        return w;
+    }
+
+    V2 pointWith(V2 p, const std::vector<float>& w) const {
+        if (!active || w.empty()) return p;
+        float total = 0.0f;
+        for (float x : w) total += x;
+        if (total <= 1e-6f) return p;
+        V2 o = toOwner.apply(p);
+        V2 out{0, 0};
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (w[i] <= 0.0f) continue;
+            V2 q = rig.skin[i].apply(o);
+            out.x += q.x * w[i];
+            out.y += q.y * w[i];
+        }
+        out.x /= total;
+        out.y /= total;
+        return fromOwner.apply(out);
+    }
+
+    V2 vectorWith(V2 v, const std::vector<float>& w) const {
+        if (!active || w.empty()) return v;
+        float total = 0.0f;
+        for (float x : w) total += x;
+        if (total <= 1e-6f) return v;
+        V2 o = toOwner.applyVector(v);
+        V2 out{0, 0};
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (w[i] <= 0.0f) continue;
+            V2 q = rig.skin[i].applyVector(o);
+            out.x += q.x * w[i];
+            out.y += q.y * w[i];
+        }
+        out.x /= total;
+        out.y /= total;
+        return fromOwner.applyVector(out);
+    }
+};
+
+// Nearest skeleton up the parent chain, including the layer itself.
+int boneOwner(int id) {
+    int cur = id;
+    int guard = 0;
+    int limit = static_cast<int>(g.layers.size()) + 1;
+    while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
+        if (!g.layers[cur].bones.empty()) return cur;
+        cur = g.layers[cur].parent;
+    }
+    return -1;
+}
+
+Skin makeSkin(int layerId, int frame) {
+    Skin skin;
+    int owner = boneOwner(layerId);
+    if (owner < 0) return skin;
+    Aff sxf = layerWorldAff(owner, frame);
+    Aff lxf = layerWorldAff(layerId, frame);
+    if (std::abs(sxf.a * sxf.d - sxf.b * sxf.c) < 1e-8f) return skin;
+    if (std::abs(lxf.a * lxf.d - lxf.b * lxf.c) < 1e-8f) return skin;
+    skin.active = true;
+    // p (layer space) -> owner space -> deform -> back to layer space; mapPath
+    // applies the layer's own transform afterwards.
+    skin.toOwner = affCompose(affInverse(sxf), lxf);
+    skin.fromOwner = affCompose(affInverse(lxf), sxf);
+    skin.rig.build(g.layers[owner].bones, frame);
+    return skin;
+}
+
+Path mapPath(const Path& in, const ViewMap& m, const Aff& xf, const Skin* skin = nullptr) {
     Path out = in;
     for (Anchor& a : out.anchors) {
         V2 p{a.pos.x, a.pos.y};
+        V2 ih{a.inHandle.x, a.inHandle.y};
+        V2 oh{a.outHandle.x, a.outHandle.y};
+        if (skin && skin->active) {
+            std::vector<float> w = skin->weights(p);
+            p = skin->pointWith(p, w);
+            ih = skin->vectorWith(ih, w);
+            oh = skin->vectorWith(oh, w);
+        }
         a.pos = V2{xf.a * p.x + xf.c * p.y + xf.e,
                    xf.b * p.x + xf.d * p.y + xf.f};
-        a.inHandle = V2{xf.a * a.inHandle.x + xf.c * a.inHandle.y,
-                        xf.b * a.inHandle.x + xf.d * a.inHandle.y};
-        a.outHandle = V2{xf.a * a.outHandle.x + xf.c * a.outHandle.y,
-                         xf.b * a.outHandle.x + xf.d * a.outHandle.y};
+        a.inHandle = V2{xf.a * ih.x + xf.c * ih.y, xf.b * ih.x + xf.d * ih.y};
+        a.outHandle = V2{xf.a * oh.x + xf.c * oh.y, xf.b * oh.x + xf.d * oh.y};
         a = mapAnchor(a, m);
     }
     float scale = std::sqrt(std::abs(xf.a * xf.d - xf.b * xf.c));
@@ -867,10 +1098,15 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf) {
     return out;
 }
 
-Shape mapShape(const Shape& in, const ViewMap& m, const Aff& xf) {
+Shape mapShape(const Shape& in, const ViewMap& m, const Aff& xf, const Skin* skin = nullptr) {
     Shape out = in;
     for (Pt& p : out.pts) {
         float px = p.x, py = p.y;
+        if (skin && skin->active) {
+            V2 local{px, py};
+            V2 q = skin->pointWith(local, skin->weights(local));
+            px = q.x; py = q.y;
+        }
         float qx = xf.a * px + xf.c * py + xf.e;
         float qy = xf.b * px + xf.d * py + xf.f;
         p.x = (m.a * qx + m.c * qy + m.e) / static_cast<float>(m.bw);
@@ -919,14 +1155,15 @@ void buildGroupMask(std::vector<uint8_t>& mask, int w, int h, const Frame& frame
         if (!layerVisibleAt(li, frameIndex)) continue;
         expand = expand || ml.maskExpand;
         Aff xf = layerWorldAff(li, frameIndex);
+        Skin skin = makeSkin(li, frameIndex);
         std::fill(scratch.begin(), scratch.end(), 0u);
         for (const Shape& sh : frame.shapes) {
             if (sh.layerId != li) continue;
-            drawShape(scratch.data(), w, h, mapShape(sh, m, xf));
+            drawShape(scratch.data(), w, h, mapShape(sh, m, xf, &skin));
         }
         for (const Path& pt : frame.paths) {
             if (pt.layerId != li) continue;
-            drawVectorPath(scratch.data(), w, h, mapPath(pt, m, xf));
+            drawVectorPath(scratch.data(), w, h, mapPath(pt, m, xf, &skin));
         }
         for (size_t i = 0; i < n; ++i) {
             if (scratch[i] == 0) continue;
@@ -956,16 +1193,16 @@ void buildGroupMask(std::vector<uint8_t>& mask, int w, int h, const Frame& frame
 
 // Draws one layer's own artwork into a buffer.
 void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
-                   const Aff& xf, float op, int li) {
+                   const Aff& xf, float op, int li, const Skin* skin = nullptr) {
     for (const Shape& s : frame.shapes) {
         if (s.layerId != li) continue;
-        Shape q = mapShape(s, m, xf);
+        Shape q = mapShape(s, m, xf, skin);
         if (op < 0.999f) q.color = fadeColor(q.color, op);
         drawShape(px, w, h, q);
     }
     for (const Path& p : frame.paths) {
         if (p.layerId != li) continue;
-        Path q = mapPath(p, m, xf);
+        Path q = mapPath(p, m, xf, skin);
         if (op < 0.999f) {
             q.fillColor = fadeColor(q.fillColor, op);
             q.strokeColor = fadeColor(q.strokeColor, op);
@@ -993,9 +1230,10 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         Aff xf = layerWorldAff(li, frameIndex);
         float det = xf.a * xf.d - xf.b * xf.c;
         if (std::abs(det) < 1e-8f) continue;
+        Skin skin = makeSkin(li, frameIndex);
         int grp = maskGroupOf(li);
         if (grp < 0) {
-            drawLayerInto(px, w, h, frame, m, xf, op, li);
+            drawLayerInto(px, w, h, frame, m, xf, op, li, &skin);
             continue;
         }
         auto it = masks.find(grp);
@@ -1006,7 +1244,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         }
         const std::vector<uint8_t>& mask = it->second;
         layerBuf.assign(static_cast<size_t>(w) * h, 0u);
-        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li);
+        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li, &skin);
         for (size_t i = 0; i < layerBuf.size(); ++i) {
             if (layerBuf[i] != 0 && mask[i]) blend(&px[i], layerBuf[i]);
         }
@@ -1188,6 +1426,18 @@ std::string serialize() {
           << (l.maskExpand ? 1 : 0) << "," << l.maskBase;
         if (l.isSwitch || l.switchBase != 0)
             o << "|W" << (l.isSwitch ? 1 : 0) << "," << l.switchBase;
+        for (size_t bi = 0; bi < l.bones.size(); ++bi) {
+            const Bone& b = l.bones[bi];
+            o << "|N" << sanitize(b.name) << "," << b.parent
+              << "," << b.head.x << "," << b.head.y << "," << b.restAngle
+              << "," << b.length << "," << b.strength
+              << "," << b.baseAngle << "," << b.baseX << "," << b.baseY;
+            for (int ch = 0; ch < 3; ++ch) {
+                for (const Key& k : b.keys[ch])
+                    o << "|J" << bi << "," << ch << "," << k.frame
+                      << "," << k.value << "," << k.interp;
+            }
+        }
         o << ";";
     }
     for (const Frame& f : g.frames) {
@@ -1243,6 +1493,37 @@ void load(const std::string& data) {
             }
             for (size_t pi = 6 + CH_COUNT; pi < parts.size(); ++pi) {
                 const std::string& kv = parts[pi];
+                if (kv.size() > 1 && kv[0] == 'N') {
+                    std::vector<std::string> np = split(kv.substr(1), ',');
+                    Bone b;
+                    if (np.size() > 0) b.name = np[0];
+                    if (np.size() > 1) b.parent = std::atoi(np[1].c_str());
+                    if (np.size() > 2) b.head.x = static_cast<float>(std::atof(np[2].c_str()));
+                    if (np.size() > 3) b.head.y = static_cast<float>(std::atof(np[3].c_str()));
+                    if (np.size() > 4) b.restAngle = static_cast<float>(std::atof(np[4].c_str()));
+                    if (np.size() > 5) b.length = static_cast<float>(std::atof(np[5].c_str()));
+                    if (np.size() > 6) b.strength = static_cast<float>(std::atof(np[6].c_str()));
+                    if (np.size() > 7) b.baseAngle = static_cast<float>(std::atof(np[7].c_str()));
+                    if (np.size() > 8) b.baseX = static_cast<float>(std::atof(np[8].c_str()));
+                    if (np.size() > 9) b.baseY = static_cast<float>(std::atof(np[9].c_str()));
+                    l.bones.push_back(b);
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'J') {
+                    std::vector<std::string> jp = split(kv.substr(1), ',');
+                    if (jp.size() >= 4) {
+                        int bi = std::atoi(jp[0].c_str());
+                        int ch = std::atoi(jp[1].c_str());
+                        Key k;
+                        k.frame = std::atoi(jp[2].c_str());
+                        k.value = static_cast<float>(std::atof(jp[3].c_str()));
+                        if (jp.size() > 4) k.interp = std::atoi(jp[4].c_str());
+                        if (bi >= 0 && bi < static_cast<int>(l.bones.size()) &&
+                            ch >= 0 && ch < 3)
+                            l.bones[bi].keys[ch].push_back(k);
+                    }
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'W') {
                     std::vector<std::string> wp = split(kv.substr(1), ',');
                     if (wp.size() > 0) l.isSwitch = std::atoi(wp[0].c_str()) != 0;
@@ -1280,6 +1561,12 @@ void load(const std::string& data) {
             // channel bases in sync with them for older files.
             l.base[CH_VISIBLE] = l.visible ? 1.0f : 0.0f;
             l.base[CH_OPACITY] = l.opacity;
+            for (Bone& b : l.bones) {
+                for (int ch = 0; ch < 3; ++ch) {
+                    std::sort(b.keys[ch].begin(), b.keys[ch].end(),
+                        [](const Key& a, const Key& k) { return a.frame < k.frame; });
+                }
+            }
             next.layers.push_back(l);
         }
     }
@@ -3186,6 +3473,192 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerParent(
         cur = g.layers[cur].parent;
     }
     g.layers[id].parent = parent;
+}
+
+// ---------------------------------------------------------------------------
+// Bones. Bone data is read back in the layer's own space; the UI applies the
+// layer world matrix for drawing, and animations key the bone angle.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_addBone(
+        JNIEnv*, jclass, jint id, jfloat x0, jfloat y0, jfloat x1, jfloat y1, jint parent) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return -1;
+    std::vector<Bone>& bones = g.layers[id].bones;
+    Bone b;
+    b.name = "Bone " + std::to_string(bones.size() + 1);
+    b.length = std::hypot(x1 - x0, y1 - y0);
+    if (!(b.length > 1e-4f)) b.length = 0.1f;
+    float worldAngle = std::atan2(y1 - y0, x1 - x0);
+    int par = (parent >= 0 && parent < static_cast<int>(bones.size())) ? parent : -1;
+    b.parent = par;
+    if (par >= 0) {
+        // The drawn head is in layer space; store it in the parent's space.
+        Aff rw = boneRestWorld(bones, par);
+        b.head = affInverse(rw).apply(V2{x0, y0});
+        b.restAngle = worldAngle - std::atan2(rw.b, rw.a);
+    } else {
+        b.head = V2{x0, y0};
+        b.restAngle = worldAngle;
+    }
+    bones.push_back(b);
+    g.selectedBone = static_cast<int>(bones.size()) - 1;
+    return g.selectedBone;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneCount(JNIEnv*, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
+    return static_cast<jint>(g.layers[id].bones.size());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
+        JNIEnv* env, jclass, jint id, jint bone) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return env->NewStringUTF("");
+    const std::vector<Bone>& bones = g.layers[id].bones;
+    if (bone < 0 || bone >= static_cast<int>(bones.size())) return env->NewStringUTF("");
+    std::ostringstream o;
+    o << bones[bone].name << "|" << bones[bone].parent << "|" << bones[bone].strength;
+    return env->NewStringUTF(o.str().c_str());
+}
+
+// Per bone: parent, rest head, rest tail, pose head, pose tail, strength,
+// angle value, length.
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneData(
+        JNIEnv* env, jclass, jint id, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return env->NewFloatArray(0);
+    const std::vector<Bone>& bones = g.layers[id].bones;
+    const size_t stride = 12;
+    std::vector<jfloat> out;
+    out.reserve(bones.size() * stride);
+    for (int i = 0; i < static_cast<int>(bones.size()); ++i) {
+        Aff rest = boneRestWorld(bones, i);
+        Aff pose = bonePoseWorld(bones, i, frame);
+        V2 restTail = rest.apply(V2{bones[i].length, 0.0f});
+        V2 poseTail = pose.apply(V2{bones[i].length, 0.0f});
+        out.push_back(static_cast<jfloat>(bones[i].parent));
+        out.push_back(rest.e); out.push_back(rest.f);
+        out.push_back(restTail.x); out.push_back(restTail.y);
+        out.push_back(pose.e); out.push_back(pose.f);
+        out.push_back(poseTail.x); out.push_back(poseTail.y);
+        out.push_back(bones[i].strength);
+        out.push_back(boneValue(bones[i], 0, frame));
+        out.push_back(bones[i].length);
+    }
+    jfloatArray arr = env->NewFloatArray(static_cast<jsize>(out.size()));
+    if (arr) env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    return arr;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_selectBone(
+        JNIEnv*, jclass, jint id, jint bone) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < -1 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.activeLayer = id;
+    g.selectedBone = bone;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_selectedBone(JNIEnv*, jclass) {
+    return g.selectedBone;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_deleteBone(
+        JNIEnv*, jclass, jint id, jint bone) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    std::vector<Bone>& bones = g.layers[id].bones;
+    if (bone < 0 || bone >= static_cast<int>(bones.size())) return;
+    int inherited = bones[bone].parent;
+    bones.erase(bones.begin() + bone);
+    // Children keep their place in the rig: they inherit the removed parent.
+    for (Bone& b : bones) {
+        if (b.parent == bone) b.parent = inherited;
+        else if (b.parent > bone) --b.parent;
+    }
+    if (g.selectedBone == bone) g.selectedBone = -1;
+    else if (g.selectedBone > bone) --g.selectedBone;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneStrength(
+        JNIEnv*, jclass, jint id, jint bone, jfloat strength) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].strength = std::max(0.01f, strength);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneChannelKey(
+        JNIEnv*, jclass, jint id, jint bone, jint channel, jint frame, jfloat value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    if (channel < 0 || channel > 2) return;
+    std::vector<Key>& keys = g.layers[id].bones[bone].keys[channel];
+    for (Key& k : keys) {
+        if (k.frame == frame) { k.value = value; return; }
+    }
+    Key k;
+    k.frame = frame;
+    k.value = value;
+    keys.push_back(k);
+    std::sort(keys.begin(), keys.end(),
+        [](const Key& a, const Key& b) { return a.frame < b.frame; });
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneBaseValue(
+        JNIEnv*, jclass, jint id, jint bone, jint channel, jfloat value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    Bone& b = g.layers[id].bones[bone];
+    if (channel == 0) b.baseAngle = value;
+    else if (channel == 1) b.baseX = value;
+    else if (channel == 2) b.baseY = value;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneChannelValue(
+        JNIEnv*, jclass, jint id, jint bone, jint channel, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return 0.0f;
+    return boneValue(g.layers[id].bones[bone], channel, frame);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneChannelHasKeys(
+        JNIEnv*, jclass, jint id, jint bone, jint channel) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return JNI_FALSE;
+    if (channel < 0 || channel > 2) return JNI_FALSE;
+    return g.layers[id].bones[bone].keys[channel].empty() ? JNI_FALSE : JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneKeysAt(
+        JNIEnv*, jclass, jint id, jint bone, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    for (int ch = 0; ch < 3; ++ch) {
+        std::vector<Key>& keys = g.layers[id].bones[bone].keys[ch];
+        keys.erase(std::remove_if(keys.begin(), keys.end(),
+            [frame](const Key& k) { return k.frame == frame; }), keys.end());
+    }
 }
 
 // Makes a layer a switch: its children become alternatives and the switch

@@ -279,6 +279,9 @@ class EditorActivity : Activity() {
         CanvasView.Tool.LAYER_ORIGIN -> IconButton.Icon.MOVE
         CanvasView.Tool.LAYER_ROTATE -> IconButton.Icon.CURVE
         CanvasView.Tool.LAYER_SHEAR -> IconButton.Icon.SHEAR_POINTS
+        CanvasView.Tool.LAYER_Z -> IconButton.Icon.Z_AXIS
+        CanvasView.Tool.BONE_ADD -> IconButton.Icon.BONE
+        CanvasView.Tool.BONE_ROTATE -> IconButton.Icon.BONE_ROTATE
         else -> IconButton.Icon.SELECT
     }
 
@@ -482,6 +485,8 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.ROTATE_LAYER -> selectTool(CanvasView.Tool.LAYER_ROTATE)
             ToolsPanel.Action.SHEAR_LAYER -> selectTool(CanvasView.Tool.LAYER_SHEAR)
             ToolsPanel.Action.TRANSLATE_Z -> selectTool(CanvasView.Tool.LAYER_Z)
+            ToolsPanel.Action.ADD_BONE -> selectTool(CanvasView.Tool.BONE_ADD)
+            ToolsPanel.Action.ROTATE_BONE -> selectTool(CanvasView.Tool.BONE_ROTATE)
             ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
         }
     }
@@ -592,6 +597,32 @@ class EditorActivity : Activity() {
             }
             CanvasView.Tool.ERASE_EDGE -> {
                 add("Radius") { seekDialog("Erase radius", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
+            }
+            CanvasView.Tool.BONE_ADD, CanvasView.Tool.BONE_ROTATE -> {
+                val layer = NativeEngine.activeLayer()
+                val bone = NativeEngine.selectedBone()
+                add("Select bone\u2026") { pickBone(layer) }
+                if (bone >= 0) {
+                    val strength = NativeEngine.boneInfo(layer, bone).split("|")
+                        .getOrNull(2)?.toFloatOrNull() ?: 0.2f
+                    add("Influence ${(strength * 100).toInt()}") {
+                        seekDialog("Bone influence", 1, 100, (strength * 100).toInt()) {
+                            NativeEngine.pushUndo()
+                            NativeEngine.setBoneStrength(layer, bone, it / 100f)
+                            canvas.invalidate()
+                        }
+                    }
+                    add("Delete bone") {
+                        NativeEngine.pushUndo()
+                        NativeEngine.deleteBone(layer, bone)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    add("Clear bone keys at frame") {
+                        NativeEngine.pushUndo()
+                        NativeEngine.removeBoneKeysAt(layer, bone, canvas.frameIndex)
+                        canvas.invalidate()
+                    }
+                }
             }
             CanvasView.Tool.PAINT_BUCKET -> {
                 add("Mode: fill") { canvas.creationMode = 0; toast("Paint mode: fill") }
@@ -1859,6 +1890,24 @@ class EditorActivity : Activity() {
             canvas.invalidate()
             renderLayers()
         }.show()
+    }
+
+    private fun pickBone(layer: Int) {
+        val count = NativeEngine.boneCount(layer)
+        if (count == 0) {
+            toast("Draw a bone with the Add Bone tool first")
+            return
+        }
+        val names = (0 until count).map { i ->
+            val info = NativeEngine.boneInfo(layer, i).split("|")
+            (info.getOrNull(0) ?: "Bone ${i + 1}") +
+                (if (info.getOrNull(1)?.toIntOrNull()?.let { it >= 0 } == true) " (child)" else "")
+        }
+        AlertDialog.Builder(this).setTitle("Select bone")
+            .setItems(names.toTypedArray()) { _, which ->
+                NativeEngine.selectBone(layer, which)
+                canvas.invalidate()
+            }.show()
     }
 
     private fun switchChildNames(index: Int): List<String> {

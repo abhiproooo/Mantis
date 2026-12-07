@@ -188,6 +188,28 @@ object NativeEngine {
     /** A switch layer shows one of its children, chosen by the switch channel. */
     external fun setSwitchLayer(id: Int, enabled: Boolean)
 
+    // --- Bones: a skeleton on a layer deforms its artwork and its children.
+    /** Adds a bone from head to tail (layer space); parent nests it. Returns its index. */
+    external fun addBone(id: Int, x0: Float, y0: Float, x1: Float, y1: Float, parent: Int): Int
+    external fun boneCount(id: Int): Int
+    /** name|parent|strength */
+    external fun boneInfo(id: Int, bone: Int): String
+    /**
+     * Per bone, 12 floats: parent, rest head x/y, rest tail x/y, pose head x/y,
+     * pose tail x/y, strength, angle value, length.
+     */
+    external fun boneData(id: Int, frame: Int): FloatArray
+    external fun selectBone(id: Int, bone: Int)
+    external fun selectedBone(): Int
+    external fun deleteBone(id: Int, bone: Int)
+    external fun setBoneStrength(id: Int, bone: Int, strength: Float)
+    /** Bone channels: 0 angle, 1 x offset, 2 y offset. */
+    external fun setBoneChannelKey(id: Int, bone: Int, channel: Int, frame: Int, value: Float)
+    external fun boneChannelValue(id: Int, bone: Int, channel: Int, frame: Int): Float
+    external fun setBoneBaseValue(id: Int, bone: Int, channel: Int, value: Float)
+    external fun boneChannelHasKeys(id: Int, bone: Int, channel: Int): Boolean
+    external fun removeBoneKeysAt(id: Int, bone: Int, frame: Int)
+
     // Animatable layer channels. A channel without keys is static.
     const val CH_TX = 0
     const val CH_TY = 1
