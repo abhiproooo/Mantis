@@ -153,7 +153,8 @@ struct Frame {
 // One key inside a reusable action, stored relative to the action's start.
 struct ActionKey {
     int layer = 0;
-    int bone = -1; // -1: a layer channel; otherwise a bone channel
+    int bone = -1; // -1: a layer channel; >= 0: a bone channel
+    int pointUid = 0; // > 0: an anchor coordinate instead
     int channel = 0;
     int frame = 0;
     float value = 0.0f;
@@ -590,10 +591,25 @@ void load(const std::string& data);
 std::vector<std::string> undoStack;
 std::vector<std::string> redoStack;
 const size_t kUndoLimit = 30;
+// Snapshots are whole projects, so cap the history by size as well as count:
+// a phone should never hold half a gigabyte of undo.
+const size_t kUndoBytes = 16 * 1024 * 1024;
+
+size_t historyBytes(const std::vector<std::string>& stack) {
+    size_t total = 0;
+    for (const std::string& entry : stack) total += entry.size();
+    return total;
+}
+
+void trimHistory(std::vector<std::string>& stack) {
+    while (stack.size() > kUndoLimit ||
+           (stack.size() > 1 && historyBytes(stack) > kUndoBytes))
+        stack.erase(stack.begin());
+}
 
 void pushUndo() {
     undoStack.push_back(serialize());
-    if (undoStack.size() > kUndoLimit) undoStack.erase(undoStack.begin());
+    trimHistory(undoStack);
     redoStack.clear();
 }
 
@@ -601,6 +617,7 @@ void undoStep() {
     if (undoStack.empty()) return;
     int cur = g.current;
     redoStack.push_back(serialize());
+    trimHistory(redoStack);
     std::string data = undoStack.back();
     undoStack.pop_back();
     load(data);
@@ -635,6 +652,17 @@ int captureAction(const std::string& name, int start, int end) {
                 }
             }
         }
+        for (const PointTrack& tr : l.pointTracks) {
+            for (int ch = 0; ch < 2; ++ch) {
+                for (const Key& k : tr.keys[ch]) {
+                    if (k.frame < start || k.frame > end) continue;
+                    ActionKey ak;
+                    ak.layer = li; ak.bone = -1; ak.pointUid = tr.anchorUid; ak.channel = ch;
+                    ak.frame = k.frame - start; ak.value = k.value; ak.interp = k.interp;
+                    act.keys.push_back(ak);
+                }
+            }
+        }
     }
     g.actions.push_back(act);
     return static_cast<int>(g.actions.size()) - 1;
@@ -646,6 +674,14 @@ void applyAction(int index, int frame) {
     for (const ActionKey& k : act.keys) {
         if (k.layer < 0 || k.layer >= static_cast<int>(g.layers.size())) continue;
         int target = frame + k.frame;
+        if (k.pointUid > 0) {
+            setPointKey(g.layers[k.layer], k.pointUid, k.channel, target, k.value);
+            PointTrack* tr = findPointTrack(g.layers[k.layer], k.pointUid, false);
+            if (tr && k.channel >= 0 && k.channel < 2)
+                for (Key& key : tr->keys[k.channel])
+                    if (key.frame == target) key.interp = k.interp;
+            continue;
+        }
         if (k.bone < 0) {
             if (k.channel < 0 || k.channel > CH_SWITCH) continue;
             setLayerKey(g.layers[k.layer], k.channel, target, k.value);
@@ -677,6 +713,7 @@ void redoStep() {
     if (redoStack.empty()) return;
     int cur = g.current;
     undoStack.push_back(serialize());
+    trimHistory(undoStack);
     std::string data = redoStack.back();
     redoStack.pop_back();
     load(data);
@@ -1338,6 +1375,14 @@ struct Skin {
     Aff toOwner;
     Aff fromOwner;
     BoneRig rig;
+    // Point-channel offsets contributed by smart bones on this layer's chain,
+    // keyed by (anchor uid, channel), built once per layer draw.
+    std::map<std::pair<int, int>, float> pointAdd;
+
+    float pointOffset(int uid, int ch) const {
+        auto it = pointAdd.find({uid, ch});
+        return it == pointAdd.end() ? 0.0f : it->second;
+    }
 
     std::vector<float> weights(V2 p) const {
         std::vector<float> w(static_cast<size_t>(rig.count()), 0.0f);
@@ -1408,6 +1453,41 @@ Skin makeSkin(int layerId, int frame) {
     skin.toOwner = affCompose(affInverse(sxf), lxf);
     skin.fromOwner = affCompose(affInverse(lxf), sxf);
     skin.rig.build(g.layers[owner].bones, frame);
+
+    // Smart bones can also drive point animation. For each one, find the
+    // action frame its angle points at and add the action's point values
+    // there relative to the action's frame 0.
+    int cur = layerId;
+    int guard = 0;
+    int limit = static_cast<int>(g.layers.size()) + 1;
+    while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
+        const std::vector<Bone>& bones = g.layers[cur].bones;
+        for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
+            const Bone& b = bones[bi];
+            if (b.smartAction < 0 || b.smartAction >= static_cast<int>(g.actions.size()))
+                continue;
+            const Action& act = g.actions[b.smartAction];
+            float af = smartActionFrame(act, cur, bi, boneValue(b, 0, frame));
+            if (af < 0.0f) continue;
+            std::map<std::pair<int, int>, std::vector<Key>> groups;
+            for (const ActionKey& k : act.keys) {
+                if (k.pointUid <= 0) continue;
+                Key key;
+                key.frame = k.frame;
+                key.value = k.value;
+                key.interp = k.interp;
+                groups[{k.pointUid, k.channel}].push_back(key);
+            }
+            for (auto& group : groups) {
+                std::vector<Key>& keys = group.second;
+                std::sort(keys.begin(), keys.end(),
+                    [](const Key& a, const Key& b) { return a.frame < b.frame; });
+                float offset = trackValueAt(keys, af) - trackValueAt(keys, 0.0f);
+                skin.pointAdd[group.first] += offset;
+            }
+        }
+        cur = g.layers[cur].parent;
+    }
     return skin;
 }
 
@@ -1422,6 +1502,10 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
             if (!owner.pointTracks.empty()) {
                 p.x = pointChannel(owner, a.uid, 0, frame, p.x);
                 p.y = pointChannel(owner, a.uid, 1, frame, p.y);
+            }
+            if (skin) {
+                p.x += skin->pointOffset(a.uid, 0);
+                p.y += skin->pointOffset(a.uid, 1);
             }
         }
         V2 ih{a.inHandle.x, a.inHandle.y};
@@ -1803,7 +1887,10 @@ std::string serialize() {
         for (const Action& act : g.actions) {
             o << "G" << sanitize(act.name) << "," << act.length << ";";
             for (const ActionKey& k : act.keys) {
-                if (k.bone < 0)
+                if (k.pointUid > 0)
+                    o << "P" << k.layer << "," << k.pointUid << "," << k.channel
+                      << "," << k.frame << "," << k.value << "," << k.interp << ";";
+                else if (k.bone < 0)
                     o << "T" << k.layer << "," << k.channel << "," << k.frame
                       << "," << k.value << "," << k.interp << ";";
                 else
@@ -1992,10 +2079,17 @@ void load(const std::string& data) {
             if (gp.size() > 1) act.length = std::atoi(gp[1].c_str());
             ++index;
             while (index < t.size() && !t[index].empty() &&
-                   (t[index][0] == 'T' || t[index][0] == 'U')) {
+                   (t[index][0] == 'T' || t[index][0] == 'U' || t[index][0] == 'P')) {
                 std::vector<std::string> kp = split(t[index].substr(1), ',');
                 ActionKey k;
-                if (t[index][0] == 'T' && kp.size() >= 5) {
+                if (t[index][0] == 'P' && kp.size() >= 6) {
+                    k.layer = std::atoi(kp[0].c_str());
+                    k.pointUid = std::atoi(kp[1].c_str());
+                    k.channel = std::atoi(kp[2].c_str());
+                    k.frame = std::atoi(kp[3].c_str());
+                    k.value = static_cast<float>(std::atof(kp[4].c_str()));
+                    k.interp = std::atoi(kp[5].c_str());
+                } else if (t[index][0] == 'T' && kp.size() >= 5) {
                     k.layer = std::atoi(kp[0].c_str());
                     k.channel = std::atoi(kp[1].c_str());
                     k.frame = std::atoi(kp[2].c_str());
