@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.mantis.animation.Paths
+import com.mantis.animation.character.CharacterLibrary
 import com.mantis.animation.VideoExporter
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
@@ -395,6 +396,46 @@ class MantisTools(private val context: Context) {
                 NativeEngine.setBoneStrength(id, args.getInt("bone"),
                     args.getDouble("strength").toFloat())
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
+            }
+        },
+        Tool("character.spawn",
+            "Create a rigged character: one layer per part with SVG artwork, parenting, pivots and z order.",
+            schema(mapOf(
+                "parts" to JSONObject()
+                    .put("type", "array")
+                    .put("description", "Parts to create, back to front")
+                    .put("items", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject()
+                            .put("id", prop("string", "Part id, also the layer name"))
+                            .put("svg", prop("string", "SVG document text for this part"))
+                            .put("parent", prop("string", "Parent part id"))
+                            .put("pivot", JSONObject().put("type", "array")
+                                .put("description", "Pivot inside the part bounds, default [0.5,0.5]"))
+                            .put("z", prop("integer", "Stacking order, higher is on top")))
+                        .put("required", JSONArray().put("id").put("svg")))
+            ), listOf("parts"))) { args ->
+            onUi {
+                val array = args.getJSONArray("parts")
+                val sources = ArrayList<CharacterLibrary.PartSource>()
+                for (i in 0 until array.length()) {
+                    val part = array.getJSONObject(i)
+                    val pivot = part.optJSONArray("pivot")
+                    sources.add(CharacterLibrary.PartSource(
+                        CharacterLibrary.Part(
+                            id = part.optString("id", "part${i + 1}"),
+                            file = "",
+                            parent = if (part.isNull("parent")) null
+                            else part.optString("parent").takeIf { it.isNotBlank() },
+                            pivotX = pivot?.optDouble(0, 0.5)?.toFloat() ?: 0.5f,
+                            pivotY = pivot?.optDouble(1, 0.5)?.toFloat() ?: 0.5f,
+                            z = part.optInt("z", i)
+                        ),
+                        part.getString("svg")))
+                }
+                NativeEngine.pushUndo()
+                val placed = CharacterLibrary.spawn(sources)
+                JSONObject().put("parts", placed).put("layers", NativeEngine.layerCount())
             }
         },
         Tool("render.export", "Render the whole project to an MP4 and return its path.",
