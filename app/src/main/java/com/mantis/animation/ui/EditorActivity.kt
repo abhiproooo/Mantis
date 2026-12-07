@@ -1531,6 +1531,25 @@ class EditorActivity : Activity() {
         toast("Keys removed at frame ${canvas.frameIndex}")
     }
 
+    /**
+     * Opacity and visibility follow the same rule as the canvas transform
+     * tools: key at the playhead when auto-key is on or the channel is already
+     * animated, otherwise change the layer's rest value.
+     */
+    private fun setLayerOpacity(layer: Int, value: Float) {
+        NativeEngine.setLayerOpacity(layer, value)
+        if (canvas.autoKey || NativeEngine.layerChannelHasKeys(layer, NativeEngine.CH_OPACITY))
+            NativeEngine.setLayerChannelKey(layer, NativeEngine.CH_OPACITY,
+                canvas.frameIndex, value)
+    }
+
+    private fun setLayerVisible(layer: Int, visible: Boolean) {
+        NativeEngine.setLayerVisible(layer, visible)
+        if (canvas.autoKey || NativeEngine.layerChannelHasKeys(layer, NativeEngine.CH_VISIBLE))
+            NativeEngine.setLayerChannelKey(layer, NativeEngine.CH_VISIBLE,
+                canvas.frameIndex, if (visible) 1f else 0f)
+    }
+
     private fun showKeyMenu(layer: Int, frame: Int) {
         val items = arrayOf(
             "Set key", "Delete key", "Clear all keys on layer",
@@ -1652,7 +1671,8 @@ class EditorActivity : Activity() {
                 }
             }
             row.addView(layerCell(if (visible) "◉" else "○") {
-                NativeEngine.setLayerVisible(i, !visible); canvas.invalidate(); renderLayers()
+                setLayerVisible(i, !visible)
+                canvas.invalidate(); renderLayers()
             })
             row.addView(layerCell(if (locked) "▣" else "□") {
                 NativeEngine.setLayerLocked(i, !locked); renderLayers()
@@ -1751,10 +1771,10 @@ class EditorActivity : Activity() {
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
             when (which) {
-                0 -> NativeEngine.setLayerVisible(index, !visible)
+                0 -> setLayerVisible(index, !visible)
                 1 -> renameLayerDialog(index, name)
                 2 -> seekDialog("Layer opacity", 0, 100, (opacity * 100).toInt()) {
-                    NativeEngine.setLayerOpacity(index, it / 100f)
+                    setLayerOpacity(index, it / 100f)
                     canvas.invalidate(); renderLayers()
                 }
                 3 -> NativeEngine.moveLayer(index, 1)
