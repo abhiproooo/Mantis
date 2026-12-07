@@ -3,10 +3,13 @@ package com.mantis.animation.mcp
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.mantis.animation.Paths
+import com.mantis.animation.VideoExporter
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -393,6 +396,31 @@ class MantisTools(private val context: Context) {
                     args.getDouble("strength").toFloat())
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
             }
+        },
+        Tool("render.export", "Render the whole project to an MP4 and return its path.",
+            schema(mapOf(
+                "width" to prop("integer", "Video width, default the project width"),
+                "height" to prop("integer", "Video height, default the project height"),
+                "fps" to prop("integer", "Frames per second, default the project fps")
+            ))) { args ->
+            val (frames, w, h, rate) = onUi {
+                listOf(NativeEngine.frameCount(),
+                    args.optInt("width", NativeEngine.projectWidth()),
+                    args.optInt("height", NativeEngine.projectHeight()),
+                    args.optInt("fps", NativeEngine.projectFps()))
+            }
+            require(frames > 0) { "the project has no frames" }
+            val out = File(Paths.exports(context), "mcp_${System.currentTimeMillis()}.mp4")
+            // Encoding runs here on the MCP thread; only the native frame draw
+            // is posted to the UI thread, one short call per frame.
+            val result = VideoExporter.export(out, w, h, rate, frames,
+                frameRenderer = { bmp, index -> onUi { NativeEngine.renderClean(bmp, index) } })
+            if (!result.ok) {
+                out.delete()
+                throw IllegalStateException("video export failed: ${result.message}")
+            }
+            JSONObject().put("path", out.absolutePath).put("frames", frames)
+                .put("fps", rate).put("width", w).put("height", h)
         },
         Tool("project.save", "Save the project and return the file path.",
             schema(mapOf("name" to prop("string", "Project name")))) { args ->
