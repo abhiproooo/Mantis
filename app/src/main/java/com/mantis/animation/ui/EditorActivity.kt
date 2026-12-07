@@ -287,6 +287,7 @@ class EditorActivity : Activity() {
         CanvasView.Tool.LAYER_Z -> IconButton.Icon.Z_AXIS
         CanvasView.Tool.BONE_ADD -> IconButton.Icon.BONE
         CanvasView.Tool.BONE_ROTATE -> IconButton.Icon.BONE_ROTATE
+        CanvasView.Tool.BONE_SCALE -> IconButton.Icon.SIZE
         CanvasView.Tool.CAMERA_TRACK -> IconButton.Icon.MOVE
         CanvasView.Tool.CAMERA_ZOOM -> IconButton.Icon.ZOOM_IN
         CanvasView.Tool.CAMERA_ROTATE -> IconButton.Icon.REDO
@@ -495,6 +496,7 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.TRANSLATE_Z -> selectTool(CanvasView.Tool.LAYER_Z)
             ToolsPanel.Action.ADD_BONE -> selectTool(CanvasView.Tool.BONE_ADD)
             ToolsPanel.Action.ROTATE_BONE -> selectTool(CanvasView.Tool.BONE_ROTATE)
+            ToolsPanel.Action.SCALE_BONE -> selectTool(CanvasView.Tool.BONE_SCALE)
             ToolsPanel.Action.SELECT_BONE -> pickBone(NativeEngine.activeLayer())
             ToolsPanel.Action.BONE_STRENGTH -> boneStrengthDialog()
             ToolsPanel.Action.SMART_BONE -> boneSmartActionDialog()
@@ -633,7 +635,8 @@ class EditorActivity : Activity() {
             CanvasView.Tool.ERASE_EDGE -> {
                 add("Radius") { seekDialog("Erase radius", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
             }
-            CanvasView.Tool.BONE_ADD, CanvasView.Tool.BONE_ROTATE -> {
+            CanvasView.Tool.BONE_ADD, CanvasView.Tool.BONE_ROTATE,
+            CanvasView.Tool.BONE_SCALE -> {
                 add("Select bone\u2026") { pickBone(NativeEngine.activeLayer()) }
                 if (NativeEngine.selectedBone() >= 0) {
                     add("Influence\u2026") { boneStrengthDialog() }

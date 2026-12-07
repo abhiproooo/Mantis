@@ -271,21 +271,27 @@ class MantisTools(private val context: Context) {
                     .put("bones", arr)
             }
         },
-        Tool("bone.pose", "Key a bone angle (radians) at a frame.",
+        Tool("bone.pose", "Key a bone angle (radians) and/or scale at a frame.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),
                 "bone" to prop("integer", "Bone index"),
                 "angle" to prop("number", "Angle offset in radians"),
+                "scale" to prop("number", "Scale, 1 is the rest size"),
                 "frame" to prop("integer", "Frame, default the playhead")
-            ), listOf("layer", "bone", "angle"))) { args ->
+            ), listOf("layer", "bone"))) { args ->
             onUi {
                 val id = requireLayer(args)
                 val bone = args.getInt("bone")
                 require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
+                require(args.has("angle") || args.has("scale")) { "pass angle and/or scale" }
                 val frame = args.optInt("frame", NativeEngine.currentFrame())
                 NativeEngine.pushUndo()
-                NativeEngine.setBoneChannelKey(id, bone, 0, frame,
-                    args.getDouble("angle").toFloat())
+                if (args.has("angle"))
+                    NativeEngine.setBoneChannelKey(id, bone, 0, frame,
+                        args.getDouble("angle").toFloat())
+                if (args.has("scale"))
+                    NativeEngine.setBoneChannelKey(id, bone, 3, frame,
+                        args.getDouble("scale").toFloat())
                 JSONObject().put("layer", id).put("bone", bone).put("frame", frame)
             }
         },

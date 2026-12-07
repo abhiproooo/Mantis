@@ -33,7 +33,7 @@ class CanvasView @JvmOverloads constructor(
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
-        BONE_ADD, BONE_ROTATE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
+        BONE_ADD, BONE_ROTATE, BONE_SCALE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
     }
 
     var frameIndex: Int = 0
@@ -104,6 +104,7 @@ class CanvasView @JvmOverloads constructor(
     private var boneDragIndex = -1
     private var boneDragValue = 0f
     private var boneDragStartAngle = 0f
+    private var boneScaleStart = 1f
     private var camDragX = 0f
     private var camDragY = 0f
     private var camDragZoom = 1f
@@ -549,6 +550,22 @@ class CanvasView @JvmOverloads constructor(
      * posed bone, a head circle and a tail triangle. The selected bone is
      * orange and shows its influence radius.
      */
+    /** Bone under the finger (whole segment), or -1. */
+    private fun nearestBone(x: Float, y: Float): Int {
+        val layer = NativeEngine.activeLayer()
+        val count = NativeEngine.boneCount(layer)
+        val data = NativeEngine.boneData(layer, frameIndex)
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for (i in 0 until count) {
+            val o = i * 12
+            if (o + 8 >= data.size) break
+            val d = segmentDistance(x, y, data[o + 5], data[o + 6], data[o + 7], data[o + 8])
+            if (d < bestDist) { bestDist = d; best = i }
+        }
+        return if (best >= 0 && bestDist < tolerance() * 2.5f) best else -1
+    }
+
     /** Distance from a point to a segment, for bone picking. */
     private fun segmentDistance(px: Float, py: Float, ax: Float, ay: Float,
                                 bx: Float, by: Float): Float {
@@ -1038,6 +1055,19 @@ class CanvasView @JvmOverloads constructor(
                         camDragRot = NativeEngine.cameraValue(3, frameIndex)
                         camDragAngle = atan2(y - 0.5f, x - 0.5f)
                     }
+                    Tool.BONE_SCALE -> {
+                        val layer = NativeEngine.activeLayer()
+                        val bone = NativeEngine.selectedBone()
+                        if (bone >= 0) {
+                            // Drag up to stretch, down to squash.
+                            val value = (boneScaleStart * kotlin.math.exp(-(y - start.y) * 2f))
+                                .coerceIn(0.05f, 5f)
+                            if (autoKey || NativeEngine.boneChannelHasKeys(layer, bone, 3))
+                                NativeEngine.setBoneChannelKey(layer, bone, 3, frameIndex, value)
+                            else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
+                            invalidate()
+                        }
+                    }
                     Tool.CAMERA_TRACK -> {
                         // The scene follows the finger, so the camera moves the
                         // opposite way; the paper centre is the pivot.
@@ -1054,26 +1084,25 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.BONE_ROTATE -> {
                         val layer = NativeEngine.activeLayer()
-                        val count = NativeEngine.boneCount(layer)
-                        val data = NativeEngine.boneData(layer, frameIndex)
-                        var best = -1
-                        var bestDist = Float.MAX_VALUE
-                        for (i in 0 until count) {
-                            val o = i * 12
-                            if (o + 8 >= data.size) break
-                            // Pick the whole bone, not just its head.
-                            val d = segmentDistance(x, y, data[o + 5], data[o + 6],
-                                data[o + 7], data[o + 8])
-                            if (d < bestDist) { bestDist = d; best = i }
-                        }
-                        if (best >= 0 && bestDist < tolerance() * 2.5f) {
+                        val best = nearestBone(x, y)
+                        if (best >= 0) {
                             NativeEngine.selectBone(layer, best)
+                            val data = NativeEngine.boneData(layer, frameIndex)
                             boneDragIndex = best
                             boneDragValue = NativeEngine.boneChannelValue(layer, best, 0, frameIndex)
                             boneDragStartAngle = atan2(y - data[best * 12 + 6], x - data[best * 12 + 5])
                         } else {
                             boneDragIndex = -1
                             NativeEngine.selectBone(layer, -1)
+                        }
+                    }
+                    Tool.BONE_SCALE -> {
+                        val layer = NativeEngine.activeLayer()
+                        var bone = NativeEngine.selectedBone()
+                        if (bone < 0) bone = nearestBone(x, y)
+                        if (bone >= 0) {
+                            NativeEngine.selectBone(layer, bone)
+                            boneScaleStart = NativeEngine.boneChannelValue(layer, bone, 3, frameIndex)
                         }
                     }
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft = mutableListOf(start)
@@ -1239,6 +1268,19 @@ class CanvasView @JvmOverloads constructor(
                         writeLayerChannel(NativeEngine.CH_Z,
                             (layerDragZ - (y - layerDragStart.y) * 2f)
                                 .coerceIn(-0.9f, 20f))
+                    Tool.BONE_SCALE -> {
+                        val layer = NativeEngine.activeLayer()
+                        val bone = NativeEngine.selectedBone()
+                        if (bone >= 0) {
+                            // Drag up to stretch, down to squash.
+                            val value = (boneScaleStart * kotlin.math.exp(-(y - start.y) * 2f))
+                                .coerceIn(0.05f, 5f)
+                            if (autoKey || NativeEngine.boneChannelHasKeys(layer, bone, 3))
+                                NativeEngine.setBoneChannelKey(layer, bone, 3, frameIndex, value)
+                            else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
+                            invalidate()
+                        }
+                    }
                     Tool.CAMERA_TRACK -> {
                         // The scene follows the finger, so the camera moves the
                         // opposite way; the paper centre is the pivot.
@@ -1368,6 +1410,7 @@ class CanvasView @JvmOverloads constructor(
                         }
                     }
                     Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
+                    Tool.BONE_SCALE -> onCommit?.invoke()
                     Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE ->
                         onCommit?.invoke()
                     Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,

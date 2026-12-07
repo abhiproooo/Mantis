@@ -109,8 +109,9 @@ struct Bone {
     float baseAngle = 0;
     float baseX = 0;
     float baseY = 0;
-    // 0 angle, 1 x offset, 2 y offset
-    std::vector<Key> keys[3];
+    float baseScale = 1.0f;
+    // 0 angle, 1 x offset, 2 y offset, 3 scale (squash/stretch)
+    std::vector<Key> keys[4];
     // Action driven by this bone's angle (Moho smart bone); -1 is off.
     int smartAction = -1;
 };
@@ -646,7 +647,7 @@ int captureAction(const std::string& name, int start, int end) {
             }
         }
         for (int bi = 0; bi < static_cast<int>(l.bones.size()); ++bi) {
-            for (int ch = 0; ch < 3; ++ch) {
+            for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : l.bones[bi].keys[ch]) {
                     if (k.frame < start || k.frame > end) continue;
                     ActionKey ak;
@@ -694,7 +695,7 @@ void applyAction(int index, int frame) {
                 if (key.frame == target) key.interp = k.interp;
         } else {
             Layer& l = g.layers[k.layer];
-            if (k.bone >= static_cast<int>(l.bones.size()) || k.channel < 0 || k.channel > 2)
+            if (k.bone >= static_cast<int>(l.bones.size()) || k.channel < 0 || k.channel > 3)
                 continue;
             std::vector<Key>& keys = l.bones[k.bone].keys[k.channel];
             bool found = false;
@@ -1189,7 +1190,8 @@ Aff affInverse(const Aff& m) {
 float boneValue(const Bone& b, int ch, int frame) {
     if (ch == 0) return evalKeyTrack(b.keys[0], b.baseAngle, frame);
     if (ch == 1) return evalKeyTrack(b.keys[1], b.baseX, frame);
-    return evalKeyTrack(b.keys[2], b.baseY, frame);
+    if (ch == 2) return evalKeyTrack(b.keys[2], b.baseY, frame);
+    return evalKeyTrack(b.keys[3], b.baseScale, frame);
 }
 
 // Piecewise value of a sorted key track at an arbitrary (sub)frame.
@@ -1293,8 +1295,9 @@ Aff boneRestLocal(const Bone& b) {
 
 Aff bonePoseLocal(const Bone& b, int frame) {
     float angle = b.restAngle + boneValue(b, 0, frame);
+    float scale = std::max(0.01f, boneValue(b, 3, frame));
     Aff m;
-    float c = std::cos(angle), s = std::sin(angle);
+    float c = std::cos(angle) * scale, s = std::sin(angle) * scale;
     m.a = c; m.b = s; m.c = -s; m.d = c;
     m.e = b.head.x + boneValue(b, 1, frame);
     m.f = b.head.y + boneValue(b, 2, frame);
@@ -1888,8 +1891,8 @@ std::string serialize() {
               << "," << b.head.x << "," << b.head.y << "," << b.restAngle
               << "," << b.length << "," << b.strength
               << "," << b.baseAngle << "," << b.baseX << "," << b.baseY
-              << "," << b.smartAction;
-            for (int ch = 0; ch < 3; ++ch) {
+              << "," << b.smartAction << "," << b.baseScale;
+            for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
                       << "," << k.value << "," << k.interp;
@@ -2027,6 +2030,7 @@ void load(const std::string& data) {
                     if (np.size() > 8) b.baseX = static_cast<float>(std::atof(np[8].c_str()));
                     if (np.size() > 9) b.baseY = static_cast<float>(std::atof(np[9].c_str()));
                     if (np.size() > 10) b.smartAction = std::atoi(np[10].c_str());
+                    if (np.size() > 11) b.baseScale = static_cast<float>(std::atof(np[11].c_str()));
                     l.bones.push_back(b);
                     continue;
                 }
@@ -2040,7 +2044,7 @@ void load(const std::string& data) {
                         k.value = static_cast<float>(std::atof(jp[3].c_str()));
                         if (jp.size() > 4) k.interp = std::atoi(jp[4].c_str());
                         if (bi >= 0 && bi < static_cast<int>(l.bones.size()) &&
-                            ch >= 0 && ch < 3)
+                            ch >= 0 && ch < 4)
                             l.bones[bi].keys[ch].push_back(k);
                     }
                     continue;
@@ -2083,7 +2087,7 @@ void load(const std::string& data) {
             l.base[CH_VISIBLE] = l.visible ? 1.0f : 0.0f;
             l.base[CH_OPACITY] = l.opacity;
             for (Bone& b : l.bones) {
-                for (int ch = 0; ch < 3; ++ch) {
+                for (int ch = 0; ch < 4; ++ch) {
                     std::sort(b.keys[ch].begin(), b.keys[ch].end(),
                         [](const Key& a, const Key& k) { return a.frame < k.frame; });
                 }
@@ -4391,7 +4395,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneChannelKey(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    if (channel < 0 || channel > 2) return;
+    if (channel < 0 || channel > 3) return;
     std::vector<Key>& keys = g.layers[id].bones[bone].keys[channel];
     for (Key& k : keys) {
         if (k.frame == frame) { k.value = value; return; }
@@ -4414,6 +4418,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneBaseValue(
     if (channel == 0) b.baseAngle = value;
     else if (channel == 1) b.baseX = value;
     else if (channel == 2) b.baseY = value;
+    else if (channel == 3) b.baseScale = std::max(0.01f, value);
 }
 
 JNIEXPORT jfloat JNICALL
@@ -4431,7 +4436,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneChannelHasKeys(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return JNI_FALSE;
-    if (channel < 0 || channel > 2) return JNI_FALSE;
+    if (channel < 0 || channel > 3) return JNI_FALSE;
     return g.layers[id].bones[bone].keys[channel].empty() ? JNI_FALSE : JNI_TRUE;
 }
 
@@ -4614,7 +4619,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneKeyString(
     bool first = true;
     const std::vector<Bone>& bones = g.layers[id].bones;
     for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
-        for (int ch = 0; ch < 3; ++ch) {
+        for (int ch = 0; ch < 4; ++ch) {
             for (const Key& k : bones[bi].keys[ch]) {
                 if (!first) o << ";";
                 first = false;
@@ -4631,7 +4636,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneKeyInterp(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    if (channel < 0 || channel > 2) return;
+    if (channel < 0 || channel > 3) return;
     for (Key& k : g.layers[id].bones[bone].keys[channel]) {
         if (k.frame == frame) {
             k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
@@ -4646,7 +4651,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneChannelKey(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    if (channel < 0 || channel > 2) return;
+    if (channel < 0 || channel > 3) return;
     std::vector<Key>& keys = g.layers[id].bones[bone].keys[channel];
     keys.erase(std::remove_if(keys.begin(), keys.end(),
         [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -4658,7 +4663,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneKeysAt(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    for (int ch = 0; ch < 3; ++ch) {
+    for (int ch = 0; ch < 4; ++ch) {
         std::vector<Key>& keys = g.layers[id].bones[bone].keys[ch];
         keys.erase(std::remove_if(keys.begin(), keys.end(),
             [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -4768,7 +4773,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerKeysAt(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     for (int ch = 0; ch <= CH_SWITCH; ++ch) removeLayerKey(g.layers[id], ch, frame);
     for (Bone& b : g.layers[id].bones)
-        for (int ch = 0; ch < 3; ++ch) {
+        for (int ch = 0; ch < 4; ++ch) {
             b.keys[ch].erase(std::remove_if(b.keys[ch].begin(), b.keys[ch].end(),
                 [frame](const Key& k) { return k.frame == frame; }), b.keys[ch].end());
         }
@@ -4781,7 +4786,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_clearLayerKeys(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     for (int ch = 0; ch <= CH_SWITCH; ++ch) channelKeys(g.layers[id], ch).clear();
     for (Bone& b : g.layers[id].bones)
-        for (int ch = 0; ch < 3; ++ch) b.keys[ch].clear();
+        for (int ch = 0; ch < 4; ++ch) b.keys[ch].clear();
 }
 
 JNIEXPORT jboolean JNICALL

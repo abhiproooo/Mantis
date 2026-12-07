@@ -27,7 +27,7 @@ class ToolsPanel @JvmOverloads constructor(
         SHAPES,
         TRANSFORM_LAYER, SET_ORIGIN, ROTATE_LAYER, SHEAR_LAYER, TRANSLATE_Z,
         FOLLOW_CURVE, TEXT, EYEDROPPER,
-        ADD_BONE, ROTATE_BONE, SELECT_BONE, BONE_STRENGTH, SMART_BONE,
+        ADD_BONE, ROTATE_BONE, SCALE_BONE, SELECT_BONE, BONE_STRENGTH, SMART_BONE,
         BIND_POINTS, UNBIND_POINTS,
         DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE,
         CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_RESET
@@ -73,6 +73,7 @@ class ToolsPanel @JvmOverloads constructor(
     private val boneItems = listOf(
         Item.ActionItem(Action.ADD_BONE, IconButton.Icon.BONE),
         Item.ActionItem(Action.ROTATE_BONE, IconButton.Icon.BONE_ROTATE),
+        Item.ActionItem(Action.SCALE_BONE, IconButton.Icon.SIZE),
         Item.ActionItem(Action.SELECT_BONE, IconButton.Icon.POINT_SELECT),
         Item.ActionItem(Action.BONE_STRENGTH, IconButton.Icon.MAGNET),
         Item.ActionItem(Action.SMART_BONE, IconButton.Icon.CURVE),
