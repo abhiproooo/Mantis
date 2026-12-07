@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -82,6 +83,12 @@ struct Layer {
     float base[CH_COUNT] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
                             1.0f, 1.0f, 0.5f, 0.5f, 0.0f};
     std::vector<Key> keys[CH_COUNT];
+    // Group masking, following Moho's model: layers inside a group can act as
+    // masks (add or subtract alpha) and the group chooses its base alpha.
+    int maskMode = 0;        // 0 not a mask, 1 add, 2 subtract
+    bool maskInvisible = false; // use as mask only, never draw it
+    bool maskExpand = false;    // grow the mask by one pixel
+    int maskBase = -1;          // -1 no masking, 0 reveal all, 1 hide all
 };
 
 struct Frame {
@@ -739,32 +746,131 @@ Shape mapShape(const Shape& in, const ViewMap& m, const Aff& xf) {
 
 // Draws a frame group by group, in layer order, honouring the hierarchy,
 // visibility and opacity. Layer order is the stacking order.
+// ---------------------------------------------------------------------------
+// Group masking.
+//
+// A layer's mask belongs to the nearest ancestor that defines a group mask.
+// Masks are built from the artwork of sibling layers marked as masks, in layer
+// order, so a later subtract wins over an earlier add. "Reveal all" starts the
+// coverage empty and masks add to it; "Hide all" starts it full and masks cut
+// holes, which is how Moho's group base alpha behaves.
+// ---------------------------------------------------------------------------
+
+int maskGroupOf(int id) {
+    int count = static_cast<int>(g.layers.size());
+    int cur = (id >= 0 && id < count) ? g.layers[id].parent : -1;
+    int guard = 0;
+    while (cur >= 0 && cur < count && guard++ <= count) {
+        if (g.layers[cur].maskBase >= 0) return cur;
+        cur = g.layers[cur].parent;
+    }
+    return -1;
+}
+
+// Coverage per pixel: non-zero means visible.
+void buildGroupMask(std::vector<uint8_t>& mask, int w, int h, const Frame& frame,
+                    const ViewMap& m, int frameIndex, int groupId) {
+    size_t n = static_cast<size_t>(w) * h;
+    mask.assign(n, static_cast<uint8_t>(g.layers[groupId].maskBase == 1 ? 255 : 0));
+    std::vector<uint32_t> scratch(n, 0u);
+    bool expand = false;
+    for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
+        const Layer& ml = g.layers[li];
+        if (ml.maskMode == 0) continue;
+        if (maskGroupOf(li) != groupId) continue;
+        if (!layerVisibleAt(li, frameIndex)) continue;
+        expand = expand || ml.maskExpand;
+        Aff xf = layerWorldAff(li, frameIndex);
+        std::fill(scratch.begin(), scratch.end(), 0u);
+        for (const Shape& sh : frame.shapes) {
+            if (sh.layerId != li) continue;
+            drawShape(scratch.data(), w, h, mapShape(sh, m, xf));
+        }
+        for (const Path& pt : frame.paths) {
+            if (pt.layerId != li) continue;
+            drawVectorPath(scratch.data(), w, h, mapPath(pt, m, xf));
+        }
+        for (size_t i = 0; i < n; ++i) {
+            if (scratch[i] == 0) continue;
+            mask[i] = static_cast<uint8_t>(ml.maskMode == 2 ? 0 : 255);
+        }
+    }
+    if (!expand) return;
+    // One-pixel dilation, as in Moho's "expand by a pixel" option.
+    std::vector<uint8_t> grown = mask;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            size_t i = static_cast<size_t>(y) * w + x;
+            if (mask[i]) continue;
+            bool near = false;
+            for (int dy = -1; dy <= 1 && !near; ++dy) {
+                for (int dx = -1; dx <= 1 && !near; ++dx) {
+                    int nx = x + dx, ny = y + dy;
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    if (mask[static_cast<size_t>(ny) * w + nx]) near = true;
+                }
+            }
+            if (near) grown[i] = 255;
+        }
+    }
+    mask.swap(grown);
+}
+
+// Draws one layer's own artwork into a buffer.
+void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
+                   const Aff& xf, float op, int li) {
+    for (const Shape& s : frame.shapes) {
+        if (s.layerId != li) continue;
+        Shape q = mapShape(s, m, xf);
+        if (op < 0.999f) q.color = fadeColor(q.color, op);
+        drawShape(px, w, h, q);
+    }
+    for (const Path& p : frame.paths) {
+        if (p.layerId != li) continue;
+        Path q = mapPath(p, m, xf);
+        if (op < 0.999f) {
+            q.fillColor = fadeColor(q.fillColor, op);
+            q.strokeColor = fadeColor(q.strokeColor, op);
+            for (Anchor& a : q.anchors) {
+                if (a.color != 0) a.color = fadeColor(a.color, op);
+            }
+        }
+        drawVectorPath(px, w, h, q);
+    }
+}
+
+// Draws a frame group by group, in layer order, honouring the hierarchy,
+// visibility, opacity and group masks. Layer order is the stacking order.
 void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                       const ViewMap& m, int frameIndex) {
     ensureLayers();
+    std::map<int, std::vector<uint8_t>> masks;
+    std::vector<uint32_t> layerBuf;
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
+        const Layer& layer = g.layers[li];
         if (!layerVisibleAt(li, frameIndex)) continue;
+        // An invisible mask still shapes the group but is not drawn itself.
+        if (layer.maskMode != 0 && layer.maskInvisible) continue;
         float op = layerOpacityAt(li, frameIndex);
         Aff xf = layerWorldAff(li, frameIndex);
         float det = xf.a * xf.d - xf.b * xf.c;
         if (std::abs(det) < 1e-8f) continue;
-        for (const Shape& s : frame.shapes) {
-            if (s.layerId != li) continue;
-            Shape q = mapShape(s, m, xf);
-            if (op < 0.999f) q.color = fadeColor(q.color, op);
-            drawShape(px, w, h, q);
+        int grp = maskGroupOf(li);
+        if (grp < 0) {
+            drawLayerInto(px, w, h, frame, m, xf, op, li);
+            continue;
         }
-        for (const Path& p : frame.paths) {
-            if (p.layerId != li) continue;
-            Path q = mapPath(p, m, xf);
-            if (op < 0.999f) {
-                q.fillColor = fadeColor(q.fillColor, op);
-                q.strokeColor = fadeColor(q.strokeColor, op);
-                for (Anchor& a : q.anchors) {
-                    if (a.color != 0) a.color = fadeColor(a.color, op);
-                }
-            }
-            drawVectorPath(px, w, h, q);
+        auto it = masks.find(grp);
+        if (it == masks.end()) {
+            std::vector<uint8_t> built;
+            buildGroupMask(built, w, h, frame, m, frameIndex, grp);
+            it = masks.emplace(grp, std::move(built)).first;
+        }
+        const std::vector<uint8_t>& mask = it->second;
+        layerBuf.assign(static_cast<size_t>(w) * h, 0u);
+        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li);
+        for (size_t i = 0; i < layerBuf.size(); ++i) {
+            if (layerBuf[i] != 0 && mask[i]) blend(&px[i], layerBuf[i]);
         }
     }
 }
@@ -930,6 +1036,10 @@ std::string serialize() {
             for (const Key& k : l.keys[ch])
                 o << "|K" << ch << "," << k.frame << "," << k.value;
         }
+        // Masking travels with the layer: role, invisible-mask flag, expand and
+        // the group's base alpha.
+        o << "|M" << l.maskMode << "," << (l.maskInvisible ? 1 : 0) << ","
+          << (l.maskExpand ? 1 : 0) << "," << l.maskBase;
         o << ";";
     }
     for (const Frame& f : g.frames) {
@@ -978,6 +1088,14 @@ void load(const std::string& data) {
             }
             for (size_t pi = 6 + CH_COUNT; pi < parts.size(); ++pi) {
                 const std::string& kv = parts[pi];
+                if (kv.size() > 1 && kv[0] == 'M') {
+                    std::vector<std::string> mp = split(kv.substr(1), ',');
+                    if (mp.size() > 0) l.maskMode = std::atoi(mp[0].c_str());
+                    if (mp.size() > 1) l.maskInvisible = std::atoi(mp[1].c_str()) != 0;
+                    if (mp.size() > 2) l.maskExpand = std::atoi(mp[2].c_str()) != 0;
+                    if (mp.size() > 3) l.maskBase = std::atoi(mp[3].c_str());
+                    continue;
+                }
                 if (kv.size() < 2 || kv[0] != 'K') continue;
                 std::vector<std::string> kp = split(kv.substr(1), ',');
                 if (kp.size() < 3) continue;
@@ -2957,6 +3075,33 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerParent(
     g.layers[id].parent = parent;
 }
 
+// Mask role of a layer inside its group: 0 none, 1 add, 2 subtract.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerMask(
+        JNIEnv*, jclass, jint id, jint mode) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].maskMode = std::max(0, std::min(2, static_cast<int>(mode)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerMaskOptions(
+        JNIEnv*, jclass, jint id, jboolean invisible, jboolean expand) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].maskInvisible = invisible != JNI_FALSE;
+    g.layers[id].maskExpand = expand != JNI_FALSE;
+}
+
+// Base alpha of a group's mask: -1 no masking, 0 reveal all, 1 hide all.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setGroupMaskBase(
+        JNIEnv*, jclass, jint id, jint base) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].maskBase = std::max(-1, std::min(1, static_cast<int>(base)));
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_layerWorldMatrix(
         JNIEnv* env, jclass, jint id, jint frame) {
@@ -3075,7 +3220,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
     const Layer& l = g.layers[id];
     std::ostringstream o;
     o << l.name << "|" << (l.visible ? 1 : 0) << "|" << l.opacity << "|" << l.parent
-      << "|" << (l.locked ? 1 : 0) << "|" << l.color;
+      << "|" << (l.locked ? 1 : 0) << "|" << l.color
+      << "|" << l.maskMode << "|" << (l.maskInvisible ? 1 : 0)
+      << "|" << (l.maskExpand ? 1 : 0) << "|" << l.maskBase;
     return env->NewStringUTF(o.str().c_str());
 }
 

@@ -166,6 +166,13 @@ object NativeEngine {
     external fun setLayerParent(id: Int, parent: Int)
     /** World matrix [a,b,c,d,e,f] of the layer at a frame, parents composed. */
     external fun layerWorldMatrix(id: Int, frame: Int): FloatArray
+
+    /** Mask role inside the group: 0 none, 1 add, 2 subtract. */
+    external fun setLayerMask(id: Int, mode: Int)
+    /** Invisible masks shape the group but are never drawn; expand grows 1px. */
+    external fun setLayerMaskOptions(id: Int, invisible: Boolean, expand: Boolean)
+    /** Group base alpha: -1 no masking, 0 reveal all, 1 hide all. */
+    external fun setGroupMaskBase(id: Int, base: Int)
     /** Frames that contain content on this layer. */
     external fun layerContentFrames(id: Int): IntArray
     /** Returns name|visible|opacity|parent|locked|color. */

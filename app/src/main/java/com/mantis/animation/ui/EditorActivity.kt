@@ -1564,8 +1564,15 @@ class EditorActivity : Activity() {
             })
             row.addView(TextView(this).apply {
                 val depth = layerDepth(i)
+                val maskMode = info.getOrNull(6)?.toIntOrNull() ?: 0
+                val suffix = when (maskMode) {
+                    1 -> " \u2295"
+                    2 -> " \u2296"
+                    else -> ""
+                }
                 text = "  ".repeat(depth) + (if (depth > 0) "\u21B3 " else "") +
-                    (if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name)
+                    (if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name) +
+                    suffix
                 textSize = 11f
                 setTextColor(Color.WHITE)
                 maxLines = 1
@@ -1619,6 +1626,19 @@ class EditorActivity : Activity() {
         val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${index + 1}"
         val visible = (info.getOrNull(1) ?: "1") == "1"
         val opacity = info.getOrNull(2)?.toFloatOrNull() ?: 1f
+        val mode = info.getOrNull(6)?.toIntOrNull() ?: 0
+        val maskBase = info.getOrNull(9)?.toIntOrNull() ?: -1
+        val maskRole = when (mode) {
+            1 -> "add"
+            2 -> "subtract"
+            else -> "off"
+        }
+        val groupRole = when (maskBase) {
+            0 -> "reveal all"
+            1 -> "hide all"
+            else -> "off"
+        }
+        val masking = "Masking\u2026 (as mask: $maskRole, group: $groupRole)"
         val items = arrayOf(
             if (visible) "Hide layer" else "Show layer",
             "Rename layer…",
@@ -1626,6 +1646,7 @@ class EditorActivity : Activity() {
             "Move layer forward",
             "Move layer backward",
             "Parent to…",
+            masking,
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -1639,10 +1660,45 @@ class EditorActivity : Activity() {
                 3 -> NativeEngine.moveLayer(index, 1)
                 4 -> NativeEngine.moveLayer(index, -1)
                 5 -> showParentPicker(index)
-                6 -> NativeEngine.deleteLayer(index)
+                6 -> showMaskDialog(index)
+                7 -> NativeEngine.deleteLayer(index)
             }
             canvas.invalidate()
             renderLayers()
+        }.show()
+    }
+
+    /**
+     * Masking, in Moho's terms: a layer inside a group can be used as a mask
+     * (add or subtract alpha), it can be invisible, and the group picks whether
+     * its base alpha starts empty ("reveal all") or full ("hide all").
+     */
+    private fun showMaskDialog(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val name = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${index + 1}"
+        val mode = info.getOrNull(6)?.toIntOrNull() ?: 0
+        val invisible = (info.getOrNull(7) ?: "0") == "1"
+        val expand = (info.getOrNull(8) ?: "0") == "1"
+        val base = info.getOrNull(9)?.toIntOrNull() ?: -1
+        val modeName = arrayOf("off", "add to mask", "subtract from mask")[mode.coerceIn(0, 2)]
+        val baseName = arrayOf("off", "reveal all", "hide all")[(base + 1).coerceIn(0, 2)]
+        val items = arrayOf(
+            "Use as mask: $modeName",
+            "Invisible mask: ${if (invisible) "on" else "off"}",
+            "Expand by a pixel: ${if (expand) "on" else "off"}",
+            "Group base alpha: $baseName"
+        )
+        AlertDialog.Builder(this).setTitle("Masking \u00B7 $name").setItems(items) { _, which ->
+            when (which) {
+                0 -> NativeEngine.setLayerMask(index, (mode + 1) % 3)
+                1 -> NativeEngine.setLayerMaskOptions(index, !invisible, expand)
+                2 -> NativeEngine.setLayerMaskOptions(index, invisible, !expand)
+                3 -> {
+                    val next = if (base >= 1) -1 else base + 1
+                    NativeEngine.setGroupMaskBase(index, next)
+                }
+            }
+            canvas.invalidate(); renderLayers(); showMaskDialog(index)
         }.show()
     }
 
