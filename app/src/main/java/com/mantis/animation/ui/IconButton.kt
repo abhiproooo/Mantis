@@ -26,7 +26,7 @@ class IconButton @JvmOverloads constructor(
         ERASE_EDGE, PAINT_BUCKET, OPTIONS,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE,
-        PENCIL, EYEDROPPER, SHAPES
+        PENCIL, EYEDROPPER, SHAPES, Z_AXIS
     }
 
     var icon: Icon = Icon.MORE
@@ -428,6 +428,20 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawPath(p, paint)
                 canvas.drawArc(RectF(cx - s * 0.85f, cy - s * 0.75f, cx + s * 0.1f, cy + s * 0.15f), 90f, 120f, false, paint)
                 canvas.drawCircle(cx + s * 0.65f, cy + s * 0.65f, s * 0.16f, fillPaint)
+            }
+            Icon.Z_AXIS -> {
+                // Depth axis: a diagonal arrow running back into the screen,
+                // with the Z label Moho uses on its translate-Z handle.
+                canvas.drawLine(cx - s * 0.8f, cy + s * 0.8f,
+                    cx + s * 0.6f, cy - s * 0.6f, paint)
+                canvas.drawLine(cx + s * 0.6f, cy - s * 0.6f,
+                    cx + s * 0.2f, cy - s * 0.55f, paint)
+                canvas.drawLine(cx + s * 0.6f, cy - s * 0.6f,
+                    cx + s * 0.55f, cy - s * 0.2f, paint)
+                canvas.drawCircle(cx - s * 0.8f, cy + s * 0.8f, s * 0.16f, fillPaint)
+                val small = Paint(paint).apply { textSize = s * 0.85f }
+                small.textAlign = Paint.Align.CENTER
+                canvas.drawText("Z", cx - s * 0.35f, cy + s * 0.45f, small)
             }
             Icon.OPTIONS -> {
                 for (i in 0..2) {

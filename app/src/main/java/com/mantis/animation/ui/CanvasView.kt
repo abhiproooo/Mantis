@@ -32,7 +32,7 @@ class CanvasView @JvmOverloads constructor(
         FREEHAND, BLOB_BRUSH, INSERT_POINT, CURVE, SELECT_POINT, TRANSFORM_POINTS,
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
-        LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR
+        LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z
     }
 
     var frameIndex: Int = 0
@@ -99,6 +99,7 @@ class CanvasView @JvmOverloads constructor(
     private var layerDragY = 0f
     private var layerDragRot = 0f
     private var layerDragShear = 0f
+    private var layerDragZ = 0f
     private var layerDragOX = 0.5f
     private var layerDragOY = 0.5f
     private var layerDragAngle = 0f
@@ -825,7 +826,8 @@ class CanvasView @JvmOverloads constructor(
         // hit-tests in its own coordinates, and the render applies the same
         // transform, so the stroke lands under the finger.
         if (tool != Tool.LAYER_TRANSFORM && tool != Tool.LAYER_ORIGIN &&
-            tool != Tool.LAYER_ROTATE && tool != Tool.LAYER_SHEAR) {
+            tool != Tool.LAYER_ROTATE && tool != Tool.LAYER_SHEAR &&
+            tool != Tool.LAYER_Z) {
             val local = activeLayerToLocal(x, y)
             x = local.x
             y = local.y
@@ -864,7 +866,7 @@ class CanvasView @JvmOverloads constructor(
                     // Layer transform tools: the drag edits layer channels,
                     // keyed at the playhead when auto-key is on.
                     Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
-                    Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN -> {
+                    Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN, Tool.LAYER_Z -> {
                         val l = NativeEngine.activeLayer()
                         layerDragLayer = l
                         layerDragStart = Pt(x, y)
@@ -874,6 +876,7 @@ class CanvasView @JvmOverloads constructor(
                         layerDragShear = NativeEngine.layerChannelValue(l, NativeEngine.CH_SHEAR, frameIndex)
                         layerDragOX = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_X, frameIndex)
                         layerDragOY = NativeEngine.layerChannelValue(l, NativeEngine.CH_ORIGIN_Y, frameIndex)
+                        layerDragZ = NativeEngine.layerChannelValue(l, NativeEngine.CH_Z, frameIndex)
                         layerDragAngle = kotlin.math.atan2(
                             y - (layerDragOY + layerDragY), x - (layerDragOX + layerDragX))
                     }
@@ -1034,6 +1037,12 @@ class CanvasView @JvmOverloads constructor(
                     Tool.LAYER_SHEAR ->
                         writeLayerChannel(NativeEngine.CH_SHEAR,
                             layerDragShear + (x - layerDragStart.x) * 2f)
+                    // Dragging up pushes the layer away from the viewer, so the
+                    // layer shrinks toward the paper centre; down brings it near.
+                    Tool.LAYER_Z ->
+                        writeLayerChannel(NativeEngine.CH_Z,
+                            (layerDragZ - (y - layerDragStart.y) * 2f)
+                                .coerceIn(-0.9f, 20f))
                     Tool.LAYER_ORIGIN -> {
                         if (hypot(x - layerDragStart.x, y - layerDragStart.y) < tolerance()) {
                             val local = activeLayerToLocal(x, y)
@@ -1119,7 +1128,7 @@ class CanvasView @JvmOverloads constructor(
                 }
                 when (tool) {
                     Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
-                    Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN -> onCommit?.invoke()
+                    Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN, Tool.LAYER_Z -> onCommit?.invoke()
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> {
                         if (draft.isNotEmpty()) {
                             NativeEngine.addStroke(draft.flatMap { listOf(it.x, it.y) }.toFloatArray(),

@@ -480,6 +480,7 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.SET_ORIGIN -> selectTool(CanvasView.Tool.LAYER_ORIGIN)
             ToolsPanel.Action.ROTATE_LAYER -> selectTool(CanvasView.Tool.LAYER_ROTATE)
             ToolsPanel.Action.SHEAR_LAYER -> selectTool(CanvasView.Tool.LAYER_SHEAR)
+            ToolsPanel.Action.TRANSLATE_Z -> selectTool(CanvasView.Tool.LAYER_Z)
             ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
         }
     }
@@ -1432,7 +1433,7 @@ class EditorActivity : Activity() {
         val layer = NativeEngine.activeLayer()
         val frame = canvas.frameIndex
         for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY, NativeEngine.CH_SCALE,
-                NativeEngine.CH_ROT, NativeEngine.CH_SHEAR,
+                NativeEngine.CH_ROT, NativeEngine.CH_SHEAR, NativeEngine.CH_Z,
                 NativeEngine.CH_ORIGIN_X, NativeEngine.CH_ORIGIN_Y)) {
             NativeEngine.setLayerChannelKey(layer, ch, frame,
                 NativeEngine.layerChannelValue(layer, ch, frame))

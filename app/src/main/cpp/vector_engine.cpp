@@ -666,7 +666,36 @@ Aff affCompose(const Aff& p, const Aff& q) {
     return r;
 }
 
-// World transform of a layer: its own transform composed with every parent's.
+// Total Z of a layer and its ancestors. Z is normalised paper depth: positive
+// moves away from the viewer (smaller), negative toward it (larger), which
+// keeps X right, Y down, Z into the screen a right-handed system.
+float layerDepthZ(int id, int frame) {
+    float z = 0.0f;
+    int cur = id;
+    int guard = 0;
+    int limit = static_cast<int>(g.layers.size()) + 1;
+    while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
+        z += layerChannel(g.layers[cur], CH_Z, frame);
+        cur = g.layers[cur].parent;
+    }
+    return z;
+}
+
+// Perspective projection about the paper centre, the way a camera at Z = 0
+// would see a layer sitting at depth z: scale = 1 / (1 + z).
+Aff perspectiveAff(float z) {
+    float p = 1.0f / (1.0f + z);
+    p = std::max(0.05f, std::min(20.0f, p));
+    Aff a;
+    a.a = p;
+    a.d = p;
+    a.e = 0.5f * (1.0f - p);
+    a.f = 0.5f * (1.0f - p);
+    return a;
+}
+
+// World transform of a layer: its own transform composed with every parent's,
+// then the perspective projection for its depth.
 Aff layerWorldAff(int id, int frame) {
     Aff m;
     int cur = id;
@@ -679,7 +708,7 @@ Aff layerWorldAff(int id, int frame) {
         first = false;
         cur = g.layers[cur].parent;
     }
-    return m;
+    return affCompose(perspectiveAff(layerDepthZ(id, frame)), m);
 }
 
 // A hidden parent hides its children.

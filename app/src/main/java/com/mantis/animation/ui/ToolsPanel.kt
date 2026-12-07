@@ -25,7 +25,8 @@ class ToolsPanel @JvmOverloads constructor(
 
     enum class Action {
         SHAPES,
-        TRANSFORM_LAYER, SET_ORIGIN, ROTATE_LAYER, SHEAR_LAYER, FOLLOW_CURVE,
+        TRANSFORM_LAYER, SET_ORIGIN, ROTATE_LAYER, SHEAR_LAYER, TRANSLATE_Z,
+        FOLLOW_CURVE,
         TEXT, EYEDROPPER
     }
 
@@ -69,6 +70,7 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.SET_ORIGIN, IconButton.Icon.PLUS_CIRCLE),
         Item.ActionItem(Action.ROTATE_LAYER, IconButton.Icon.REDO),
         Item.ActionItem(Action.SHEAR_LAYER, IconButton.Icon.PERSPECTIVE_POINTS),
+        Item.ActionItem(Action.TRANSLATE_Z, IconButton.Icon.Z_AXIS),
         Item.ActionItem(Action.FOLLOW_CURVE, IconButton.Icon.CURVE),
         Item.ActionItem(Action.TEXT, IconButton.Icon.TEXT),
         Item.ActionItem(Action.EYEDROPPER, IconButton.Icon.EYEDROPPER)
