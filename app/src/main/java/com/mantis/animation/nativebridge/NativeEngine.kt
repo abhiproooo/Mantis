@@ -147,6 +147,9 @@ object NativeEngine {
     external fun pointKeyString(layer: Int): String
     external fun pointChannelValue(layer: Int, uid: Int, channel: Int, frame: Int): Float
     external fun setPointChannelKey(layer: Int, uid: Int, channel: Int, frame: Int, value: Float)
+    /** Rigid-binds selected anchors to a bone; unbind restores automatic weights. */
+    external fun bindSelectedPoints(bone: Int)
+    external fun unbindSelectedPoints()
     external fun removePointKeysAt(layer: Int, frame: Int)
     external fun removePointChannelKey(layer: Int, uid: Int, channel: Int, frame: Int)
     external fun setPointKeyInterp(layer: Int, uid: Int, channel: Int, frame: Int, interp: Int)

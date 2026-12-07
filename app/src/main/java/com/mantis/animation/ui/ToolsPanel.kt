@@ -28,6 +28,7 @@ class ToolsPanel @JvmOverloads constructor(
         TRANSFORM_LAYER, SET_ORIGIN, ROTATE_LAYER, SHEAR_LAYER, TRANSLATE_Z,
         FOLLOW_CURVE, TEXT, EYEDROPPER,
         ADD_BONE, ROTATE_BONE, SELECT_BONE, BONE_STRENGTH, SMART_BONE,
+        BIND_POINTS, UNBIND_POINTS,
         DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE,
         CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_RESET
     }
@@ -75,6 +76,8 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.SELECT_BONE, IconButton.Icon.POINT_SELECT),
         Item.ActionItem(Action.BONE_STRENGTH, IconButton.Icon.MAGNET),
         Item.ActionItem(Action.SMART_BONE, IconButton.Icon.CURVE),
+        Item.ActionItem(Action.BIND_POINTS, IconButton.Icon.POINT_SELECT),
+        Item.ActionItem(Action.UNBIND_POINTS, IconButton.Icon.POINT_SELECT),
         Item.ActionItem(Action.DELETE_BONE, IconButton.Icon.DELETE),
         Item.ActionItem(Action.CLEAR_BONE_KEYS, IconButton.Icon.DIAMOND),
         Item.ActionItem(Action.DESELECT_BONE, IconButton.Icon.CLOSE)

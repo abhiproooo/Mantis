@@ -89,6 +89,10 @@ struct Key {
 // that anchor because they all carry the same uid.
 struct PointTrack {
     int anchorUid = 0;
+    // Manual bone bind: -1 keeps the automatic distance weights. Shared by
+    // every frame copy because it lives with the uid, not with the anchor.
+    int boundBone = -1;
+    float boundWeight = 1.0f;
     std::vector<Key> keys[2];
 };
 
@@ -1384,9 +1388,15 @@ struct Skin {
         return it == pointAdd.end() ? 0.0f : it->second;
     }
 
-    std::vector<float> weights(V2 p) const {
+    std::vector<float> weights(V2 p, int boundBone = -1) const {
         std::vector<float> w(static_cast<size_t>(rig.count()), 0.0f);
-        if (active && !w.empty()) rig.weights(toOwner.apply(p), w.data());
+        if (!active || w.empty()) return w;
+        if (boundBone >= 0 && boundBone < static_cast<int>(w.size())) {
+            // Rigid bind: this point follows one bone only.
+            w[boundBone] = 1.0f;
+            return w;
+        }
+        rig.weights(toOwner.apply(p), w.data());
         return w;
     }
 
@@ -1496,12 +1506,15 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
     Path out = in;
     for (Anchor& a : out.anchors) {
         V2 p{a.pos.x, a.pos.y};
+        int boundBone = -1;
         // Point animation: a tracked anchor takes its value at this frame.
         if (in.layerId >= 0 && in.layerId < static_cast<int>(g.layers.size())) {
             const Layer& owner = g.layers[in.layerId];
-            if (!owner.pointTracks.empty()) {
-                p.x = pointChannel(owner, a.uid, 0, frame, p.x);
-                p.y = pointChannel(owner, a.uid, 1, frame, p.y);
+            const PointTrack* track = findPointTrack(owner, a.uid);
+            if (track) {
+                boundBone = track->boundBone;
+                p.x = evalKeyTrack(track->keys[0], p.x, frame);
+                p.y = evalKeyTrack(track->keys[1], p.y, frame);
             }
             if (skin) {
                 p.x += skin->pointOffset(a.uid, 0);
@@ -1511,7 +1524,7 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
         V2 ih{a.inHandle.x, a.inHandle.y};
         V2 oh{a.outHandle.x, a.outHandle.y};
         if (skin && skin->active) {
-            std::vector<float> w = skin->weights(p);
+            std::vector<float> w = skin->weights(p, boundBone);
             p = skin->pointWith(p, w);
             ih = skin->vectorWith(ih, w);
             oh = skin->vectorWith(oh, w);
@@ -1861,6 +1874,8 @@ std::string serialize() {
         if (l.flipH || l.flipV)
             o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
         for (const PointTrack& tr : l.pointTracks) {
+            if (tr.boundBone >= 0)
+                o << "|B" << tr.anchorUid << "," << tr.boundBone << "," << tr.boundWeight;
             for (int ch = 0; ch < 2; ++ch) {
                 for (const Key& k : tr.keys[ch])
                     o << "|R" << tr.anchorUid << "," << ch << "," << k.frame
@@ -1959,6 +1974,21 @@ void load(const std::string& data) {
             }
             for (size_t pi = 6 + CH_COUNT; pi < parts.size(); ++pi) {
                 const std::string& kv = parts[pi];
+                if (kv.size() > 1 && kv[0] == 'B') {
+                    std::vector<std::string> bp = split(kv.substr(1), ',');
+                    if (bp.size() >= 2) {
+                        int uid = std::atoi(bp[0].c_str());
+                        if (uid > 0) {
+                            PointTrack* tr = findPointTrack(l, uid, true);
+                            if (tr) {
+                                tr->boundBone = std::atoi(bp[1].c_str());
+                                if (bp.size() > 2)
+                                    tr->boundWeight = static_cast<float>(std::atof(bp[2].c_str()));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'R') {
                     std::vector<std::string> rp = split(kv.substr(1), ',');
                     if (rp.size() >= 4) {
@@ -4408,6 +4438,41 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneChannelHasKeys(
 // ---------------------------------------------------------------------------
 // Point animation: record the selected anchors' positions as keys.
 // ---------------------------------------------------------------------------
+
+// Rigid-binds every selected anchor to one bone of its skeleton owner.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_bindSelectedPoints(
+        JNIEnv*, jclass, jint bone) {
+    Frame& f = currentFrame();
+    for (Path& p : f.paths) {
+        if (p.layerId < 0 || p.layerId >= static_cast<int>(g.layers.size())) continue;
+        for (Anchor& a : p.anchors) {
+            if (!a.selected || a.hidden) continue;
+            if (a.uid <= 0) a.uid = nextAnchorUid++;
+            PointTrack* tr = findPointTrack(g.layers[p.layerId], a.uid, true);
+            if (tr) {
+                tr->boundBone = bone;
+                tr->boundWeight = 1.0f;
+            }
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_unbindSelectedPoints(JNIEnv*, jclass) {
+    Frame& f = currentFrame();
+    for (Path& p : f.paths) {
+        if (p.layerId < 0 || p.layerId >= static_cast<int>(g.layers.size())) continue;
+        for (Anchor& a : p.anchors) {
+            if (!a.selected || a.hidden) continue;
+            PointTrack* tr = findPointTrack(g.layers[p.layerId], a.uid, false);
+            if (tr) {
+                tr->boundBone = -1;
+                tr->boundWeight = 1.0f;
+            }
+        }
+    }
+}
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_recordPointKeys(

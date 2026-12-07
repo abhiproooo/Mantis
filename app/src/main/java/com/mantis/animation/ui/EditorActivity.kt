@@ -500,6 +500,8 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.SMART_BONE -> boneSmartActionDialog()
             ToolsPanel.Action.DELETE_BONE -> deleteSelectedBone()
             ToolsPanel.Action.CLEAR_BONE_KEYS -> clearSelectedBoneKeys()
+            ToolsPanel.Action.BIND_POINTS -> bindSelectedPoints()
+            ToolsPanel.Action.UNBIND_POINTS -> unbindSelectedPoints()
             ToolsPanel.Action.DESELECT_BONE -> {
                 NativeEngine.selectBone(NativeEngine.activeLayer(), -1)
                 canvas.invalidate()
@@ -2372,6 +2374,23 @@ class EditorActivity : Activity() {
         }
         canvas.invalidate()
         renderTimeline()
+    }
+
+    /** Rigid bind: the selected points follow the selected bone exactly. */
+    private fun bindSelectedPoints() {
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0) { toast("Select a bone first"); return }
+        NativeEngine.pushUndo()
+        NativeEngine.bindSelectedPoints(bone)
+        canvas.invalidate()
+        toast("Bound selected points to the bone")
+    }
+
+    private fun unbindSelectedPoints() {
+        NativeEngine.pushUndo()
+        NativeEngine.unbindSelectedPoints()
+        canvas.invalidate()
+        toast("Automatic weights restored")
     }
 
     private fun boneStrengthDialog() {
