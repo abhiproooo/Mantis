@@ -138,6 +138,11 @@ class CanvasView @JvmOverloads constructor(
     private var handleDragAnchor = -1
     private var handleAnchorPos = Pt(0f, 0f)
 
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        typeface = android.graphics.Typeface.DEFAULT
+    }
+
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -361,6 +366,13 @@ class CanvasView @JvmOverloads constructor(
         val f = v[3] * canvasRect.left + v[4] * canvasRect.top + v[5]
         val stroke = pw * viewScale / bmp.width.coerceAtLeast(1)
         NativeEngine.renderWorkspace(bmp, frameIndex, a, b, c, d, e, f, stroke)
+        // Text is painted by Android into the same bitmap with the same
+        // matrix, so it lines up with the artwork and zooms crisply.
+        val base = Matrix().apply {
+            setValues(floatArrayOf(a, c, e, b, d, f, 0f, 0f, 1f))
+        }
+        FrameText.draw(Canvas(bmp), FrameText.parse(NativeEngine.frameTexts(frameIndex)),
+            frameIndex, base, textPaint)
     }
 
     /**

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
@@ -1991,10 +1992,25 @@ class EditorActivity : Activity() {
             .create()
         dialog.show()
         val rate = fps
+        // One paint for the whole export; FrameText only changes its colour
+        // and size per text item.
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            typeface = android.graphics.Typeface.DEFAULT
+        }
         Thread {
             val result = VideoExporter.export(
                 out, width, height, rate, count,
-                frameRenderer = { bmp, index -> NativeEngine.renderClean(bmp, index) },
+                frameRenderer = { bmp, index ->
+                    NativeEngine.renderClean(bmp, index)
+                    // Text is drawn by Android on top of the native frame so
+                    // the exported video matches the canvas.
+                    val base = Matrix().apply {
+                        setScale(bmp.width.toFloat(), bmp.height.toFloat())
+                    }
+                    FrameText.draw(Canvas(bmp), FrameText.parse(NativeEngine.frameTexts(index)),
+                        index, base, textPaint)
+                },
                 onProgress = { done ->
                     runOnUiThread { dialog.setMessage("$done / $count frames") }
                 }

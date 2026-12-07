@@ -310,6 +310,19 @@ std::vector<std::string> split(const std::string& s, char delim) {
     return out;
 }
 
+// Minimal XML escaping for text content in exported SVG.
+std::string escapeXml(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '"') out += "&quot;";
+        else out.push_back(c);
+    }
+    return out;
+}
+
 std::string sanitize(const std::string& s) {
     std::string out;
     for (char c : s) out.push_back((c == ';' || c == '|' || c == ',' || c == '/') ? '_' : c);
@@ -941,6 +954,10 @@ std::string shapeSvg(const Shape& s, int w, int h) {
         o << "<rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << rw << "\" height=\"" << rh
           << "\" fill=\"" << (s.fill ? hexColor(s.color) : "none") << "\" stroke=\""
           << (s.fill ? "none" : hexColor(s.color)) << "\" stroke-width=\"" << sw << "\"/>";
+    } else if (s.type == 4 && !s.pts.empty()) {
+        o << "<text x=\"" << s.pts[0].x * w << "\" y=\"" << s.pts[0].y * h
+          << "\" font-family=\"sans-serif\" font-size=\"" << s.size * h
+          << "\" fill=\"" << hexColor(s.color) << "\">" << escapeXml(s.text) << "</text>";
     } else if (s.type == 3 && s.pts.size() >= 2) {
         float cx = (s.pts[0].x + s.pts[1].x) * 0.5f * w;
         float cy = (s.pts[0].y + s.pts[1].y) * 0.5f * h;
@@ -1086,7 +1103,7 @@ std::string serialize() {
             o << "Y" << s.type << "," << s.color << "," << s.width << "," << (s.fill ? 1 : 0)
               << "," << s.pts.size();
             for (const Pt& p : s.pts) o << "," << p.x << "," << p.y;
-            if (s.type == 4) o << "," << sanitize(s.text);
+            if (s.type == 4) o << "," << sanitize(s.text) << "," << s.size;
             o << ";";
         }
         o << "P" << f.paths.size() << ";";
@@ -1182,7 +1199,11 @@ void load(const std::string& data) {
                 s.pts.push_back({static_cast<float>(std::atof(p[5 + k * 2].c_str())),
                                  static_cast<float>(std::atof(p[5 + k * 2 + 1].c_str()))});
             }
-            if (s.type == 4 && p.size() > 5 + static_cast<size_t>(n) * 2) s.text = p[5 + n * 2];
+            if (s.type == 4 && p.size() > 5 + static_cast<size_t>(n) * 2) {
+                s.text = p[5 + n * 2];
+                if (p.size() > 6 + static_cast<size_t>(n) * 2)
+                    s.size = static_cast<float>(std::atof(p[6 + n * 2].c_str()));
+            }
             f.shapes.push_back(s);
         }
         if (hasPaths && index < t.size() && t[index].size() > 1 && t[index][0] == 'P') {
@@ -1725,6 +1746,30 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
     AndroidBitmap_unlockPixels(env, bitmap);
+}
+
+// Text shapes of one frame, one per line:
+// layerId \t x \t y \t size \t color \t text
+// The engine stores text; Android draws it with a real font so it stays crisp
+// at any zoom. Opacity is baked into the colour and hidden layers are skipped.
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_frameTexts(
+        JNIEnv* env, jclass, jint frameIndex) {
+    if (g.frames.empty()) return env->NewStringUTF("");
+    int index = std::max(0, std::min(static_cast<int>(frameIndex),
+        static_cast<int>(g.frames.size()) - 1));
+    std::ostringstream o;
+    for (const Shape& s : g.frames[index].shapes) {
+        if (s.type != 4 || s.pts.empty() || s.text.empty()) continue;
+        if (!layerVisibleAt(s.layerId, index)) continue;
+        float op = layerOpacityAt(s.layerId, index);
+        int col = op < 0.999f ? fadeColor(s.color, op) : s.color;
+        std::string text = s.text;
+        for (char& c : text) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        o << s.layerId << "\t" << s.pts[0].x << "\t" << s.pts[0].y << "\t"
+          << s.size << "\t" << col << "\t" << text << "\n";
+    }
+    return env->NewStringUTF(o.str().c_str());
 }
 
 // Project canvas size, so an export can keep the project's aspect ratio.

@@ -35,6 +35,8 @@ object NativeEngine {
     external fun render(bitmap: Bitmap, frameIndex: Int)
     /** Export-quality frame: artwork and background only, no editor overlay. */
     external fun renderClean(bitmap: Bitmap, frameIndex: Int)
+    /** Text shapes of a frame as `layer \t x \t y \t size \t color \t text` lines. */
+    external fun frameTexts(frameIndex: Int): String
     external fun projectWidth(): Int
     external fun projectHeight(): Int
     external fun hitTest(x: Float, y: Float): Int

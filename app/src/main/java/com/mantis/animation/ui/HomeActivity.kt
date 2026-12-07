@@ -4,6 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Color
 import android.os.Bundle
 import android.view.ViewGroup
@@ -74,6 +77,12 @@ class HomeActivity : Activity() {
             NativeEngine.loadProject(data)
             val bmp = Bitmap.createBitmap(180, 110, Bitmap.Config.ARGB_8888)
             NativeEngine.render(bmp, 0)
+            FrameText.draw(Canvas(bmp), FrameText.parse(NativeEngine.frameTexts(0)), 0,
+                Matrix().apply { setScale(bmp.width.toFloat(), bmp.height.toFloat()) },
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    typeface = android.graphics.Typeface.DEFAULT
+                })
 
             val card = Ui.row(this).apply {
                 setBackgroundColor(Color.parseColor("#FF2C2C2C"))
