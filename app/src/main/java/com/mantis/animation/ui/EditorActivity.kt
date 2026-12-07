@@ -222,6 +222,7 @@ class EditorActivity : Activity() {
         actions.addView(icon(IconButton.Icon.OPTIONS) { showToolOptions() })
         // Back to the original viewport size after panning/zooming.
         actions.addView(icon(IconButton.Icon.FIT_VIEW) { canvas.fitView() })
+        actions.addView(icon(IconButton.Icon.FADE) { canvas.toggleOnionSkin() })
         actions.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
         root.addView(HorizontalScrollView(this).apply { addView(actions) })
 

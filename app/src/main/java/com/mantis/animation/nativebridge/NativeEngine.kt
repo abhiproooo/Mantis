@@ -57,6 +57,8 @@ object NativeEngine {
     external fun deleteAction(index: Int)
     external fun clear()
     external fun setRuler(enabled: Boolean)
+    /** Editor aid: ghost the previous (red) and next (green) frames. */
+    external fun setOnionSkin(enabled: Boolean)
 
     external fun render(bitmap: Bitmap, frameIndex: Int)
     /** Export-quality frame: artwork and background only, no editor overlay. */

@@ -204,6 +204,7 @@ struct Project {
     int selectedBone = -1;
     std::vector<Action> actions;
     Camera camera;
+    bool onionSkin = false; // editor aid only; never exported
 };
 
 Project g;
@@ -1640,11 +1641,18 @@ void buildGroupMask(std::vector<uint8_t>& mask, int w, int h, const Frame& frame
 // Draws one layer's own artwork into a buffer.
 void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
                    const Aff& xf, float op, int li, int frameIndex,
-                   const Skin* skin = nullptr) {
+                   const Skin* skin = nullptr, uint32_t tint = 0, float tintAlpha = 1.0f) {
+    // Onion skin recolours the artwork instead of allocating a second buffer.
+    auto tinted = [&](int color) -> int {
+        if (tint == 0) return color;
+        int a = static_cast<int>(((color >> 24) & 0xFF) * tintAlpha + 0.5f);
+        return (a << 24) | static_cast<int>(tint & 0x00FFFFFFu);
+    };
     for (const Shape& s : frame.shapes) {
         if (s.layerId != li) continue;
         Shape q = mapShape(s, m, xf, skin);
         if (op < 0.999f) q.color = fadeColor(q.color, op);
+        q.color = tinted(q.color);
         drawShape(px, w, h, q);
     }
     for (const Path& p : frame.paths) {
@@ -1657,6 +1665,9 @@ void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap
                 if (a.color != 0) a.color = fadeColor(a.color, op);
             }
         }
+        q.fillColor = tinted(q.fillColor);
+        q.strokeColor = tinted(q.strokeColor);
+        for (Anchor& a : q.anchors) if (a.color != 0) a.color = tinted(a.color);
         drawVectorPath(px, w, h, q);
     }
 }
@@ -1664,7 +1675,8 @@ void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap
 // Draws a frame group by group, in layer order, honouring the hierarchy,
 // visibility, opacity and group masks. Layer order is the stacking order.
 void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
-                      const ViewMap& m, int frameIndex) {
+                      const ViewMap& m, int frameIndex,
+                      uint32_t tint = 0, float tintAlpha = 1.0f) {
     ensureLayers();
     std::map<int, std::vector<uint8_t>> masks;
     std::vector<uint32_t> layerBuf;
@@ -1680,7 +1692,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         Skin skin = makeSkin(li, frameIndex);
         int grp = maskGroupOf(li);
         if (grp < 0) {
-            drawLayerInto(px, w, h, frame, m, xf, op, li, frameIndex, &skin);
+            drawLayerInto(px, w, h, frame, m, xf, op, li, frameIndex, &skin, tint, tintAlpha);
             continue;
         }
         auto it = masks.find(grp);
@@ -1691,7 +1703,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         }
         const std::vector<uint8_t>& mask = it->second;
         layerBuf.assign(static_cast<size_t>(w) * h, 0u);
-        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li, frameIndex, &skin);
+        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li, frameIndex, &skin, tint, tintAlpha);
         for (size_t i = 0; i < layerBuf.size(); ++i) {
             if (layerBuf[i] != 0 && mask[i]) blend(&px[i], layerBuf[i]);
         }
@@ -2753,6 +2765,12 @@ Java_com_mantis_animation_nativebridge_NativeEngine_clear(JNIEnv*, jclass) {
 }
 
 JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setOnionSkin(
+        JNIEnv*, jclass, jboolean enabled) {
+    g.onionSkin = enabled != JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setRuler(JNIEnv*, jclass, jboolean enabled) {
     g.ruler = enabled == JNI_TRUE;
 }
@@ -2908,6 +2926,14 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
     std::vector<uint32_t> tmp(static_cast<size_t>(w * h),
         static_cast<uint32_t>(g.background));
     ViewMap m{a, b, c, d, e, f, strokeScale, w, h};
+    if (g.onionSkin) {
+        if (index > 0)
+            drawFrameLayered(tmp.data(), w, h, g.frames[index - 1], m, index - 1,
+                0xFFE53935u, 0.35f);
+        if (index + 1 < static_cast<int>(g.frames.size()))
+            drawFrameLayered(tmp.data(), w, h, g.frames[index + 1], m, index + 1,
+                0xFF43A047u, 0.35f);
+    }
     drawFrameLayered(tmp.data(), w, h, g.frames[index], m, index);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];

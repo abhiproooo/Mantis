@@ -68,6 +68,8 @@ class CanvasView @JvmOverloads constructor(
     // Auto-key: layer edits create keys at the playhead. With it off, edits
     // change the rest pose unless the channel is already animated.
     var autoKey: Boolean = true
+    // Editor aid; the native render tints neighbouring frames while it is on.
+    var onionSkin: Boolean = false
     var fillColor: Int = Color.WHITE
     var strokeColor: Int = Color.BLACK
     // Paint Bucket + creation mode: 0 fill, 1 stroke, 2 both.
@@ -1689,4 +1691,9 @@ class CanvasView @JvmOverloads constructor(
     fun pasteSelected() { NativeEngine.pasteSelected(); invalidate(); onCommit?.invoke() }
     fun moveSelected(dx: Float, dy: Float) { NativeEngine.moveSelected(dx, dy); invalidate(); onCommit?.invoke() }
     fun applyRuler(value: Boolean) { ruler = value; NativeEngine.setRuler(value); invalidate() }
+    fun toggleOnionSkin() {
+        onionSkin = !onionSkin
+        NativeEngine.setOnionSkin(onionSkin)
+        invalidate()
+    }
 }
