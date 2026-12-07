@@ -146,6 +146,7 @@ object NativeEngine {
     /** "anchorUid,channel,frame,easing" for every point key on a layer. */
     external fun pointKeyString(layer: Int): String
     external fun pointChannelValue(layer: Int, uid: Int, channel: Int, frame: Int): Float
+    external fun setPointChannelKey(layer: Int, uid: Int, channel: Int, frame: Int, value: Float)
     external fun removePointKeysAt(layer: Int, frame: Int)
     external fun removePointChannelKey(layer: Int, uid: Int, channel: Int, frame: Int)
     external fun setPointKeyInterp(layer: Int, uid: Int, channel: Int, frame: Int, interp: Int)

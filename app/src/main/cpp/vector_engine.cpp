@@ -4336,6 +4336,14 @@ Java_com_mantis_animation_nativebridge_NativeEngine_recordPointKeys(
     }
 }
 
+// Writes one point channel key directly (used by MCP clients).
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setPointChannelKey(
+        JNIEnv*, jclass, jint id, jint uid, jint ch, jint frame, jfloat value) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    setPointKey(g.layers[id], uid, ch, frame, value);
+}
+
 // "anchorUid,channel,frame,easing" for every point key on a layer.
 JNIEXPORT jstring JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_pointKeyString(

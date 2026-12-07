@@ -398,6 +398,82 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
             }
         },
+        Tool("point.list", "Anchors of a layer's paths with their stable ids and positions.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id, default the active layer")
+            ))) { args ->
+            onUi {
+                val layer = if (args.has("layer")) requireLayer(args) else NativeEngine.activeLayer()
+                val paths = JSONArray()
+                for (pi in 0 until NativeEngine.vectorPathCount()) {
+                    if (NativeEngine.vectorPathLayer(pi) != layer) continue
+                    val data = NativeEngine.vectorAnchorData(pi)
+                    val uids = NativeEngine.vectorAnchorUids(pi)
+                    val anchors = JSONArray()
+                    for (i in uids.indices) {
+                        val o = i * 8
+                        if (o + 1 >= data.size) break
+                        anchors.put(JSONObject().put("uid", uids[i])
+                            .put("x", data[o]).put("y", data[o + 1]))
+                    }
+                    paths.put(JSONObject().put("path", pi).put("anchors", anchors))
+                }
+                JSONObject().put("layer", layer).put("paths", paths)
+            }
+        },
+        Tool("point.key", "Key anchor position channels at a frame.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "frame" to prop("integer", "Frame, default the playhead"),
+                "points" to JSONObject()
+                    .put("type", "array")
+                    .put("description", "Anchor keys to set")
+                    .put("items", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject()
+                            .put("uid", prop("integer", "Anchor uid from point.list"))
+                            .put("x", prop("number", "X position"))
+                            .put("y", prop("number", "Y position")))
+                        .put("required", JSONArray().put("uid")))
+            ), listOf("layer", "points"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                val points = args.getJSONArray("points")
+                NativeEngine.pushUndo()
+                var count = 0
+                for (i in 0 until points.length()) {
+                    val point = points.getJSONObject(i)
+                    val uid = point.getInt("uid")
+                    if (point.has("x")) {
+                        NativeEngine.setPointChannelKey(layer, uid, 0, frame,
+                            point.getDouble("x").toFloat())
+                        count++
+                    }
+                    if (point.has("y")) {
+                        NativeEngine.setPointChannelKey(layer, uid, 1, frame,
+                            point.getDouble("y").toFloat())
+                        count++
+                    }
+                }
+                NativeEngine.selectFrame(NativeEngine.currentFrame())
+                JSONObject().put("layer", layer).put("frame", frame).put("keys", count)
+            }
+        },
+        Tool("point.clear", "Delete every point key at a frame.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "frame" to prop("integer", "Frame, default the playhead")
+            ), listOf("layer"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                NativeEngine.pushUndo()
+                NativeEngine.removePointKeysAt(layer, frame)
+                NativeEngine.selectFrame(NativeEngine.currentFrame())
+                JSONObject().put("layer", layer).put("frame", frame)
+            }
+        },
         Tool("camera.info", "Camera pan, zoom, rotation and keys.",
             schema(mapOf("frame" to prop("integer", "Frame, default the playhead")))) { args ->
             onUi {
