@@ -183,8 +183,10 @@ object NativeEngine {
     external fun setGroupMaskBase(id: Int, base: Int)
     /** Frames that contain content on this layer. */
     external fun layerContentFrames(id: Int): IntArray
-    /** Returns name|visible|opacity|parent|locked|color. */
+    /** Returns name|visible|opacity|parent|locked|color|mask fields|isSwitch. */
     external fun layerInfo(id: Int): String
+    /** A switch layer shows one of its children, chosen by the switch channel. */
+    external fun setSwitchLayer(id: Int, enabled: Boolean)
 
     // Animatable layer channels. A channel without keys is static.
     const val CH_TX = 0
@@ -198,6 +200,8 @@ object NativeEngine {
     const val CH_ORIGIN_Y = 8
     const val CH_Z = 9
     const val CH_COUNT = 10
+    /** Pseudo channel for a switch layer's active child; same key API. */
+    const val CH_SWITCH = 10
 
     external fun setLayerChannelKey(id: Int, channel: Int, frame: Int, value: Float)
     external fun removeLayerChannelKey(id: Int, channel: Int, frame: Int)

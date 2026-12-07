@@ -68,6 +68,10 @@ enum Channel {
     CH_OPACITY, CH_VISIBLE, CH_ORIGIN_X, CH_ORIGIN_Y, CH_Z, CH_COUNT
 };
 
+// The switch index rides the same key machinery as the transform channels but
+// lives in its own list, so the layer format keeps exactly CH_COUNT bases.
+const int CH_SWITCH = CH_COUNT;
+
 // How a key eases into the next one. Moho's default is smooth; hold keeps the
 // value until the next key (used by visibility), linear is a straight ramp.
 enum KeyInterp { INTERP_SMOOTH = 0, INTERP_LINEAR, INTERP_HOLD };
@@ -96,6 +100,11 @@ struct Layer {
     bool maskInvisible = false; // use as mask only, never draw it
     bool maskExpand = false;    // grow the mask by one pixel
     int maskBase = -1;          // -1 no masking, 0 reveal all, 1 hide all
+    // Switch layer (Moho LT_SWITCH): its children are alternative shapes and
+    // the switch channel picks which one is visible. Used for mouths, hands.
+    bool isSwitch = false;
+    int switchBase = 0;
+    std::vector<Key> switchKeys;
 };
 
 struct Frame {
@@ -360,10 +369,20 @@ float smoothStep(float t) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+std::vector<Key>& channelKeys(Layer& l, int ch) {
+    return ch == CH_SWITCH ? l.switchKeys : l.keys[ch];
+}
+const std::vector<Key>& channelKeys(const Layer& l, int ch) {
+    return ch == CH_SWITCH ? l.switchKeys : l.keys[ch];
+}
+float channelBase(const Layer& l, int ch) {
+    return ch == CH_SWITCH ? static_cast<float>(l.switchBase) : l.base[ch];
+}
+
 float layerChannel(const Layer& l, int ch, int frame) {
-    if (ch < 0 || ch >= CH_COUNT) return 0.0f;
-    const std::vector<Key>& keys = l.keys[ch];
-    if (keys.empty()) return l.base[ch];
+    if (ch < 0 || ch > CH_SWITCH) return 0.0f;
+    const std::vector<Key>& keys = channelKeys(l, ch);
+    if (keys.empty()) return channelBase(l, ch);
     if (frame <= keys.front().frame) return keys.front().value;
     if (frame >= keys.back().frame) return keys.back().value;
     for (size_t i = 1; i < keys.size(); ++i) {
@@ -376,7 +395,8 @@ float layerChannel(const Layer& l, int ch, int frame) {
         // Visibility defaults to a hold: Moho's visibility channel steps
         // instead of ramping, unless the user picks another interpolation.
         int mode = a.interp;
-        if (ch == CH_VISIBLE && mode == INTERP_SMOOTH) mode = INTERP_HOLD;
+        if ((ch == CH_VISIBLE || ch == CH_SWITCH) && mode == INTERP_SMOOTH)
+            mode = INTERP_HOLD;
         if (mode == INTERP_HOLD) return a.value;
         if (mode == INTERP_LINEAR) return a.value + (b.value - a.value) * t;
         return a.value + (b.value - a.value) * smoothStep(t);
@@ -385,15 +405,15 @@ float layerChannel(const Layer& l, int ch, int frame) {
 }
 
 void setLayerKey(Layer& l, int ch, int frame, float value) {
-    if (ch < 0 || ch >= CH_COUNT) return;
-    std::vector<Key>& keys = l.keys[ch];
+    if (ch < 0 || ch > CH_SWITCH) return;
+    std::vector<Key>& keys = channelKeys(l, ch);
     for (Key& k : keys) {
         if (k.frame == frame) { k.value = value; return; }
     }
     Key k;
     k.frame = frame;
     k.value = value;
-    if (ch == CH_VISIBLE) k.interp = INTERP_HOLD;
+    if (ch == CH_VISIBLE || ch == CH_SWITCH) k.interp = INTERP_HOLD;
     keys.push_back(k);
     std::sort(keys.begin(), keys.end(),
               [](const Key& a, const Key& b) { return a.frame < b.frame; });
@@ -406,8 +426,8 @@ bool layerKeyAt(const Layer& l, int ch, int frame) {
 }
 
 void removeLayerKey(Layer& l, int ch, int frame) {
-    if (ch < 0 || ch >= CH_COUNT) return;
-    std::vector<Key>& keys = l.keys[ch];
+    if (ch < 0 || ch > CH_SWITCH) return;
+    std::vector<Key>& keys = channelKeys(l, ch);
     keys.erase(std::remove_if(keys.begin(), keys.end(),
         [frame](const Key& k) { return k.frame == frame; }), keys.end());
 }
@@ -779,6 +799,24 @@ Aff layerWorldAff(int id, int frame) {
 }
 
 // A hidden parent hides its children.
+// The child a switch layer shows at a frame: -1 when it has none. Children
+// are taken in layer order, like Moho's switch list.
+int switchActiveChild(int switchId, int frame) {
+    if (switchId < 0 || switchId >= static_cast<int>(g.layers.size())) return -1;
+    const Layer& sw = g.layers[switchId];
+    int count = 0;
+    for (const Layer& l : g.layers) if (l.parent == switchId) ++count;
+    if (count == 0) return -1;
+    int value = static_cast<int>(std::lround(layerChannel(sw, CH_SWITCH, frame)));
+    value = std::max(0, std::min(count - 1, value));
+    int seen = 0;
+    for (int i = 0; i < static_cast<int>(g.layers.size()); ++i) {
+        if (g.layers[i].parent != switchId) continue;
+        if (seen++ == value) return i;
+    }
+    return -1;
+}
+
 bool layerVisibleAt(int id, int frame) {
     int cur = id;
     int guard = 0;
@@ -789,7 +827,11 @@ bool layerVisibleAt(int id, int frame) {
         if (!l.keys[CH_VISIBLE].empty())
             vis = layerChannel(l, CH_VISIBLE, frame) >= 0.5f;
         if (!vis) return false;
-        cur = l.parent;
+        // Inside a switch only the active alternative is visible.
+        int parent = l.parent;
+        if (parent >= 0 && g.layers[parent].isSwitch &&
+            switchActiveChild(parent, frame) != cur) return false;
+        cur = parent;
     }
     return true;
 }
@@ -1132,15 +1174,20 @@ std::string serialize() {
         for (int ch = 0; ch < CH_COUNT; ++ch) o << "|" << l.base[ch];
         size_t keyCount = 0;
         for (int ch = 0; ch < CH_COUNT; ++ch) keyCount += l.keys[ch].size();
+        keyCount += l.switchKeys.size();
         o << "|" << keyCount;
         for (int ch = 0; ch < CH_COUNT; ++ch) {
             for (const Key& k : l.keys[ch])
                 o << "|K" << ch << "," << k.frame << "," << k.value << "," << k.interp;
         }
+        for (const Key& k : l.switchKeys)
+            o << "|K" << CH_SWITCH << "," << k.frame << "," << k.value << "," << k.interp;
         // Masking travels with the layer: role, invisible-mask flag, expand and
         // the group's base alpha.
         o << "|M" << l.maskMode << "," << (l.maskInvisible ? 1 : 0) << ","
           << (l.maskExpand ? 1 : 0) << "," << l.maskBase;
+        if (l.isSwitch || l.switchBase != 0)
+            o << "|W" << (l.isSwitch ? 1 : 0) << "," << l.switchBase;
         o << ";";
     }
     for (const Frame& f : g.frames) {
@@ -1196,6 +1243,12 @@ void load(const std::string& data) {
             }
             for (size_t pi = 6 + CH_COUNT; pi < parts.size(); ++pi) {
                 const std::string& kv = parts[pi];
+                if (kv.size() > 1 && kv[0] == 'W') {
+                    std::vector<std::string> wp = split(kv.substr(1), ',');
+                    if (wp.size() > 0) l.isSwitch = std::atoi(wp[0].c_str()) != 0;
+                    if (wp.size() > 1) l.switchBase = std::atoi(wp[1].c_str());
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'M') {
                     std::vector<std::string> mp = split(kv.substr(1), ',');
                     if (mp.size() > 0) l.maskMode = std::atoi(mp[0].c_str());
@@ -1210,13 +1263,14 @@ void load(const std::string& data) {
                 int ch = std::atoi(kp[0].c_str());
                 int kf = std::atoi(kp[1].c_str());
                 float value = static_cast<float>(std::atof(kp[2].c_str()));
-                if (ch < 0 || ch >= CH_COUNT) continue;
+                if (ch < 0 || ch > CH_SWITCH) continue;
                 Key k;
                 k.frame = kf;
                 k.value = value;
                 if (kp.size() > 3) k.interp = std::atoi(kp[3].c_str());
-                else if (ch == CH_VISIBLE) k.interp = INTERP_HOLD;
-                l.keys[ch].push_back(k);
+                else if (ch == CH_VISIBLE || ch == CH_SWITCH) k.interp = INTERP_HOLD;
+                if (ch == CH_SWITCH) l.switchKeys.push_back(k);
+                else l.keys[ch].push_back(k);
             }
             for (int ch = 0; ch < CH_COUNT; ++ch) {
                 std::sort(l.keys[ch].begin(), l.keys[ch].end(),
@@ -3134,6 +3188,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerParent(
     g.layers[id].parent = parent;
 }
 
+// Makes a layer a switch: its children become alternatives and the switch
+// channel (channel 10) picks the visible one.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setSwitchLayer(
+        JNIEnv*, jclass, jint id, jboolean enabled) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].isSwitch = enabled != JNI_FALSE;
+}
+
 // Mask role of a layer inside its group: 0 none, 1 add, 2 subtract.
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setLayerMask(
@@ -3193,8 +3257,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerKeyInterp(
         JNIEnv*, jclass, jint id, jint channel, jint frame, jint interp) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    if (channel < 0 || channel >= CH_COUNT) return;
-    for (Key& k : g.layers[id].keys[channel]) {
+    if (channel < 0 || channel > CH_SWITCH) return;
+    for (Key& k : channelKeys(g.layers[id], channel)) {
         if (k.frame == frame) {
             k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
             return;
@@ -3215,7 +3279,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerKeysAt(
         JNIEnv*, jclass, jint id, jint frame) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    for (int ch = 0; ch < CH_COUNT; ++ch) removeLayerKey(g.layers[id], ch, frame);
+    for (int ch = 0; ch <= CH_SWITCH; ++ch) removeLayerKey(g.layers[id], ch, frame);
 }
 
 JNIEXPORT void JNICALL
@@ -3223,7 +3287,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_clearLayerKeys(
         JNIEnv*, jclass, jint id) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    for (int ch = 0; ch < CH_COUNT; ++ch) g.layers[id].keys[ch].clear();
+    for (int ch = 0; ch <= CH_SWITCH; ++ch) channelKeys(g.layers[id], ch).clear();
 }
 
 JNIEXPORT jboolean JNICALL
@@ -3231,8 +3295,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerChannelHasKeys(
         JNIEnv*, jclass, jint id, jint channel) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
-    if (channel < 0 || channel >= CH_COUNT) return JNI_FALSE;
-    return g.layers[id].keys[channel].empty() ? JNI_FALSE : JNI_TRUE;
+    if (channel < 0 || channel > CH_SWITCH) return JNI_FALSE;
+    return channelKeys(g.layers[id], channel).empty() ? JNI_FALSE : JNI_TRUE;
 }
 
 JNIEXPORT jfloat JNICALL
@@ -3248,8 +3312,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerBaseValue(
         JNIEnv*, jclass, jint id, jint channel) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
-    if (channel < 0 || channel >= CH_COUNT) return 0.0f;
-    return g.layers[id].base[channel];
+    if (channel < 0 || channel > CH_SWITCH) return 0.0f;
+    return channelBase(g.layers[id], channel);
 }
 
 JNIEXPORT void JNICALL
@@ -3257,8 +3321,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBaseValue(
         JNIEnv*, jclass, jint id, jint channel, jfloat value) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    if (channel < 0 || channel >= CH_COUNT) return;
-    g.layers[id].base[channel] = value;
+    if (channel < 0 || channel > CH_SWITCH) return;
+    if (channel == CH_SWITCH) g.layers[id].switchBase = static_cast<int>(std::lround(value));
+    else g.layers[id].base[channel] = value;
     if (channel == CH_OPACITY)
         g.layers[id].opacity = std::max(0.0f, std::min(1.0f, value));
     if (channel == CH_VISIBLE) g.layers[id].visible = value >= 0.5f;
@@ -3275,8 +3340,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerKeyString(
     const Layer& l = g.layers[id];
     std::ostringstream o;
     bool first = true;
-    for (int ch = 0; ch < CH_COUNT; ++ch) {
-        for (const Key& k : l.keys[ch]) {
+    for (int ch = 0; ch <= CH_SWITCH; ++ch) {
+        for (const Key& k : channelKeys(l, ch)) {
             if (!first) o << ";";
             first = false;
             o << ch << "," << k.frame << "," << k.interp;
@@ -3296,7 +3361,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
     o << l.name << "|" << (l.visible ? 1 : 0) << "|" << l.opacity << "|" << l.parent
       << "|" << (l.locked ? 1 : 0) << "|" << l.color
       << "|" << l.maskMode << "|" << (l.maskInvisible ? 1 : 0)
-      << "|" << (l.maskExpand ? 1 : 0) << "|" << l.maskBase;
+      << "|" << (l.maskExpand ? 1 : 0) << "|" << l.maskBase
+      << "|" << (l.isSwitch ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 

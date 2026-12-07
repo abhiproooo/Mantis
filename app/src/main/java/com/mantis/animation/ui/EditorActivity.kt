@@ -1426,7 +1426,7 @@ class EditorActivity : Activity() {
         // their own keys, so one channel can be retimed or deleted on its own.
         val channelNames = arrayOf(
             "Translate X", "Translate Y", "Scale", "Rotate", "Shear",
-            "Opacity", "Visibility", "Origin X", "Origin Y", "Z"
+            "Opacity", "Visibility", "Origin X", "Origin Y", "Z", "Switch"
         )
         val perChannel = HashMap<Int, HashMap<Int, Int>>()
         for (token in NativeEngine.layerKeyString(activeLayer).split(";")) {
@@ -1481,7 +1481,7 @@ class EditorActivity : Activity() {
     private fun showChannelKeyMenu(layer: Int, channel: Int, frame: Int) {
         val names = arrayOf(
             "Translate X", "Translate Y", "Scale", "Rotate", "Shear",
-            "Opacity", "Visibility", "Origin X", "Origin Y", "Z"
+            "Opacity", "Visibility", "Origin X", "Origin Y", "Z", "Switch"
         )
         val label = names.getOrNull(channel) ?: "Channel $channel"
         val items = arrayOf(
@@ -1564,9 +1564,12 @@ class EditorActivity : Activity() {
         NativeEngine.pushUndo()
         val layer = NativeEngine.activeLayer()
         val frame = canvas.frameIndex
-        for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY, NativeEngine.CH_SCALE,
-                NativeEngine.CH_ROT, NativeEngine.CH_SHEAR, NativeEngine.CH_Z,
-                NativeEngine.CH_ORIGIN_X, NativeEngine.CH_ORIGIN_Y)) {
+        val channels = mutableListOf(NativeEngine.CH_TX, NativeEngine.CH_TY,
+            NativeEngine.CH_SCALE, NativeEngine.CH_ROT, NativeEngine.CH_SHEAR, NativeEngine.CH_Z,
+            NativeEngine.CH_ORIGIN_X, NativeEngine.CH_ORIGIN_Y)
+        if ((NativeEngine.layerInfo(layer).split("|").getOrNull(10) ?: "0") == "1")
+            channels.add(NativeEngine.CH_SWITCH)
+        for (ch in channels) {
             NativeEngine.setLayerChannelKey(layer, ch, frame,
                 NativeEngine.layerChannelValue(layer, ch, frame))
         }
@@ -1611,10 +1614,12 @@ class EditorActivity : Activity() {
             if (which != 3) NativeEngine.pushUndo()
             when (which) {
                 0 -> {
-                    for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY,
-                            NativeEngine.CH_SCALE, NativeEngine.CH_ROT, NativeEngine.CH_SHEAR,
-                            NativeEngine.CH_Z, NativeEngine.CH_ORIGIN_X,
-                            NativeEngine.CH_ORIGIN_Y)) {
+                    val channels = mutableListOf(NativeEngine.CH_TX, NativeEngine.CH_TY,
+                        NativeEngine.CH_SCALE, NativeEngine.CH_ROT, NativeEngine.CH_SHEAR,
+                        NativeEngine.CH_Z, NativeEngine.CH_ORIGIN_X, NativeEngine.CH_ORIGIN_Y)
+                    if ((NativeEngine.layerInfo(layer).split("|").getOrNull(10) ?: "0") == "1")
+                        channels.add(NativeEngine.CH_SWITCH)
+                    for (ch in channels) {
                         NativeEngine.setLayerChannelKey(layer, ch, frame,
                             NativeEngine.layerChannelValue(layer, ch, frame))
                     }
@@ -1738,6 +1743,13 @@ class EditorActivity : Activity() {
             })
             row.addView(TextView(this).apply {
                 val depth = layerDepth(i)
+                val isSwitchLayer = (info.getOrNull(10) ?: "0") == "1"
+                val shownShape = if (isSwitchLayer) {
+                    val child = switchChildNames(i).getOrNull(
+                        NativeEngine.layerChannelValue(i, NativeEngine.CH_SWITCH,
+                            canvas.frameIndex).toInt())
+                    if (child != null) " \u25B8 $child" else " \u25B8 S"
+                } else ""
                 val maskMode = info.getOrNull(6)?.toIntOrNull() ?: 0
                 val suffix = when (maskMode) {
                     1 -> " \u2295"
@@ -1746,7 +1758,7 @@ class EditorActivity : Activity() {
                 }
                 text = "  ".repeat(depth) + (if (depth > 0) "\u21B3 " else "") +
                     (if (opacity < 0.999f) "$name ${(opacity * 100).toInt()}%" else name) +
-                    suffix
+                    shownShape + suffix
                 textSize = 11f
                 setTextColor(Color.WHITE)
                 maxLines = 1
@@ -1813,6 +1825,11 @@ class EditorActivity : Activity() {
             else -> "off"
         }
         val masking = "Masking\u2026 (as mask: $maskRole, group: $groupRole)"
+        val isSwitch = (info.getOrNull(10) ?: "0") == "1"
+        val activeShape = switchChildNames(index)
+            .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
+                canvas.frameIndex).toInt())
+            ?: "none"
         val items = arrayOf(
             if (visible) "Hide layer" else "Show layer",
             "Rename layer…",
@@ -1821,6 +1838,7 @@ class EditorActivity : Activity() {
             "Move layer backward",
             "Parent to…",
             masking,
+            if (isSwitch) "Switch layer: on (shape: $activeShape)" else "Switch layer: off",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -1835,11 +1853,55 @@ class EditorActivity : Activity() {
                 4 -> { NativeEngine.pushUndo(); NativeEngine.moveLayer(index, -1) }
                 5 -> showParentPicker(index)
                 6 -> showMaskDialog(index)
-                7 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                7 -> toggleSwitchLayer(index, !isSwitch)
+                8 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
         }.show()
+    }
+
+    private fun switchChildNames(index: Int): List<String> {
+        val names = ArrayList<String>()
+        for (i in 0 until NativeEngine.layerCount()) {
+            val info = NativeEngine.layerInfo(i).split("|")
+            if ((info.getOrNull(3)?.toIntOrNull() ?: -1) != index) continue
+            names.add(info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}")
+        }
+        return names
+    }
+
+    /**
+     * Turns a layer into a switch (Moho LT_SWITCH) or back. When it is a
+     * switch, the dashboard offers a picker for the visible child; the choice
+     * is keyed at the playhead when auto-key is on, exactly like a mouth swap.
+     */
+    private fun toggleSwitchLayer(index: Int, enabled: Boolean) {
+        NativeEngine.pushUndo()
+        NativeEngine.setSwitchLayer(index, enabled)
+        canvas.invalidate(); renderLayers(); renderTimeline()
+        if (enabled) pickSwitchChild(index)
+    }
+
+    private fun pickSwitchChild(index: Int) {
+        val names = switchChildNames(index)
+        if (names.isEmpty()) {
+            toast("Parent some layers under this switch first")
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Visible shape")
+            .setItems(names.toTypedArray()) { _, which ->
+                NativeEngine.pushUndo()
+                if (canvas.autoKey ||
+                    NativeEngine.layerChannelHasKeys(index, NativeEngine.CH_SWITCH)
+                ) {
+                    NativeEngine.setLayerChannelKey(index, NativeEngine.CH_SWITCH,
+                        canvas.frameIndex, which.toFloat())
+                } else {
+                    NativeEngine.setLayerBaseValue(index, NativeEngine.CH_SWITCH, which.toFloat())
+                }
+                canvas.invalidate(); renderLayers(); renderTimeline()
+            }.show()
     }
 
     /**
