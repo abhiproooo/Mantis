@@ -136,6 +136,24 @@ struct Frame {
     long durationMs = 83;
 };
 
+// One key inside a reusable action, stored relative to the action's start.
+struct ActionKey {
+    int layer = 0;
+    int bone = -1; // -1: a layer channel; otherwise a bone channel
+    int channel = 0;
+    int frame = 0;
+    float value = 0.0f;
+    int interp = 0;
+};
+
+// A named animation clip captured from a frame range and re-applied later
+// (walk cycle, blink, lip sync). Smart bones will drive actions by angle.
+struct Action {
+    std::string name = "Action";
+    int length = 0;
+    std::vector<ActionKey> keys;
+};
+
 struct Project {
     std::string name = "Untitled";
     int width = 1280;
@@ -156,6 +174,7 @@ struct Project {
     std::vector<Layer> layers;
     int activeLayer = 0;
     int selectedBone = -1;
+    std::vector<Action> actions;
 };
 
 Project g;
@@ -499,6 +518,71 @@ void undoStep() {
     load(data);
     g.current = std::max(0, std::min(cur, static_cast<int>(g.frames.size()) - 1));
     g.selected = -1;
+}
+
+int captureAction(const std::string& name, int start, int end) {
+    if (end < start) std::swap(start, end);
+    Action act;
+    act.name = name.empty() ? "Action" : name;
+    act.length = end - start;
+    for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
+        const Layer& l = g.layers[li];
+        for (int ch = 0; ch <= CH_SWITCH; ++ch) {
+            for (const Key& k : channelKeys(l, ch)) {
+                if (k.frame < start || k.frame > end) continue;
+                ActionKey ak;
+                ak.layer = li; ak.bone = -1; ak.channel = ch;
+                ak.frame = k.frame - start; ak.value = k.value; ak.interp = k.interp;
+                act.keys.push_back(ak);
+            }
+        }
+        for (int bi = 0; bi < static_cast<int>(l.bones.size()); ++bi) {
+            for (int ch = 0; ch < 3; ++ch) {
+                for (const Key& k : l.bones[bi].keys[ch]) {
+                    if (k.frame < start || k.frame > end) continue;
+                    ActionKey ak;
+                    ak.layer = li; ak.bone = bi; ak.channel = ch;
+                    ak.frame = k.frame - start; ak.value = k.value; ak.interp = k.interp;
+                    act.keys.push_back(ak);
+                }
+            }
+        }
+    }
+    g.actions.push_back(act);
+    return static_cast<int>(g.actions.size()) - 1;
+}
+
+void applyAction(int index, int frame) {
+    if (index < 0 || index >= static_cast<int>(g.actions.size())) return;
+    const Action& act = g.actions[index];
+    for (const ActionKey& k : act.keys) {
+        if (k.layer < 0 || k.layer >= static_cast<int>(g.layers.size())) continue;
+        int target = frame + k.frame;
+        if (k.bone < 0) {
+            if (k.channel < 0 || k.channel > CH_SWITCH) continue;
+            setLayerKey(g.layers[k.layer], k.channel, target, k.value);
+            // setLayerKey keeps an existing key's easing; the action brings its own.
+            for (Key& key : channelKeys(g.layers[k.layer], k.channel))
+                if (key.frame == target) key.interp = k.interp;
+        } else {
+            Layer& l = g.layers[k.layer];
+            if (k.bone >= static_cast<int>(l.bones.size()) || k.channel < 0 || k.channel > 2)
+                continue;
+            std::vector<Key>& keys = l.bones[k.bone].keys[k.channel];
+            bool found = false;
+            for (Key& key : keys) {
+                if (key.frame == target) {
+                    key.value = k.value;
+                    key.interp = k.interp;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) keys.push_back(Key{target, k.value, k.interp});
+            std::sort(keys.begin(), keys.end(),
+                [](const Key& a, const Key& b) { return a.frame < b.frame; });
+        }
+    }
 }
 
 void redoStep() {
@@ -1452,6 +1536,20 @@ std::string serialize() {
         }
         o << ";";
     }
+    if (!g.actions.empty()) {
+        o << "A" << g.actions.size() << ";";
+        for (const Action& act : g.actions) {
+            o << "G" << sanitize(act.name) << "," << act.length << ";";
+            for (const ActionKey& k : act.keys) {
+                if (k.bone < 0)
+                    o << "T" << k.layer << "," << k.channel << "," << k.frame
+                      << "," << k.value << "," << k.interp << ";";
+                else
+                    o << "U" << k.layer << "," << k.bone << "," << k.channel
+                      << "," << k.frame << "," << k.value << "," << k.interp << ";";
+            }
+        }
+    }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -1586,6 +1684,44 @@ void load(const std::string& data) {
                 }
             }
             next.layers.push_back(l);
+        }
+    }
+    // Optional action block: A<count>; then G<name>,<length>; and T/U keys.
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'A') {
+        int actionCount = std::atoi(t[index].substr(1).c_str());
+        ++index;
+        for (int ai = 0; ai < actionCount && index < t.size(); ++ai) {
+            if (t[index].empty() || t[index][0] != 'G') break;
+            std::vector<std::string> gp = split(t[index].substr(1), ',');
+            Action act;
+            if (!gp.empty()) act.name = gp[0];
+            if (gp.size() > 1) act.length = std::atoi(gp[1].c_str());
+            ++index;
+            while (index < t.size() && !t[index].empty() &&
+                   (t[index][0] == 'T' || t[index][0] == 'U')) {
+                std::vector<std::string> kp = split(t[index].substr(1), ',');
+                ActionKey k;
+                if (t[index][0] == 'T' && kp.size() >= 5) {
+                    k.layer = std::atoi(kp[0].c_str());
+                    k.channel = std::atoi(kp[1].c_str());
+                    k.frame = std::atoi(kp[2].c_str());
+                    k.value = static_cast<float>(std::atof(kp[3].c_str()));
+                    k.interp = std::atoi(kp[4].c_str());
+                } else if (t[index][0] == 'U' && kp.size() >= 6) {
+                    k.layer = std::atoi(kp[0].c_str());
+                    k.bone = std::atoi(kp[1].c_str());
+                    k.channel = std::atoi(kp[2].c_str());
+                    k.frame = std::atoi(kp[3].c_str());
+                    k.value = static_cast<float>(std::atof(kp[4].c_str()));
+                    k.interp = std::atoi(kp[5].c_str());
+                } else {
+                    ++index;
+                    continue;
+                }
+                act.keys.push_back(k);
+                ++index;
+            }
+            next.actions.push_back(act);
         }
     }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
@@ -1992,6 +2128,47 @@ Java_com_mantis_animation_nativebridge_NativeEngine_undo(JNIEnv*, jclass) {
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_redo(JNIEnv*, jclass) {
     redoStep();
+}
+
+// ---------------------------------------------------------------------------
+// Reusable actions: capture the keys of a frame range, stamp them later.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_actionCount(JNIEnv*, jclass) {
+    return static_cast<jint>(g.actions.size());
+}
+
+// name|length|key count
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_actionInfo(JNIEnv* env, jclass, jint index) {
+    if (index < 0 || index >= static_cast<int>(g.actions.size()))
+        return env->NewStringUTF("");
+    const Action& act = g.actions[index];
+    std::ostringstream o;
+    o << act.name << "|" << act.length << "|" << act.keys.size();
+    return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_captureAction(
+        JNIEnv* env, jclass, jstring name, jint start, jint end) {
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    std::string n = chars ? chars : "Action";
+    if (chars) env->ReleaseStringUTFChars(name, chars);
+    return captureAction(n, start, end);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_applyAction(
+        JNIEnv*, jclass, jint index, jint frame) {
+    applyAction(index, frame);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_deleteAction(JNIEnv*, jclass, jint index) {
+    if (index >= 0 && index < static_cast<int>(g.actions.size()))
+        g.actions.erase(g.actions.begin() + index);
 }
 
 JNIEXPORT void JNICALL

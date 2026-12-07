@@ -32,6 +32,14 @@ object NativeEngine {
     external fun redo()
     /** Snapshots the document before a gesture or action; pairs with undo(). */
     external fun pushUndo()
+
+    // Reusable actions: a named clip captured from a frame range.
+    external fun actionCount(): Int
+    /** name|length|key count */
+    external fun actionInfo(index: Int): String
+    external fun captureAction(name: String, start: Int, end: Int): Int
+    external fun applyAction(index: Int, frame: Int)
+    external fun deleteAction(index: Int)
     external fun clear()
     external fun setRuler(enabled: Boolean)
 

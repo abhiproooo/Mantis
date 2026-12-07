@@ -1310,7 +1310,7 @@ class EditorActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Studio")
             .setItems(arrayOf("Save project", "Addons & agents", "Export", "Style…",
                 "Fit view", "Duplicate frame", "Delete frame", "Project settings",
-                "Import character…")) { _, which ->
+                "Import character…", "Actions…")) { _, which ->
                 when (which) {
                     0 -> toast("Saved ${saveProject().name}")
                     1 -> { saveProject(); startActivity(Intent(this, AddonsActivity::class.java)) }
@@ -1321,8 +1321,76 @@ class EditorActivity : Activity() {
                     6 -> deleteFrame()
                     7 -> toast("Canvas ${canvas.aspect}, $fps FPS")
                     8 -> pickCharacterFolder()
+                    9 -> showActionsDialog()
                 }
             }.show()
+    }
+
+    /**
+     * Reusable actions, the Moho building block for walk cycles, blinks and
+     * lip sync: capture the keys of a frame range, then stamp them anywhere.
+     */
+    private fun showActionsDialog() {
+        val count = NativeEngine.actionCount()
+        val labels = ArrayList<String>()
+        labels.add("Capture action from range…")
+        for (i in 0 until count) {
+            val info = NativeEngine.actionInfo(i).split("|")
+            val name = info.getOrNull(0) ?: "Action ${i + 1}"
+            labels.add("Apply \u201C$name\u201D at playhead")
+            labels.add("Delete \u201C$name\u201D")
+        }
+        AlertDialog.Builder(this).setTitle("Actions")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which == 0 -> captureActionDialog()
+                    (which - 1) % 2 == 0 -> {
+                        NativeEngine.pushUndo()
+                        NativeEngine.applyAction((which - 1) / 2, canvas.frameIndex)
+                        canvas.invalidate(); renderLayers(); renderTimeline()
+                        toast("Action applied")
+                    }
+                    else -> {
+                        NativeEngine.pushUndo()
+                        NativeEngine.deleteAction((which - 1) / 2)
+                        toast("Action deleted")
+                    }
+                }
+            }.show()
+    }
+
+    private fun captureActionDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), 0)
+        }
+        val name = EditText(this).apply {
+            hint = "Action name"
+            setText("Action ${NativeEngine.actionCount() + 1}")
+        }
+        val start = EditText(this).apply {
+            hint = "Start frame"
+            setText("0")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val end = EditText(this).apply {
+            hint = "End frame"
+            setText("${NativeEngine.frameCount() - 1}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        box.addView(name); box.addView(start); box.addView(end)
+        AlertDialog.Builder(this).setTitle("Capture action")
+            .setView(box)
+            .setPositiveButton("Capture") { _, _ ->
+                val s = start.text.toString().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val e = end.text.toString().toIntOrNull()?.coerceAtLeast(s) ?: s
+                NativeEngine.pushUndo()
+                NativeEngine.captureAction(name.text.toString().ifBlank { "Action" }, s, e)
+                toast("Action captured")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**
