@@ -193,6 +193,8 @@ object NativeEngine {
 
     external fun setLayerChannelKey(id: Int, channel: Int, frame: Int, value: Float)
     external fun removeLayerChannelKey(id: Int, channel: Int, frame: Int)
+    /** Key easing: 0 smooth, 1 linear, 2 hold. */
+    external fun setLayerKeyInterp(id: Int, channel: Int, frame: Int, interp: Int)
     external fun removeLayerKeysAt(id: Int, frame: Int)
     external fun clearLayerKeys(id: Int)
     external fun layerChannelHasKeys(id: Int, channel: Int): Boolean

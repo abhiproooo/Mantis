@@ -66,9 +66,14 @@ enum Channel {
     CH_OPACITY, CH_VISIBLE, CH_ORIGIN_X, CH_ORIGIN_Y, CH_Z, CH_COUNT
 };
 
+// How a key eases into the next one. Moho's default is smooth; hold keeps the
+// value until the next key (used by visibility), linear is a straight ramp.
+enum KeyInterp { INTERP_SMOOTH = 0, INTERP_LINEAR, INTERP_HOLD };
+
 struct Key {
     int frame = 0;
     float value = 0.0f;
+    int interp = INTERP_SMOOTH;
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -353,9 +358,12 @@ float layerChannel(const Layer& l, int ch, int frame) {
         if (b.frame == a.frame) return b.value;
         float t = static_cast<float>(frame - a.frame) /
                   static_cast<float>(b.frame - a.frame);
-        // Visibility holds its value until the next key; Moho's visibility
-        // channel is a step channel, not a ramp.
-        if (ch == CH_VISIBLE) return a.value;
+        // Visibility defaults to a hold: Moho's visibility channel steps
+        // instead of ramping, unless the user picks another interpolation.
+        int mode = a.interp;
+        if (ch == CH_VISIBLE && mode == INTERP_SMOOTH) mode = INTERP_HOLD;
+        if (mode == INTERP_HOLD) return a.value;
+        if (mode == INTERP_LINEAR) return a.value + (b.value - a.value) * t;
         return a.value + (b.value - a.value) * smoothStep(t);
     }
     return keys.back().value;
@@ -370,6 +378,7 @@ void setLayerKey(Layer& l, int ch, int frame, float value) {
     Key k;
     k.frame = frame;
     k.value = value;
+    if (ch == CH_VISIBLE) k.interp = INTERP_HOLD;
     keys.push_back(k);
     std::sort(keys.begin(), keys.end(),
               [](const Key& a, const Key& b) { return a.frame < b.frame; });
@@ -1063,7 +1072,7 @@ std::string serialize() {
         o << "|" << keyCount;
         for (int ch = 0; ch < CH_COUNT; ++ch) {
             for (const Key& k : l.keys[ch])
-                o << "|K" << ch << "," << k.frame << "," << k.value;
+                o << "|K" << ch << "," << k.frame << "," << k.value << "," << k.interp;
         }
         // Masking travels with the layer: role, invisible-mask flag, expand and
         // the group's base alpha.
@@ -1135,6 +1144,8 @@ void load(const std::string& data) {
                 Key k;
                 k.frame = kf;
                 k.value = value;
+                if (kp.size() > 3) k.interp = std::atoi(kp[3].c_str());
+                else if (ch == CH_VISIBLE) k.interp = INTERP_HOLD;
                 l.keys[ch].push_back(k);
             }
             for (int ch = 0; ch < CH_COUNT; ++ch) {
@@ -3157,6 +3168,21 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerChannelKey(
     setLayerKey(g.layers[id], channel, frame, value);
 }
 
+// Interpolation of one key: 0 smooth, 1 linear, 2 hold.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerKeyInterp(
+        JNIEnv*, jclass, jint id, jint channel, jint frame, jint interp) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (channel < 0 || channel >= CH_COUNT) return;
+    for (Key& k : g.layers[id].keys[channel]) {
+        if (k.frame == frame) {
+            k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
+            return;
+        }
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerChannelKey(
         JNIEnv*, jclass, jint id, jint channel, jint frame) {
@@ -3234,7 +3260,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerKeyString(
         for (const Key& k : l.keys[ch]) {
             if (!first) o << ";";
             first = false;
-            o << ch << "," << k.frame;
+            o << ch << "," << k.frame << "," << k.interp;
         }
     }
     return env->NewStringUTF(o.str().c_str());

@@ -1359,14 +1359,17 @@ class EditorActivity : Activity() {
         })
         val activeLayer = NativeEngine.activeLayer()
         for (li in 0 until NativeEngine.layerCount()) {
-            // frame -> channel bitmask, parsed once per layer.
+            // frame -> channel bitmask and strongest easing, parsed once.
             val keyFrames = HashMap<Int, Int>()
+            val keyModes = HashMap<Int, Int>()
             for (token in NativeEngine.layerKeyString(li).split(";")) {
                 if (token.isBlank()) continue
                 val parts = token.split(",")
                 val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
                 val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                val mode = parts.getOrNull(2)?.toIntOrNull() ?: 0
                 keyFrames[fr] = (keyFrames[fr] ?: 0) or (1 shl ch)
+                keyModes[fr] = maxOf(keyModes[fr] ?: 0, mode)
             }
             val name = NativeEngine.layerInfo(li).split("|")
                 .getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${li + 1}"
@@ -1384,7 +1387,12 @@ class EditorActivity : Activity() {
                 for (fi in 0 until count) {
                     val mask = keyFrames[fi] ?: 0
                     addView(TextView(this@EditorActivity).apply {
-                        text = if (mask != 0) "\u25C6" else ""
+                        text = when {
+                            mask == 0 -> ""
+                            keyModes[fi] == 2 -> "\u25AE"
+                            keyModes[fi] == 1 -> "\u25C7"
+                            else -> "\u25C6"
+                        }
                         textSize = 8f
                         gravity = Gravity.CENTER
                         setTextColor(if (mask != 0) Color.parseColor("#FFFFB74D") else Color.WHITE)
@@ -1449,19 +1457,35 @@ class EditorActivity : Activity() {
     }
 
     private fun showKeyMenu(layer: Int, frame: Int) {
-        val items = arrayOf("Set key", "Delete key", "Clear all keys on layer")
+        val items = arrayOf(
+            "Set key", "Delete key", "Clear all keys on layer",
+            "Interpolation: Smooth", "Interpolation: Linear", "Interpolation: Hold"
+        )
         AlertDialog.Builder(this).setTitle("Frame $frame").setItems(items) { _, which ->
             when (which) {
                 0 -> {
                     for (ch in intArrayOf(NativeEngine.CH_TX, NativeEngine.CH_TY,
                             NativeEngine.CH_SCALE, NativeEngine.CH_ROT, NativeEngine.CH_SHEAR,
-                            NativeEngine.CH_ORIGIN_X, NativeEngine.CH_ORIGIN_Y)) {
+                            NativeEngine.CH_Z, NativeEngine.CH_ORIGIN_X,
+                            NativeEngine.CH_ORIGIN_Y)) {
                         NativeEngine.setLayerChannelKey(layer, ch, frame,
                             NativeEngine.layerChannelValue(layer, ch, frame))
                     }
                 }
                 1 -> NativeEngine.removeLayerKeysAt(layer, frame)
                 2 -> NativeEngine.clearLayerKeys(layer)
+                // Interpolation applies to every channel keyed at this frame,
+                // like selecting a timeline key and changing its easing.
+                3, 4, 5 -> {
+                    val mode = which - 3
+                    for (token in NativeEngine.layerKeyString(layer).split(";")) {
+                        val parts = token.split(",")
+                        if (parts.size < 2) continue
+                        val ch = parts[0].toIntOrNull() ?: continue
+                        val fr = parts[1].toIntOrNull() ?: continue
+                        if (fr == frame) NativeEngine.setLayerKeyInterp(layer, ch, frame, mode)
+                    }
+                }
             }
             renderTimeline(); renderTracks(); canvas.invalidate()
         }.show()
