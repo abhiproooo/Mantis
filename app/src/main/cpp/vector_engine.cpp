@@ -97,6 +97,8 @@ struct Bone {
     float baseY = 0;
     // 0 angle, 1 x offset, 2 y offset
     std::vector<Key> keys[3];
+    // Action driven by this bone's angle (Moho smart bone); -1 is off.
+    int smartAction = -1;
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -840,14 +842,21 @@ struct Aff {
 
 Aff affCompose(const Aff& p, const Aff& q);
 
-Aff layerLocalAff(const Layer& l, int frame) {
-    float k = layerChannel(l, CH_SCALE, frame);
-    float rot = layerChannel(l, CH_ROT, frame);
-    float shear = layerChannel(l, CH_SHEAR, frame);
-    float ox = layerChannel(l, CH_ORIGIN_X, frame);
-    float oy = layerChannel(l, CH_ORIGIN_Y, frame);
-    float tx = layerChannel(l, CH_TX, frame);
-    float ty = layerChannel(l, CH_TY, frame);
+// Values added on top of a layer's channels by smart-bone actions.
+struct ChannelOffsets {
+    float add[CH_COUNT + 1] = {0.0f};
+};
+
+ChannelOffsets smartOffsetsFor(int layerId, int frame);
+
+Aff layerLocalAff(const Layer& l, int frame, const ChannelOffsets& off) {
+    float k = layerChannel(l, CH_SCALE, frame) + off.add[CH_SCALE];
+    float rot = layerChannel(l, CH_ROT, frame) + off.add[CH_ROT];
+    float shear = layerChannel(l, CH_SHEAR, frame) + off.add[CH_SHEAR];
+    float ox = layerChannel(l, CH_ORIGIN_X, frame) + off.add[CH_ORIGIN_X];
+    float oy = layerChannel(l, CH_ORIGIN_Y, frame) + off.add[CH_ORIGIN_Y];
+    float tx = layerChannel(l, CH_TX, frame) + off.add[CH_TX];
+    float ty = layerChannel(l, CH_TY, frame) + off.add[CH_TY];
     float c = std::cos(rot), s = std::sin(rot);
     Aff sh;                       // shear along x by y
     sh.c = shear;
@@ -885,7 +894,8 @@ float layerDepthZ(int id, int frame) {
     int guard = 0;
     int limit = static_cast<int>(g.layers.size()) + 1;
     while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
-        z += layerChannel(g.layers[cur], CH_Z, frame);
+        ChannelOffsets off = smartOffsetsFor(cur, frame);
+        z += layerChannel(g.layers[cur], CH_Z, frame) + off.add[CH_Z];
         cur = g.layers[cur].parent;
     }
     return z;
@@ -913,7 +923,7 @@ Aff layerWorldAff(int id, int frame) {
     int limit = static_cast<int>(g.layers.size()) + 1;
     bool first = true;
     while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
-        Aff own = layerLocalAff(g.layers[cur], frame);
+        Aff own = layerLocalAff(g.layers[cur], frame, smartOffsetsFor(cur, frame));
         m = first ? own : affCompose(own, m);
         first = false;
         cur = g.layers[cur].parent;
@@ -929,7 +939,9 @@ int switchActiveChild(int switchId, int frame) {
     int count = 0;
     for (const Layer& l : g.layers) if (l.parent == switchId) ++count;
     if (count == 0) return -1;
-    int value = static_cast<int>(std::lround(layerChannel(sw, CH_SWITCH, frame)));
+    ChannelOffsets off = smartOffsetsFor(switchId, frame);
+    int value = static_cast<int>(std::lround(
+        layerChannel(sw, CH_SWITCH, frame) + off.add[CH_SWITCH]));
     value = std::max(0, std::min(count - 1, value));
     int seen = 0;
     for (int i = 0; i < static_cast<int>(g.layers.size()); ++i) {
@@ -946,8 +958,10 @@ bool layerVisibleAt(int id, int frame) {
     while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
         const Layer& l = g.layers[cur];
         bool vis = l.visible;
-        if (!l.keys[CH_VISIBLE].empty())
-            vis = layerChannel(l, CH_VISIBLE, frame) >= 0.5f;
+        if (!l.keys[CH_VISIBLE].empty()) {
+            ChannelOffsets off = smartOffsetsFor(cur, frame);
+            vis = layerChannel(l, CH_VISIBLE, frame) + off.add[CH_VISIBLE] >= 0.5f;
+        }
         if (!vis) return false;
         // Inside a switch only the active alternative is visible.
         int parent = l.parent;
@@ -965,7 +979,9 @@ float layerOpacityAt(int id, int frame) {
     int guard = 0;
     int limit = static_cast<int>(g.layers.size()) + 1;
     while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
-        op *= layerChannel(g.layers[cur], CH_OPACITY, frame);
+        ChannelOffsets off = smartOffsetsFor(cur, frame);
+        op *= std::max(0.0f, std::min(1.0f,
+            layerChannel(g.layers[cur], CH_OPACITY, frame) + off.add[CH_OPACITY]));
         cur = g.layers[cur].parent;
     }
     return std::max(0.0f, std::min(1.0f, op));
@@ -997,6 +1013,97 @@ float boneValue(const Bone& b, int ch, int frame) {
     if (ch == 0) return evalKeyTrack(b.keys[0], b.baseAngle, frame);
     if (ch == 1) return evalKeyTrack(b.keys[1], b.baseX, frame);
     return evalKeyTrack(b.keys[2], b.baseY, frame);
+}
+
+// Piecewise value of a sorted key track at an arbitrary (sub)frame.
+template <typename K>
+float trackValueAt(const std::vector<K>& keys, float frame) {
+    if (keys.empty()) return 0.0f;
+    if (frame <= keys.front().frame) return keys.front().value;
+    if (frame >= keys.back().frame) return keys.back().value;
+    for (size_t i = 1; i < keys.size(); ++i) {
+        if (frame > keys[i].frame) continue;
+        const K& a = keys[i - 1];
+        const K& b = keys[i];
+        if (b.frame == a.frame) return b.value;
+        float t = (frame - a.frame) / (b.frame - a.frame);
+        if (a.interp == INTERP_HOLD) return a.value;
+        if (a.interp == INTERP_LINEAR) return a.value + (b.value - a.value) * t;
+        return a.value + (b.value - a.value) * smoothStep(t);
+    }
+    return keys.back().value;
+}
+
+// The action frame a smart bone's current angle points at. Moho's scripts
+// search the bone's angle track inside the action for the angle (with a
+// sub-frame), which is exactly what this does.
+float smartActionFrame(const Action& act, int ownerLayer, int boneIndex, float angle) {
+    std::vector<Key> track;
+    for (const ActionKey& k : act.keys) {
+        if (k.layer != ownerLayer || k.bone != boneIndex || k.channel != 0) continue;
+        Key key;
+        key.frame = k.frame;
+        key.value = k.value;
+        key.interp = k.interp;
+        track.push_back(key);
+    }
+    if (track.empty()) return -1.0f;
+    std::sort(track.begin(), track.end(),
+        [](const Key& a, const Key& b) { return a.frame < b.frame; });
+    float defAngle = trackValueAt(track, 0.0f);
+    if (std::abs(angle - defAngle) < 1e-6f) return 0.0f;
+    for (size_t i = 1; i < track.size(); ++i) {
+        float a = track[i - 1].value;
+        float b = track[i].value;
+        if ((b - angle) * (a - angle) <= 0.0f && std::abs(b - a) > 1e-9f) {
+            float t = (angle - a) / (b - a);
+            return track[i - 1].frame + t * (track[i].frame - track[i - 1].frame);
+        }
+    }
+    // Past the ends the nearest key wins, as in the reference implementation.
+    return angle < track.front().value ? static_cast<float>(track.front().frame)
+                                       : static_cast<float>(track.back().frame);
+}
+
+// How much one channel of one layer changes at action frame [af], relative to
+// the action's frame 0. That relative value is what the smart bone adds.
+float actionChannelOffset(const Action& act, int layerId, int ch, float af) {
+    std::vector<Key> track;
+    for (const ActionKey& k : act.keys) {
+        if (k.bone >= 0 || k.layer != layerId || k.channel != ch) continue;
+        Key key;
+        key.frame = k.frame;
+        key.value = k.value;
+        key.interp = k.interp;
+        track.push_back(key);
+    }
+    if (track.empty()) return 0.0f;
+    std::sort(track.begin(), track.end(),
+        [](const Key& a, const Key& b) { return a.frame < b.frame; });
+    return trackValueAt(track, af) - trackValueAt(track, 0.0f);
+}
+
+// Offsets contributed to a layer by every smart bone on it or above it.
+ChannelOffsets smartOffsetsFor(int layerId, int frame) {
+    ChannelOffsets out;
+    int cur = layerId;
+    int guard = 0;
+    int limit = static_cast<int>(g.layers.size()) + 1;
+    while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
+        const std::vector<Bone>& bones = g.layers[cur].bones;
+        for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
+            const Bone& b = bones[bi];
+            if (b.smartAction < 0 || b.smartAction >= static_cast<int>(g.actions.size()))
+                continue;
+            const Action& act = g.actions[b.smartAction];
+            float af = smartActionFrame(act, cur, bi, boneValue(b, 0, frame));
+            if (af < 0.0f) continue;
+            for (int ch = 0; ch <= CH_SWITCH; ++ch)
+                out.add[ch] += actionChannelOffset(act, layerId, ch, af);
+        }
+        cur = g.layers[cur].parent;
+    }
+    return out;
 }
 
 Aff boneRestLocal(const Bone& b) {
@@ -1527,7 +1634,8 @@ std::string serialize() {
             o << "|N" << sanitize(b.name) << "," << b.parent
               << "," << b.head.x << "," << b.head.y << "," << b.restAngle
               << "," << b.length << "," << b.strength
-              << "," << b.baseAngle << "," << b.baseX << "," << b.baseY;
+              << "," << b.baseAngle << "," << b.baseX << "," << b.baseY
+              << "," << b.smartAction;
             for (int ch = 0; ch < 3; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
@@ -1622,6 +1730,7 @@ void load(const std::string& data) {
                     if (np.size() > 7) b.baseAngle = static_cast<float>(std::atof(np[7].c_str()));
                     if (np.size() > 8) b.baseX = static_cast<float>(std::atof(np[8].c_str()));
                     if (np.size() > 9) b.baseY = static_cast<float>(std::atof(np[9].c_str()));
+                    if (np.size() > 10) b.smartAction = std::atoi(np[10].c_str());
                     l.bones.push_back(b);
                     continue;
                 }
@@ -3727,7 +3836,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
     const std::vector<Bone>& bones = g.layers[id].bones;
     if (bone < 0 || bone >= static_cast<int>(bones.size())) return env->NewStringUTF("");
     std::ostringstream o;
-    o << bones[bone].name << "|" << bones[bone].parent << "|" << bones[bone].strength;
+    o << bones[bone].name << "|" << bones[bone].parent << "|" << bones[bone].strength
+      << "|" << bones[bone].smartAction;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -3792,6 +3902,27 @@ Java_com_mantis_animation_nativebridge_NativeEngine_deleteBone(
     }
     if (g.selectedBone == bone) g.selectedBone = -1;
     else if (g.selectedBone > bone) --g.selectedBone;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneSmartAction(
+        JNIEnv*, jclass, jint id, jint bone, jint action) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].smartAction =
+        (action >= 0 && action < static_cast<int>(g.actions.size())) ? action : -1;
+}
+
+// Angle keys this bone has inside an action; 0 means the action cannot drive it.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_actionBoneKeyCount(
+        JNIEnv*, jclass, jint action, jint layerId, jint boneIndex) {
+    if (action < 0 || action >= static_cast<int>(g.actions.size())) return 0;
+    int count = 0;
+    for (const ActionKey& k : g.actions[action].keys)
+        if (k.layer == layerId && k.bone == boneIndex && k.channel == 0) ++count;
+    return count;
 }
 
 JNIEXPORT void JNICALL

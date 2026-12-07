@@ -621,6 +621,12 @@ class EditorActivity : Activity() {
                             canvas.invalidate()
                         }
                     }
+                    val smart = NativeEngine.boneInfo(layer, bone).split("|")
+                        .getOrNull(3)?.toIntOrNull() ?: -1
+                    val smartName = if (smart >= 0)
+                        NativeEngine.actionInfo(smart).split("|").getOrNull(0) ?: "Action"
+                    else "off"
+                    add("Smart bone action: $smartName\u2026") { pickSmartAction(layer, bone) }
                     add("Delete bone") {
                         NativeEngine.pushUndo()
                         NativeEngine.deleteBone(layer, bone)
@@ -2136,6 +2142,37 @@ class EditorActivity : Activity() {
             canvas.invalidate()
             renderLayers()
         }.show()
+    }
+
+    /**
+     * Smart bone: pick the action this bone drives. The action must contain
+     * angle keys for the bone, otherwise there is nothing to map the angle to,
+     * and the picker says so instead of failing silently.
+     */
+    private fun pickSmartAction(layer: Int, bone: Int) {
+        val names = ArrayList<String>()
+        val ids = ArrayList<Int>()
+        names.add("None (turn off)")
+        ids.add(-1)
+        for (i in 0 until NativeEngine.actionCount()) {
+            val info = NativeEngine.actionInfo(i).split("|")
+            val name = info.getOrNull(0) ?: "Action ${i + 1}"
+            val angleKeys = NativeEngine.actionBoneKeyCount(i, layer, bone)
+            names.add(if (angleKeys == 0) "$name (no angle keys for this bone)" else name)
+            ids.add(i)
+        }
+        if (ids.size == 1) {
+            toast("Capture an action with this bone animated first")
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Smart bone action")
+            .setItems(names.toTypedArray()) { _, which ->
+                NativeEngine.pushUndo()
+                NativeEngine.setBoneSmartAction(layer, bone, ids[which])
+                canvas.invalidate()
+                if (ids[which] >= 0 && NativeEngine.actionBoneKeyCount(ids[which], layer, bone) == 0)
+                    toast("This action has no angle keys for the bone")
+            }.show()
     }
 
     private fun pickBone(layer: Int) {

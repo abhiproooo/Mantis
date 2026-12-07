@@ -215,6 +215,10 @@ object NativeEngine {
     external fun selectedBone(): Int
     external fun deleteBone(id: Int, bone: Int)
     external fun setBoneStrength(id: Int, bone: Int, strength: Float)
+    /** Drives an action from this bone's angle (smart bone); -1 turns it off. */
+    external fun setBoneSmartAction(id: Int, bone: Int, action: Int)
+    /** The bone's angle keys inside an action; 0 means it cannot drive it. */
+    external fun actionBoneKeyCount(action: Int, layerId: Int, boneIndex: Int): Int
     /** Bone channels: 0 angle, 1 x offset, 2 y offset. */
     external fun setBoneChannelKey(id: Int, bone: Int, channel: Int, frame: Int, value: Float)
     external fun boneChannelValue(id: Int, bone: Int, channel: Int, frame: Int): Float
