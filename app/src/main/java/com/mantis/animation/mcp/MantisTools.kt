@@ -398,6 +398,74 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
             }
         },
+        Tool("action.list", "Named actions and their length.", schema(emptyMap())) {
+            onUi {
+                val arr = JSONArray()
+                for (i in 0 until NativeEngine.actionCount()) {
+                    val info = NativeEngine.actionInfo(i).split("|")
+                    arr.put(JSONObject().put("id", i)
+                        .put("name", info.getOrNull(0) ?: "")
+                        .put("length", info.getOrNull(1)?.toIntOrNull() ?: 0)
+                        .put("keys", info.getOrNull(2)?.toIntOrNull() ?: 0))
+                }
+                JSONObject().put("actions", arr)
+            }
+        },
+        Tool("action.capture", "Capture the keys of a frame range as a named action.",
+            schema(mapOf(
+                "name" to prop("string", "Action name"),
+                "start" to prop("integer", "First frame"),
+                "end" to prop("integer", "Last frame")
+            ), listOf("start", "end"))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                val id = NativeEngine.captureAction(args.optString("name", "Action"),
+                    args.getInt("start"), args.getInt("end"))
+                JSONObject().put("action", id)
+            }
+        },
+        Tool("action.apply", "Stamp an action's keys at a frame.",
+            schema(mapOf(
+                "action" to prop("integer", "Action id"),
+                "frame" to prop("integer", "Target frame, default the playhead")
+            ), listOf("action"))) { args ->
+            onUi {
+                val id = args.getInt("action")
+                require(id in 0 until NativeEngine.actionCount()) { "action $id does not exist" }
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                NativeEngine.pushUndo()
+                NativeEngine.applyAction(id, frame)
+                JSONObject().put("action", id).put("frame", frame)
+            }
+        },
+        Tool("action.delete", "Delete an action.",
+            schema(mapOf("action" to prop("integer", "Action id")), listOf("action"))) { args ->
+            onUi {
+                val id = args.getInt("action")
+                require(id in 0 until NativeEngine.actionCount()) { "action $id does not exist" }
+                NativeEngine.pushUndo()
+                NativeEngine.deleteAction(id)
+                JSONObject().put("actions", NativeEngine.actionCount())
+            }
+        },
+        Tool("bone.smartAction",
+            "Bind a bone angle to an action (smart bone); -1 turns it off.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index"),
+                "action" to prop("integer", "Action id, -1 to turn off")
+            ), listOf("layer", "bone", "action"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(layer)) { "bone $bone does not exist" }
+                val action = args.getInt("action")
+                require(action < 0 || action < NativeEngine.actionCount()) { "action $action does not exist" }
+                NativeEngine.pushUndo()
+                NativeEngine.setBoneSmartAction(layer, bone, action)
+                JSONObject().put("layer", layer).put("bone", bone).put("action", action)
+            }
+        },
         Tool("character.spawn",
             "Create a rigged character: one layer per part with SVG artwork, parenting, pivots and z order.",
             schema(mapOf(
