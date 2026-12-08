@@ -758,10 +758,13 @@ void undoStep() {
     g.selected = -1;
 }
 
-int captureAction(const std::string& name, int start, int end) {
+int captureActionInto(const std::string& name, int start, int end, int targetIndex) {
     if (end < start) std::swap(start, end);
     Action act;
     act.name = name.empty() ? "Action" : name;
+    if (targetIndex >= 0 && targetIndex < static_cast<int>(g.actions.size()) &&
+        name.empty())
+        act.name = g.actions[targetIndex].name;
     act.length = end - start;
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
         const Layer& l = g.layers[li];
@@ -797,8 +800,16 @@ int captureAction(const std::string& name, int start, int end) {
             }
         }
     }
+    if (targetIndex >= 0 && targetIndex < static_cast<int>(g.actions.size())) {
+        g.actions[targetIndex] = act;
+        return targetIndex;
+    }
     g.actions.push_back(act);
     return static_cast<int>(g.actions.size()) - 1;
+}
+
+int captureAction(const std::string& name, int start, int end) {
+    return captureActionInto(name, start, end, -1);
 }
 
 void applyAction(int index, int frame) {
@@ -3634,6 +3645,26 @@ Java_com_mantis_animation_nativebridge_NativeEngine_captureAction(
     std::string n = chars ? chars : "Action";
     if (chars) env->ReleaseStringUTFChars(name, chars);
     return captureAction(n, start, end);
+}
+
+// In-place edit: recaptures [start, end] over an existing action, keeping
+// its name and every smart-bone link that points at it.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_replaceAction(
+        JNIEnv*, jclass, jint index, jint start, jint end) {
+    if (index < 0 || index >= static_cast<int>(g.actions.size())) return -1;
+    return captureActionInto("", start, end, index);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_renameAction(
+        JNIEnv* env, jclass, jint index, jstring name) {
+    if (index < 0 || index >= static_cast<int>(g.actions.size()) || name == nullptr) return;
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    if (chars) {
+        if (chars[0] != '\0') g.actions[index].name = chars;
+        env->ReleaseStringUTFChars(name, chars);
+    }
 }
 
 JNIEXPORT void JNICALL

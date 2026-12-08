@@ -1561,26 +1561,62 @@ class EditorActivity : Activity() {
             val name = info.getOrNull(0) ?: "Action ${i + 1}"
             labels.add("Apply \u201C$name\u201D at playhead")
             labels.add("Loop \u201C$name\u201D across frames\u2026")
+            labels.add("Overwrite \u201C$name\u201D from playhead")
+            labels.add("Rename \u201C$name\u201D\u2026")
             labels.add("Delete \u201C$name\u201D")
         }
         AlertDialog.Builder(this).setTitle("Actions")
             .setItems(labels.toTypedArray()) { _, which ->
                 when {
                     which == 0 -> captureActionDialog()
-                    (which - 1) % 3 == 0 -> {
+                    (which - 1) % 5 == 0 -> {
                         NativeEngine.pushUndo()
-                        NativeEngine.applyAction((which - 1) / 3, canvas.frameIndex)
+                        NativeEngine.applyAction((which - 1) / 5, canvas.frameIndex)
                         canvas.invalidate(); renderLayers(); renderTimeline()
                         toast("Action applied")
                     }
-                    (which - 1) % 3 == 1 -> loopActionDialog((which - 1) / 3)
+                    (which - 1) % 5 == 1 -> loopActionDialog((which - 1) / 5)
+                    (which - 1) % 5 == 2 -> {
+                        // In-place edit: stamp, tweak, overwrite. The
+                        // action keeps its slot, so smart bones keep driving
+                        // the new pose immediately.
+                        val index = (which - 1) / 5
+                        val length = NativeEngine.actionInfo(index).split("|")
+                            .getOrNull(1)?.toIntOrNull() ?: 0
+                        val start = canvas.frameIndex
+                        NativeEngine.pushUndo()
+                        NativeEngine.applyAction(index, start)
+                        NativeEngine.replaceAction(index, start, start + length)
+                        canvas.invalidate(); renderLayers(); renderTimeline()
+                        toast("Action updated in place")
+                    }
+                    (which - 1) % 5 == 3 -> renameActionDialog((which - 1) / 5)
                     else -> {
                         NativeEngine.pushUndo()
-                        NativeEngine.deleteAction((which - 1) / 3)
+                        NativeEngine.deleteAction((which - 1) / 5)
                         toast("Action deleted")
                     }
                 }
             }.show()
+    }
+
+    private fun renameActionDialog(index: Int) {
+        val current = NativeEngine.actionInfo(index).split("|").getOrNull(0) ?: ""
+        val input = EditText(this).apply {
+            hint = "Action name"
+            setText(current)
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this).setTitle("Rename action")
+            .setView(input)
+            .setPositiveButton("Rename") { _, _ ->
+                val name = input.text.toString().ifBlank { current }
+                NativeEngine.pushUndo()
+                NativeEngine.renameAction(index, name)
+                showActionsDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**

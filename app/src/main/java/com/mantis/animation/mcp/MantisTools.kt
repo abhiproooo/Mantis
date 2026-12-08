@@ -995,6 +995,38 @@ class MantisTools(private val context: Context) {
                     .put("end", last).put("spacing", step).put("repeats", repeats)
             }
         },
+        Tool("action.replace", "Recapture a frame range over an existing action.",
+            schema(mapOf(
+                "action" to prop("integer", "Action id"),
+                "start" to prop("integer", "First frame, default the playhead"),
+                "end" to prop("integer",
+                    "Last frame, default start plus the action length")
+            ), listOf("action"))) { args ->
+            onUi {
+                val id = args.getInt("action")
+                require(id in 0 until NativeEngine.actionCount()) { "action $id does not exist" }
+                val length = NativeEngine.actionInfo(id).split("|")
+                    .getOrNull(1)?.toIntOrNull() ?: 0
+                val start = args.optInt("start", NativeEngine.currentFrame())
+                val end = args.optInt("end", start + length)
+                NativeEngine.pushUndo()
+                NativeEngine.replaceAction(id, start, end)
+                JSONObject().put("action", id).put("start", start).put("end", end)
+            }
+        },
+        Tool("action.rename", "Rename an action.",
+            schema(mapOf(
+                "action" to prop("integer", "Action id"),
+                "name" to prop("string", "New name")
+            ), listOf("action", "name"))) { args ->
+            onUi {
+                val id = args.getInt("action")
+                require(id in 0 until NativeEngine.actionCount()) { "action $id does not exist" }
+                NativeEngine.pushUndo()
+                NativeEngine.renameAction(id, args.getString("name"))
+                JSONObject().put("action", id).put("name", args.getString("name"))
+            }
+        },
         Tool("action.delete", "Delete an action.",
             schema(mapOf("action" to prop("integer", "Action id")), listOf("action"))) { args ->
             onUi {

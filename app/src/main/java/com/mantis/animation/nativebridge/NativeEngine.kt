@@ -61,6 +61,9 @@ object NativeEngine {
     external fun actionInfo(index: Int): String
     external fun captureAction(name: String, start: Int, end: Int): Int
     external fun applyAction(index: Int, frame: Int)
+    /** Recaptures a frame range over an existing action, keeping its name. */
+    external fun replaceAction(index: Int, start: Int, end: Int): Int
+    external fun renameAction(index: Int, name: String)
     external fun deleteAction(index: Int)
     external fun clear()
     external fun setRuler(enabled: Boolean)
