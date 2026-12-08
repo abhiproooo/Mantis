@@ -28,7 +28,7 @@ object ProjectStore {
             p[1],
             p[2].toIntOrNull() ?: 1280,
             p[3].toIntOrNull() ?: 720,
-            p[4].toIntOrNull() ?: 12
+            p[4].toIntOrNull() ?: 25
         )
     }
 }

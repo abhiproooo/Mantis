@@ -60,9 +60,12 @@ class EditorActivity : Activity() {
     private lateinit var timeView: TextView
     private lateinit var playIcon: IconButton
     private var name: String = "Untitled"
-    private var fps: Int = 12
+    private var fps: Int = 25
     private var playing = false
     private var previewMode = false
+    // Path outline, anchors and handles; off shows the art alone.
+    private var guidesVisible = true
+    private lateinit var guidesIcon: IconButton
     // Editing chrome hidden while reviewing the animation.
     private val chromeViews = ArrayList<View>()
     private var audioPlayer: MediaPlayer? = null
@@ -112,11 +115,11 @@ class EditorActivity : Activity() {
             NativeEngine.loadProject(data)
             ProjectStore.meta(data)?.let { name = it.name; fps = it.fps }
         } else {
-            NativeEngine.createProject("Untitled", 1280, 720, 12)
+            NativeEngine.createProject("Untitled", 1280, 720, 25)
         }
         intent.getStringExtra("name")?.let { name = it }
         intent.getIntExtra("width", 0).let { if (it > 0) canvasAspect = it.toFloat() / intent.getIntExtra("height", 720).coerceAtLeast(1) }
-        intent.getIntExtra("fps", 0).let { if (it > 0) fps = it.coerceIn(1, 30) }
+        intent.getIntExtra("fps", 0).let { if (it > 0) fps = it.coerceIn(1, 40) }
 
         val root = Ui.column(this).apply { setBackgroundColor(Ui.background()) }
 
@@ -163,6 +166,7 @@ class EditorActivity : Activity() {
         timeView = TextView(this).apply {
             text = "00:00.00"; textSize = 13f; setTextColor(Color.WHITE)
             setPadding(Ui.dp(this@EditorActivity, 8), 0, Ui.dp(this@EditorActivity, 8), 0)
+            setOnClickListener { seekFrameDialog() }
         }
         playback.addView(timeView)
         root.addView(playback)
@@ -234,6 +238,8 @@ class EditorActivity : Activity() {
         // Back to the original viewport size after panning/zooming.
         actions.addView(icon(IconButton.Icon.FIT_VIEW) { canvas.fitView() })
         actions.addView(icon(IconButton.Icon.FADE) { canvas.toggleOnionSkin() })
+        guidesIcon = icon(IconButton.Icon.HANDLE, true) { toggleGuides() }
+        actions.addView(guidesIcon)
         actions.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
         val actionScroll = HorizontalScrollView(this).apply { addView(actions) }
         root.addView(actionScroll)
@@ -1604,11 +1610,14 @@ class EditorActivity : Activity() {
             })
         })
         val count = NativeEngine.frameCount().coerceAtLeast(1)
+        // Always show room ahead of the content: tapping a frame past the end
+        // extends the timeline, instead of one + tap per new frame.
+        val displayCount = maxOf(count, 48)
         val cell = Ui.dp(this, 13)
         frameRow.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(View(this@EditorActivity), LinearLayout.LayoutParams(nameW, 1))
-            for (fi in 0 until count) {
+            for (fi in 0 until displayCount) {
                 addView(TextView(this@EditorActivity).apply {
                     text = if (fi % 5 == 0) "$fi" else ""
                     textSize = 7f
@@ -1650,7 +1659,7 @@ class EditorActivity : Activity() {
                 setTextColor(Color.parseColor("#FF80CBC4"))
                 layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 18))
             })
-            for (fi in 0 until count) {
+            for (fi in 0 until displayCount) {
                 val mode = camModes[fi]
                 addView(TextView(this@EditorActivity).apply {
                     text = when (mode) {
@@ -1691,7 +1700,7 @@ class EditorActivity : Activity() {
                     setTextColor(Color.parseColor("#FF81C784"))
                     layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 18))
                 })
-                for (fi in 0 until count) {
+                for (fi in 0 until displayCount) {
                     val level = if (envelope.isEmpty()) 0 else {
                         val timeMs = fi * 1000L / fps.coerceAtLeast(1)
                         val idx = if (audioDuration > 0)
@@ -1745,7 +1754,7 @@ class EditorActivity : Activity() {
                         else Color.parseColor("#FFBDBDBD"))
                     layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 18))
                 })
-                for (fi in 0 until count) {
+                for (fi in 0 until displayCount) {
                     val mask = keyFrames[fi] ?: 0
                     addView(TextView(this@EditorActivity).apply {
                         text = when {
@@ -1806,7 +1815,7 @@ class EditorActivity : Activity() {
                     setTextColor(Color.parseColor("#FF9CCC65"))
                     layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 14))
                 })
-                for (fi in 0 until count) {
+                for (fi in 0 until displayCount) {
                     val mode = keys[fi]
                     addView(TextView(this@EditorActivity).apply {
                         text = when (mode) {
@@ -1859,7 +1868,7 @@ class EditorActivity : Activity() {
                     setTextColor(Color.parseColor("#FF80CBC4"))
                     layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 14))
                 })
-                for (fi in 0 until count) {
+                for (fi in 0 until displayCount) {
                     val mode = keys[fi]
                     addView(TextView(this@EditorActivity).apply {
                         text = when (mode) {
@@ -1906,7 +1915,7 @@ class EditorActivity : Activity() {
                     setTextColor(Color.parseColor("#FFF48FB1"))
                     layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 14))
                 })
-                for (fi in 0 until count) {
+                for (fi in 0 until displayCount) {
                     val mode = pointModes[fi]
                     addView(TextView(this@EditorActivity).apply {
                         text = when (mode) {
@@ -2106,7 +2115,7 @@ class EditorActivity : Activity() {
                         Color.parseColor("#FFFFB74D") else Color.parseColor("#FFBDBDBD"))
                     layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 16))
                 })
-                for (fi in 0 until count) {
+                for (fi in 0 until displayCount) {
                     val inside = hasKeys && fi in first..last
                     addView(TextView(this@EditorActivity).apply {
                         text = if (inside) "\u2588" else ""
@@ -2459,6 +2468,8 @@ class EditorActivity : Activity() {
         }
 
     private fun goToFrame(index: Int) {
+        // Scrubbing past the end grows the timeline (the last pose repeats).
+        if (index >= NativeEngine.frameCount()) NativeEngine.setFrameCount(index + 1)
         canvas.frameIndex = index
         NativeEngine.selectFrame(index)
         canvas.invalidate(); updatePlayhead(); updateTime()
@@ -2776,6 +2787,19 @@ class EditorActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /**
+     * Hides the vector path outline, anchors and Bezier handles so the drawn
+     * art can be judged on its own, the way Moho's display toggles work.
+     */
+    private fun toggleGuides() {
+        guidesVisible = !guidesVisible
+        canvas.showPathOverlay = guidesVisible
+        canvas.showHandles = guidesVisible
+        canvas.invalidate()
+        guidesIcon.active = guidesVisible
+        guidesIcon.invalidate()
     }
 
     /**
@@ -3826,7 +3850,7 @@ class EditorActivity : Activity() {
         val prompt = uri.getQueryParameter("text").orEmpty()
         val target = uri.getQueryParameter("frames")?.toIntOrNull() ?: NativeEngine.frameCount()
         val newFps = uri.getQueryParameter("fps")?.toIntOrNull() ?: fps
-        fps = newFps.coerceIn(1, 30)
+        fps = newFps.coerceIn(1, 40)
         while (NativeEngine.frameCount() < target) NativeEngine.addFrame()
         renderTimeline(); renderTracks()
         startActivity(Intent(this, AddonsActivity::class.java).putExtra("prompt", prompt))

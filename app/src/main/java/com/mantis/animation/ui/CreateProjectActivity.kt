@@ -38,7 +38,7 @@ class CreateProjectActivity : Activity() {
     private lateinit var backgroundButton: android.widget.Button
     private var presetIndex = 0
     private var sizeIndex = 0
-    private var fps = 12
+    private var fps = 25
     private var backgroundUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -131,7 +131,7 @@ class CreateProjectActivity : Activity() {
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
             10 -> { backgroundUri = data.data; preview.setImageURI(backgroundUri); backgroundButton.text = "Gallery image" }
-            11 -> { fps = data.getIntExtra("fps", fps).coerceIn(1, 30); updateLabels() }
+            11 -> { fps = data.getIntExtra("fps", fps).coerceIn(1, 40); updateLabels() }
         }
     }
 

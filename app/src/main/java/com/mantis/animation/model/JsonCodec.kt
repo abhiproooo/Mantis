@@ -27,7 +27,7 @@ object JsonCodec {
             name = o.optString("name", "Untitled"),
             width = o.optInt("width", 1080),
             height = o.optInt("height", 1080),
-            fps = o.optInt("fps", 12),
+            fps = o.optInt("fps", 25),
             backgroundUri = o.optString("backgroundUri", "")
         )
         val arr = o.optJSONArray("frames") ?: JSONArray()

@@ -20,14 +20,14 @@ class FpsActivity : Activity() {
         }
         root.addView(dial)
 
-        var fps = intent.getIntExtra("fps", 12).coerceIn(1, 30)
+        var fps = intent.getIntExtra("fps", 25).coerceIn(1, 40)
         val hint = Ui.label(this, "", 16f)
         val value = Ui.label(this, "$fps", 32f, true)
         root.addView(value)
         root.addView(hint)
 
         val seek = SeekBar(this).apply {
-            max = 29
+            max = 39
             progress = fps - 1
         }
         root.addView(seek)

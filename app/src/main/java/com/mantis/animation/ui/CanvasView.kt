@@ -481,6 +481,9 @@ class CanvasView @JvmOverloads constructor(
                 }
             }
 
+            // With the path overlay off only the art is shown: no anchors,
+            // no handles, no bounds. The marquee below stays visible.
+            if (showPathOverlay) {
             var i = 0
             while (i + 7 < anchors.size) {
                 val ax = anchors[i]
@@ -539,6 +542,7 @@ class CanvasView @JvmOverloads constructor(
                     box.close()
                     canvas.drawPath(box, selectionPaint)
                 }
+            }
             }
         }
 

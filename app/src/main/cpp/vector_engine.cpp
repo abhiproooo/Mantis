@@ -204,7 +204,7 @@ struct Project {
     std::string name = "Untitled";
     int width = 1280;
     int height = 720;
-    int fps = 12;
+    int fps = 25;
     std::vector<Frame> frames;
     int current = 0;
     int selected = -1;

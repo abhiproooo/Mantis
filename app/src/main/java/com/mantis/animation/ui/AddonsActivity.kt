@@ -55,10 +55,10 @@ class AddonsActivity : Activity() {
         if (file != null) {
             val data = ProjectStore.read(file)
             NativeEngine.loadProject(data)
-            meta = ProjectStore.meta(data) ?: ProjectMeta("Untitled", 1280, 720, 12)
+            meta = ProjectStore.meta(data) ?: ProjectMeta("Untitled", 1280, 720, 25)
         } else {
-            NativeEngine.createProject("Untitled", 1280, 720, 12)
-            meta = ProjectMeta("Untitled", 1280, 720, 12)
+            NativeEngine.createProject("Untitled", 1280, 720, 25)
+            meta = ProjectMeta("Untitled", 1280, 720, 25)
         }
         addons = AddonManager.load(this)
         pollHandler = Handler(Looper.getMainLooper())
