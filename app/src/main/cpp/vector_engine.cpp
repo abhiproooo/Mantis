@@ -71,9 +71,11 @@ enum Channel {
     CH_OPACITY, CH_VISIBLE, CH_ORIGIN_X, CH_ORIGIN_Y, CH_Z, CH_COUNT
 };
 
-// The switch index rides the same key machinery as the transform channels but
-// lives in its own list, so the layer format keeps exactly CH_COUNT bases.
+// The switch index and the active bone set ride the same key machinery as the
+// transform channels but live in their own lists, so the layer format keeps
+// exactly CH_COUNT transform bases.
 const int CH_SWITCH = CH_COUNT;
+const int CH_BONE_SET = CH_COUNT + 1;
 
 // How a key eases into the next one. Moho's default is smooth; hold keeps the
 // value until the next key (used by visibility), linear is a straight ramp.
@@ -120,6 +122,9 @@ struct Bone {
     float maxAngle = 3.14159265f;
     int targetBone = -1;
     bool locked = false;
+    // Vitruvian set: only the bones of the active set deform the artwork,
+    // which is how one bone layer holds alternative rigs (front/side head).
+    int set = 0;
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -150,6 +155,9 @@ struct Layer {
     std::vector<Bone> bones;
     // Animated point channels, keyed by the anchor's stable uid.
     std::vector<PointTrack> pointTracks;
+    // Active Vitruvian bone set (a pseudo channel, like the switch index).
+    int boneSetBase = 0;
+    std::vector<Key> boneSetKeys;
     // Mirrors around the layer origin, like Moho's Flip Layer.
     bool flipH = false;
     bool flipV = false;
@@ -457,13 +465,19 @@ float smoothStep(float t) {
 }
 
 std::vector<Key>& channelKeys(Layer& l, int ch) {
-    return ch == CH_SWITCH ? l.switchKeys : l.keys[ch];
+    if (ch == CH_SWITCH) return l.switchKeys;
+    if (ch == CH_BONE_SET) return l.boneSetKeys;
+    return l.keys[ch];
 }
 const std::vector<Key>& channelKeys(const Layer& l, int ch) {
-    return ch == CH_SWITCH ? l.switchKeys : l.keys[ch];
+    if (ch == CH_SWITCH) return l.switchKeys;
+    if (ch == CH_BONE_SET) return l.boneSetKeys;
+    return l.keys[ch];
 }
 float channelBase(const Layer& l, int ch) {
-    return ch == CH_SWITCH ? static_cast<float>(l.switchBase) : l.base[ch];
+    if (ch == CH_SWITCH) return static_cast<float>(l.switchBase);
+    if (ch == CH_BONE_SET) return static_cast<float>(l.boneSetBase);
+    return l.base[ch];
 }
 
 // Shared key evaluation: sparse keys with smooth, linear or hold easing.
@@ -492,7 +506,7 @@ float evalKeyTrack(const std::vector<Key>& keys, float base, int frame,
 }
 
 float layerChannel(const Layer& l, int ch, int frame) {
-    if (ch < 0 || ch > CH_SWITCH) return 0.0f;
+    if (ch < 0 || ch > CH_BONE_SET) return 0.0f;
     return evalKeyTrack(channelKeys(l, ch), channelBase(l, ch), frame,
         ch == CH_VISIBLE || ch == CH_SWITCH);
 }
@@ -559,7 +573,7 @@ void syncPointTracks(int frame) {
 }
 
 void setLayerKey(Layer& l, int ch, int frame, float value) {
-    if (ch < 0 || ch > CH_SWITCH) return;
+    if (ch < 0 || ch > CH_BONE_SET) return;
     std::vector<Key>& keys = channelKeys(l, ch);
     for (Key& k : keys) {
         if (k.frame == frame) { k.value = value; return; }
@@ -567,20 +581,20 @@ void setLayerKey(Layer& l, int ch, int frame, float value) {
     Key k;
     k.frame = frame;
     k.value = value;
-    if (ch == CH_VISIBLE || ch == CH_SWITCH) k.interp = INTERP_HOLD;
+    if (ch == CH_VISIBLE || ch == CH_SWITCH || ch == CH_BONE_SET) k.interp = INTERP_HOLD;
     keys.push_back(k);
     std::sort(keys.begin(), keys.end(),
               [](const Key& a, const Key& b) { return a.frame < b.frame; });
 }
 
 bool layerKeyAt(const Layer& l, int ch, int frame) {
-    if (ch < 0 || ch >= CH_COUNT) return false;
-    for (const Key& k : l.keys[ch]) if (k.frame == frame) return true;
+    if (ch < 0 || ch > CH_BONE_SET) return false;
+    for (const Key& k : channelKeys(l, ch)) if (k.frame == frame) return true;
     return false;
 }
 
 void removeLayerKey(Layer& l, int ch, int frame) {
-    if (ch < 0 || ch > CH_SWITCH) return;
+    if (ch < 0 || ch > CH_BONE_SET) return;
     std::vector<Key>& keys = channelKeys(l, ch);
     keys.erase(std::remove_if(keys.begin(), keys.end(),
         [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -648,7 +662,7 @@ int captureAction(const std::string& name, int start, int end) {
     act.length = end - start;
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
         const Layer& l = g.layers[li];
-        for (int ch = 0; ch <= CH_SWITCH; ++ch) {
+        for (int ch = 0; ch <= CH_BONE_SET; ++ch) {
             for (const Key& k : channelKeys(l, ch)) {
                 if (k.frame < start || k.frame > end) continue;
                 ActionKey ak;
@@ -699,7 +713,7 @@ void applyAction(int index, int frame) {
             continue;
         }
         if (k.bone < 0) {
-            if (k.channel < 0 || k.channel > CH_SWITCH) continue;
+            if (k.channel < 0 || k.channel > CH_BONE_SET) continue;
             setLayerKey(g.layers[k.layer], k.channel, target, k.value);
             // setLayerKey keeps an existing key's easing; the action brings its own.
             for (Key& key : channelKeys(g.layers[k.layer], k.channel))
@@ -1288,7 +1302,7 @@ ChannelOffsets smartOffsetsFor(int layerId, int frame) {
             const Action& act = g.actions[b.smartAction];
             float af = smartActionFrame(act, cur, bi, boneValue(b, 0, frame));
             if (af < 0.0f) continue;
-            for (int ch = 0; ch <= CH_SWITCH; ++ch)
+            for (int ch = 0; ch <= CH_BONE_SET; ++ch)
                 out.add[ch] += actionChannelOffset(act, layerId, ch, af);
         }
         cur = g.layers[cur].parent;
@@ -1371,11 +1385,13 @@ float distanceToSegmentV2(V2 p, V2 a, V2 b) {
 // Per-bone skinning matrices for one skeleton at one frame.
 struct BoneRig {
     const std::vector<Bone>* bones = nullptr;
+    int activeSet = 0;
     std::vector<Aff> skin;
     std::vector<V2> headRest, tailRest;
 
-    void build(const std::vector<Bone>& list, int frame) {
+    void build(const std::vector<Bone>& list, int frame, int set) {
         bones = &list;
+        activeSet = set;
         int n = static_cast<int>(list.size());
         skin.assign(n, Aff());
         headRest.assign(n, V2());
@@ -1391,9 +1407,16 @@ struct BoneRig {
 
     int count() const { return bones ? static_cast<int>(bones->size()) : 0; }
 
+    // Only the active Vitruvian set deforms; a negative set means all of them.
+    bool isActive(int i) const {
+        if (!bones || i < 0 || i >= count()) return false;
+        return activeSet < 0 || (*bones)[i].set == activeSet;
+    }
+
     float weights(V2 p, float* out) const {
         float total = 0.0f;
         for (int i = 0; i < count(); ++i) {
+            if (!isActive(i)) { out[i] = 0.0f; continue; }
             float strength = (*bones)[i].strength;
             if (!(strength > 1e-4f)) { out[i] = 0.0f; continue; }
             float d = distanceToSegmentV2(p, headRest[i], tailRest[i]);
@@ -1427,7 +1450,7 @@ struct Skin {
     std::vector<float> weights(V2 p, int boundBone = -1) const {
         std::vector<float> w(static_cast<size_t>(rig.count()), 0.0f);
         if (!active || w.empty()) return w;
-        if (boundBone >= 0 && boundBone < static_cast<int>(w.size())) {
+        if (boundBone >= 0 && boundBone < static_cast<int>(w.size()) && rig.isActive(boundBone)) {
             // Rigid bind: this point follows one bone only.
             w[boundBone] = 1.0f;
             return w;
@@ -1498,7 +1521,9 @@ Skin makeSkin(int layerId, int frame) {
     // applies the layer's own transform afterwards.
     skin.toOwner = affCompose(affInverse(sxf), lxf);
     skin.fromOwner = affCompose(affInverse(lxf), sxf);
-    skin.rig.build(g.layers[owner].bones, frame);
+    int set = static_cast<int>(std::lround(
+        layerChannel(g.layers[owner], CH_BONE_SET, frame)));
+    skin.rig.build(g.layers[owner].bones, frame, set);
 
     // Smart bones can also drive point animation. For each one, find the
     // action frame its angle points at and add the action's point values
@@ -2009,6 +2034,7 @@ std::string serialize() {
         size_t keyCount = 0;
         for (int ch = 0; ch < CH_COUNT; ++ch) keyCount += l.keys[ch].size();
         keyCount += l.switchKeys.size();
+        keyCount += l.boneSetKeys.size();
         o << "|" << keyCount;
         for (int ch = 0; ch < CH_COUNT; ++ch) {
             for (const Key& k : l.keys[ch])
@@ -2016,12 +2042,15 @@ std::string serialize() {
         }
         for (const Key& k : l.switchKeys)
             o << "|K" << CH_SWITCH << "," << k.frame << "," << k.value << "," << k.interp;
+        for (const Key& k : l.boneSetKeys)
+            o << "|K" << CH_BONE_SET << "," << k.frame << "," << k.value << "," << k.interp;
         // Masking travels with the layer: role, invisible-mask flag, expand and
         // the group's base alpha.
         o << "|M" << l.maskMode << "," << (l.maskInvisible ? 1 : 0) << ","
           << (l.maskExpand ? 1 : 0) << "," << l.maskBase;
         if (l.isSwitch || l.switchBase != 0)
             o << "|W" << (l.isSwitch ? 1 : 0) << "," << l.switchBase;
+        if (l.boneSetBase != 0) o << "|V" << l.boneSetBase;
         if (l.flipH || l.flipV)
             o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
         if (l.blur > 0.0f) o << "|E" << l.blur;
@@ -2043,7 +2072,7 @@ std::string serialize() {
               << "," << b.baseAngle << "," << b.baseX << "," << b.baseY
               << "," << b.smartAction << "," << b.baseScale
               << "," << b.targetBone << "," << b.minAngle << "," << b.maxAngle
-              << "," << (b.locked ? 1 : 0);
+              << "," << (b.locked ? 1 : 0) << "," << b.set;
             for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
@@ -2195,6 +2224,7 @@ void load(const std::string& data) {
                     if (np.size() > 13) b.minAngle = static_cast<float>(std::atof(np[13].c_str()));
                     if (np.size() > 14) b.maxAngle = static_cast<float>(std::atof(np[14].c_str()));
                     if (np.size() > 15) b.locked = std::atoi(np[15].c_str()) != 0;
+                    if (np.size() > 16) b.set = std::atoi(np[16].c_str());
                     l.bones.push_back(b);
                     continue;
                 }
@@ -2211,6 +2241,10 @@ void load(const std::string& data) {
                             ch >= 0 && ch < 4)
                             l.bones[bi].keys[ch].push_back(k);
                     }
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'V') {
+                    l.boneSetBase = std::atoi(kv.substr(1).c_str());
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'W') {
@@ -2233,13 +2267,15 @@ void load(const std::string& data) {
                 int ch = std::atoi(kp[0].c_str());
                 int kf = std::atoi(kp[1].c_str());
                 float value = static_cast<float>(std::atof(kp[2].c_str()));
-                if (ch < 0 || ch > CH_SWITCH) continue;
+                if (ch < 0 || ch > CH_BONE_SET) continue;
                 Key k;
                 k.frame = kf;
                 k.value = value;
                 if (kp.size() > 3) k.interp = std::atoi(kp[3].c_str());
-                else if (ch == CH_VISIBLE || ch == CH_SWITCH) k.interp = INTERP_HOLD;
+                else if (ch == CH_VISIBLE || ch == CH_SWITCH || ch == CH_BONE_SET)
+                    k.interp = INTERP_HOLD;
                 if (ch == CH_SWITCH) l.switchKeys.push_back(k);
+                else if (ch == CH_BONE_SET) l.boneSetKeys.push_back(k);
                 else l.keys[ch].push_back(k);
             }
             for (int ch = 0; ch < CH_COUNT; ++ch) {
@@ -4546,8 +4582,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addBone(
     std::vector<Bone>& bones = g.layers[id].bones;
     Bone b;
     b.name = "Bone " + std::to_string(bones.size() + 1);
+    // A zero-length bone is a pin: it anchors points instead of rotating them.
     b.length = std::hypot(x1 - x0, y1 - y0);
-    if (!(b.length > 1e-4f)) b.length = 0.1f;
     float worldAngle = std::atan2(y1 - y0, x1 - x0);
     int par = (parent >= 0 && parent < static_cast<int>(bones.size())) ? parent : -1;
     b.parent = par;
@@ -4584,7 +4620,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
       << "|" << bones[bone].smartAction
       << "|" << bones[bone].targetBone
       << "|" << bones[bone].minAngle << "|" << bones[bone].maxAngle
-      << "|" << (bones[bone].locked ? 1 : 0);
+      << "|" << (bones[bone].locked ? 1 : 0)
+      << "|" << bones[bone].set;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -4681,6 +4718,15 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneTarget(
     if (target == bone) return;
     if (target >= static_cast<int>(g.layers[id].bones.size())) target = -1;
     g.layers[id].bones[bone].targetBone = target;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneSet(
+        JNIEnv*, jclass, jint id, jint bone, jint set) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].set = std::max(0, static_cast<int>(set));
 }
 
 JNIEXPORT void JNICALL
@@ -5090,7 +5136,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerKeyInterp(
         JNIEnv*, jclass, jint id, jint channel, jint frame, jint interp) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    if (channel < 0 || channel > CH_SWITCH) return;
+    if (channel < 0 || channel > CH_BONE_SET) return;
     for (Key& k : channelKeys(g.layers[id], channel)) {
         if (k.frame == frame) {
             k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
@@ -5112,7 +5158,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerKeysAt(
         JNIEnv*, jclass, jint id, jint frame) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    for (int ch = 0; ch <= CH_SWITCH; ++ch) removeLayerKey(g.layers[id], ch, frame);
+    for (int ch = 0; ch <= CH_BONE_SET; ++ch) removeLayerKey(g.layers[id], ch, frame);
     for (Bone& b : g.layers[id].bones)
         for (int ch = 0; ch < 4; ++ch) {
             b.keys[ch].erase(std::remove_if(b.keys[ch].begin(), b.keys[ch].end(),
@@ -5125,7 +5171,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_clearLayerKeys(
         JNIEnv*, jclass, jint id) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    for (int ch = 0; ch <= CH_SWITCH; ++ch) channelKeys(g.layers[id], ch).clear();
+    for (int ch = 0; ch <= CH_BONE_SET; ++ch) channelKeys(g.layers[id], ch).clear();
     for (Bone& b : g.layers[id].bones)
         for (int ch = 0; ch < 4; ++ch) b.keys[ch].clear();
 }
@@ -5135,7 +5181,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerChannelHasKeys(
         JNIEnv*, jclass, jint id, jint channel) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
-    if (channel < 0 || channel > CH_SWITCH) return JNI_FALSE;
+    if (channel < 0 || channel > CH_BONE_SET) return JNI_FALSE;
     return channelKeys(g.layers[id], channel).empty() ? JNI_FALSE : JNI_TRUE;
 }
 
@@ -5152,7 +5198,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerBaseValue(
         JNIEnv*, jclass, jint id, jint channel) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
-    if (channel < 0 || channel > CH_SWITCH) return 0.0f;
+    if (channel < 0 || channel > CH_BONE_SET) return 0.0f;
     return channelBase(g.layers[id], channel);
 }
 
@@ -5161,8 +5207,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBaseValue(
         JNIEnv*, jclass, jint id, jint channel, jfloat value) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    if (channel < 0 || channel > CH_SWITCH) return;
+    if (channel < 0 || channel > CH_BONE_SET) return;
     if (channel == CH_SWITCH) g.layers[id].switchBase = static_cast<int>(std::lround(value));
+    else if (channel == CH_BONE_SET)
+        g.layers[id].boneSetBase = static_cast<int>(std::lround(value));
     else g.layers[id].base[channel] = value;
     if (channel == CH_OPACITY)
         g.layers[id].opacity = std::max(0.0f, std::min(1.0f, value));
@@ -5180,7 +5228,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerKeyString(
     const Layer& l = g.layers[id];
     std::ostringstream o;
     bool first = true;
-    for (int ch = 0; ch <= CH_SWITCH; ++ch) {
+    for (int ch = 0; ch <= CH_BONE_SET; ++ch) {
         for (const Key& k : channelKeys(l, ch)) {
             if (!first) o << ";";
             first = false;

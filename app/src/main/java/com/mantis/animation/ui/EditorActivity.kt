@@ -1685,7 +1685,7 @@ class EditorActivity : Activity() {
         // their own keys, so one channel can be retimed or deleted on its own.
         val channelNames = arrayOf(
             "Translate X", "Translate Y", "Scale", "Rotate", "Shear",
-            "Opacity", "Visibility", "Origin X", "Origin Y", "Z", "Switch"
+            "Opacity", "Visibility", "Origin X", "Origin Y", "Z", "Switch", "Bone set"
         )
         val perChannel = HashMap<Int, HashMap<Int, Int>>()
         for (token in NativeEngine.layerKeyString(activeLayer).split(";")) {
@@ -2038,7 +2038,7 @@ class EditorActivity : Activity() {
     private fun showChannelKeyMenu(layer: Int, channel: Int, frame: Int) {
         val names = arrayOf(
             "Translate X", "Translate Y", "Scale", "Rotate", "Shear",
-            "Opacity", "Visibility", "Origin X", "Origin Y", "Z", "Switch"
+            "Opacity", "Visibility", "Origin X", "Origin Y", "Z", "Switch", "Bone set"
         )
         val label = names.getOrNull(channel) ?: "Channel $channel"
         val items = arrayOf(
@@ -2589,6 +2589,9 @@ class EditorActivity : Activity() {
         val maxDeg = Math.toDegrees(
             (info.getOrNull(6)?.toFloatOrNull() ?: 3.14159265f).toDouble()).toInt()
         val locked = (info.getOrNull(7) ?: "0") == "1"
+        val boneSet = info.getOrNull(8)?.toIntOrNull() ?: 0
+        val activeSet = Math.round(NativeEngine.layerChannelValue(layer,
+            NativeEngine.CH_BONE_SET, canvas.frameIndex)).toInt()
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2647,6 +2650,22 @@ class EditorActivity : Activity() {
         val lockBox = CheckBox(this).apply { text = "Lock bone"; isChecked = locked }
         box.addView(lockBox)
 
+        box.addView(TextView(this).apply { text = "Vitruvian set of this bone" })
+        val setNames = (0 until 8).map { "Set $it" }.toTypedArray()
+        val setSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, setNames)
+            setSelection(boneSet.coerceIn(0, 7))
+        }
+        box.addView(setSpinner)
+        box.addView(TextView(this).apply { text = "Active set of the layer" })
+        val activeSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, setNames)
+            setSelection(activeSet.coerceIn(0, 7))
+        }
+        box.addView(activeSpinner)
+
         AlertDialog.Builder(this).setTitle(name)
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Apply") { _, _ ->
@@ -2660,6 +2679,16 @@ class EditorActivity : Activity() {
                     maxEdit.text.toString().toFloatOrNull()?.toDouble() ?: 180.0).toFloat()
                 NativeEngine.setBoneLimits(layer, bone, minA, maxA)
                 NativeEngine.setBoneLocked(layer, bone, lockBox.isChecked)
+                NativeEngine.setBoneSet(layer, bone, setSpinner.selectedItemPosition)
+                val setValue = activeSpinner.selectedItemPosition.toFloat()
+                if (canvas.autoKey ||
+                    NativeEngine.layerChannelHasKeys(layer, NativeEngine.CH_BONE_SET)
+                ) {
+                    NativeEngine.setLayerChannelKey(layer, NativeEngine.CH_BONE_SET,
+                        canvas.frameIndex, setValue)
+                } else {
+                    NativeEngine.setLayerBaseValue(layer, NativeEngine.CH_BONE_SET, setValue)
+                }
                 canvas.invalidate()
             }
             .setNegativeButton("Cancel", null)

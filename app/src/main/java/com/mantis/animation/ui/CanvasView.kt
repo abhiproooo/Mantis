@@ -600,6 +600,10 @@ class CanvasView @JvmOverloads constructor(
         }
         val density = resources.displayMetrics.density
         val selected = NativeEngine.selectedBone()
+        // Bones outside the active Vitruvian set do not deform the art, so
+        // they are drawn faintly instead of competing with the live rig.
+        val activeSet = Math.round(NativeEngine.layerChannelValue(layer,
+            NativeEngine.CH_BONE_SET, frameIndex)).toInt()
         for (i in 0 until count) {
             val o = i * 12
             if (o + 11 >= data.size) break
@@ -608,27 +612,45 @@ class CanvasView @JvmOverloads constructor(
             val restH = toView(data[o + 1], data[o + 2])
             val restT = toView(data[o + 3], data[o + 4])
             val active = i == selected
+            val isPin = data[o + 11] < 1e-5f
+            val boneSet = NativeEngine.boneInfo(layer, i).split("|")
+                .getOrNull(8)?.toIntOrNull() ?: 0
+            val inSet = boneSet == activeSet
             // Rest pose stays faint so a pose reads against it.
             bonePaint.color = Color.parseColor("#55FFFFFF")
             bonePaint.strokeWidth = 1f * density
             canvas.drawLine(restH.x, restH.y, restT.x, restT.y, bonePaint)
-            bonePaint.color = Color.parseColor(if (active) "#FFFF6D00" else "#FFBDBDBD")
+            bonePaint.color = if (!inSet) Color.parseColor("#33FFFFFF")
+                else Color.parseColor(if (active) "#FFFF6D00" else "#FFBDBDBD")
             bonePaint.strokeWidth = 2f * density
             canvas.drawLine(poseH.x, poseH.y, poseT.x, poseT.y, bonePaint)
+            if (!inSet) continue
             boneFillPaint.color = bonePaint.color
-            canvas.drawCircle(poseH.x, poseH.y, 3.5f * density, boneFillPaint)
-            val angle = atan2(poseT.y - poseH.y, poseT.x - poseH.x)
-            val wing = 4f * density
-            val tip = Pt(poseT.x + kotlin.math.cos(angle) * wing,
-                poseT.y + kotlin.math.sin(angle) * wing)
-            val a1 = Pt(poseT.x + kotlin.math.cos(angle + 2.5f) * wing,
-                poseT.y + kotlin.math.sin(angle + 2.5f) * wing)
-            val a2 = Pt(poseT.x + kotlin.math.cos(angle - 2.5f) * wing,
-                poseT.y + kotlin.math.sin(angle - 2.5f) * wing)
-            val tri = android.graphics.Path().apply {
-                moveTo(tip.x, tip.y); lineTo(a1.x, a1.y); lineTo(a2.x, a2.y); close()
+            if (isPin) {
+                // A pin has no direction: show it as a ring instead of a bone.
+                bonePaint.strokeWidth = 2f * density
+                canvas.drawCircle(poseH.x, poseH.y, 5f * density, bonePaint)
+                canvas.drawLine(poseH.x - 7 * density, poseH.y,
+                    poseH.x + 7 * density, poseH.y, bonePaint)
+                canvas.drawLine(poseH.x, poseH.y - 7 * density,
+                    poseH.x, poseH.y + 7 * density, bonePaint)
+            } else {
+                canvas.drawCircle(poseH.x, poseH.y, 3.5f * density, boneFillPaint)
             }
-            canvas.drawPath(tri, boneFillPaint)
+            if (!isPin) {
+                val angle = atan2(poseT.y - poseH.y, poseT.x - poseH.x)
+                val wing = 4f * density
+                val tip = Pt(poseT.x + kotlin.math.cos(angle) * wing,
+                    poseT.y + kotlin.math.sin(angle) * wing)
+                val a1 = Pt(poseT.x + kotlin.math.cos(angle + 2.5f) * wing,
+                    poseT.y + kotlin.math.sin(angle + 2.5f) * wing)
+                val a2 = Pt(poseT.x + kotlin.math.cos(angle - 2.5f) * wing,
+                    poseT.y + kotlin.math.sin(angle - 2.5f) * wing)
+                val tri = android.graphics.Path().apply {
+                    moveTo(tip.x, tip.y); lineTo(a1.x, a1.y); lineTo(a2.x, a2.y); close()
+                }
+                canvas.drawPath(tri, boneFillPaint)
+            }
             if (active) {
                 // Influence radius: points inside it follow this bone.
                 bonePaint.color = Color.parseColor("#33FF6D00")
@@ -1483,11 +1505,10 @@ class CanvasView @JvmOverloads constructor(
                 }
                 when (tool) {
                     Tool.BONE_ADD -> {
-                        if (hypot(x - start.x, y - start.y) > tolerance()) {
-                            NativeEngine.addBone(NativeEngine.activeLayer(),
-                                start.x, start.y, x, y, NativeEngine.selectedBone())
-                            invalidate()
-                        }
+                        // A drag makes a bone; a tap drops a pin (zero length).
+                        NativeEngine.addBone(NativeEngine.activeLayer(),
+                            start.x, start.y, x, y, NativeEngine.selectedBone())
+                        invalidate()
                     }
                     Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
                     Tool.BONE_SCALE -> onCommit?.invoke()

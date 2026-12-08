@@ -261,6 +261,8 @@ object NativeEngine {
     /** Limits the animated angle in radians. */
     external fun setBoneLimits(id: Int, bone: Int, minAngle: Float, maxAngle: Float)
     external fun setBoneLocked(id: Int, bone: Int, locked: Boolean)
+    /** Which Vitruvian set a bone belongs to. */
+    external fun setBoneSet(id: Int, bone: Int, set: Int)
     /** Drives an action from this bone's angle (smart bone); -1 turns it off. */
     external fun setBoneSmartAction(id: Int, bone: Int, action: Int)
     /** The bone's angle keys inside an action; 0 means it cannot drive it. */
@@ -290,6 +292,8 @@ object NativeEngine {
     const val CH_COUNT = 10
     /** Pseudo channel for a switch layer's active child; same key API. */
     const val CH_SWITCH = 10
+    /** Pseudo channel: active Vitruvian bone set (alternative rigs). */
+    const val CH_BONE_SET = 11
 
     external fun setLayerChannelKey(id: Int, channel: Int, frame: Int, value: Float)
     external fun removeLayerChannelKey(id: Int, channel: Int, frame: Int)
