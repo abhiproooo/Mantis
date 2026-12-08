@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -148,6 +149,7 @@ class EditorActivity : Activity() {
                 .apply { topMargin = Ui.dp(this@EditorActivity, 14) }
             onToolSelected = { selectTool(it) }
             onAction = { handleToolAction(it) }
+            onPageChanged = { canvas.showBoneOverlay = it == ToolsPanel.Page.BONE }
         }
         if (isTablet) toolsPanel.columns = 4
         if (!isTablet) {
@@ -3255,6 +3257,28 @@ class EditorActivity : Activity() {
         box.addView(limits)
         val lockBox = CheckBox(this).apply { text = "Lock bone"; isChecked = locked }
         box.addView(lockBox)
+        val hidden = (info.getOrNull(9) ?: "0") == "1"
+        val shy = (info.getOrNull(10) ?: "0") == "1"
+        val color = info.getOrNull(11)?.toIntOrNull() ?: 0
+        val hiddenBox = CheckBox(this).apply {
+            text = "Hide bone (still deforms)"; isChecked = hidden
+        }
+        box.addView(hiddenBox)
+        val shyBox = CheckBox(this).apply {
+            text = "Shy bone (hidden and not pickable)"; isChecked = shy
+        }
+        box.addView(shyBox)
+        var boneColor = color
+        val colorButton = Button(this).apply {
+            text = if (color == 0) "Bone colour: default" else "Bone colour"
+            setOnClickListener {
+                colorDialog("Bone colour") { picked ->
+                    boneColor = picked
+                    text = "Bone colour: set"
+                }
+            }
+        }
+        box.addView(colorButton)
 
         box.addView(TextView(this).apply { text = "Parent bone" })
         val parentBoneNames = ArrayList<String>()
@@ -3304,6 +3328,9 @@ class EditorActivity : Activity() {
                     maxEdit.text.toString().toFloatOrNull()?.toDouble() ?: 180.0).toFloat()
                 NativeEngine.setBoneLimits(layer, bone, minA, maxA)
                 NativeEngine.setBoneLocked(layer, bone, lockBox.isChecked)
+                NativeEngine.setBoneHidden(layer, bone, hiddenBox.isChecked)
+                NativeEngine.setBoneShy(layer, bone, shyBox.isChecked)
+                NativeEngine.setBoneColor(layer, bone, boneColor)
                 NativeEngine.setBoneSet(layer, bone, setSpinner.selectedItemPosition)
                 NativeEngine.setBoneParent(layer, bone,
                     parentBoneIds[parentBoneSpinner.selectedItemPosition])

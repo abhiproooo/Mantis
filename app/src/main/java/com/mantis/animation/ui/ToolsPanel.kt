@@ -48,6 +48,8 @@ class ToolsPanel @JvmOverloads constructor(
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
     // Layer/bone/camera entries that select a canvas tool also need the
     // selected highlight, so they are tracked by the tool they stand for.
+    /** Notifies the host which tool family is showing. */
+    var onPageChanged: ((Page) -> Unit)? = null
     private val actionButtons = mutableMapOf<Action, IconButton>()
     private val actionTool = mapOf(
         Action.TRANSFORM_LAYER to CanvasView.Tool.LAYER_TRANSFORM,
@@ -250,6 +252,7 @@ class ToolsPanel @JvmOverloads constructor(
         styleSlot.removeAllViews()
         if (page == Page.DRAW && styleBar != null && !collapsed) styleSlot.addView(styleBar)
         styleSlot.visibility = if (page == Page.DRAW && !collapsed) View.VISIBLE else View.GONE
+        onPageChanged?.invoke(page)
     }
 
     private fun grid(items: List<Item>) {

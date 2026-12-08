@@ -129,6 +129,11 @@ struct Bone {
     // Vitruvian set: only the bones of the active set deform the artwork,
     // which is how one bone layer holds alternative rigs (front/side head).
     int set = 0;
+    // Display only, as in Moho: a hidden bone still deforms but is not drawn;
+    // a shy bone is also skipped by picking. Colour 0 keeps the default.
+    bool hidden = false;
+    bool shy = false;
+    int color = 0;
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -2336,7 +2341,9 @@ std::string serialize() {
               << "," << b.baseAngle << "," << b.baseX << "," << b.baseY
               << "," << b.smartAction << "," << b.baseScale
               << "," << b.targetBone << "," << b.minAngle << "," << b.maxAngle
-              << "," << (b.locked ? 1 : 0) << "," << b.set;
+              << "," << (b.locked ? 1 : 0) << "," << b.set
+              << "," << (b.hidden ? 1 : 0) << "," << (b.shy ? 1 : 0)
+              << "," << b.color;
             for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
@@ -2503,6 +2510,9 @@ void load(const std::string& data) {
                     if (np.size() > 14) b.maxAngle = static_cast<float>(std::atof(np[14].c_str()));
                     if (np.size() > 15) b.locked = std::atoi(np[15].c_str()) != 0;
                     if (np.size() > 16) b.set = std::atoi(np[16].c_str());
+                    if (np.size() > 17) b.hidden = std::atoi(np[17].c_str()) != 0;
+                    if (np.size() > 18) b.shy = std::atoi(np[18].c_str()) != 0;
+                    if (np.size() > 19) b.color = std::atoi(np[19].c_str());
                     l.bones.push_back(b);
                     continue;
                 }
@@ -5163,7 +5173,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
       << "|" << bones[bone].targetBone
       << "|" << bones[bone].minAngle << "|" << bones[bone].maxAngle
       << "|" << (bones[bone].locked ? 1 : 0)
-      << "|" << bones[bone].set;
+      << "|" << bones[bone].set
+      << "|" << (bones[bone].hidden ? 1 : 0)
+      << "|" << (bones[bone].shy ? 1 : 0)
+      << "|" << bones[bone].color;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -5439,6 +5452,33 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneSet(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
     g.layers[id].bones[bone].set = std::max(0, static_cast<int>(set));
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneHidden(
+        JNIEnv*, jclass, jint id, jint bone, jboolean hidden) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].hidden = hidden == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneShy(
+        JNIEnv*, jclass, jint id, jint bone, jboolean value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].shy = value == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneColor(
+        JNIEnv*, jclass, jint id, jint bone, jint color) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].color = color;
 }
 
 JNIEXPORT void JNICALL

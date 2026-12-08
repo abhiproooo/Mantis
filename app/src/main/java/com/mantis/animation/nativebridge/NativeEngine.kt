@@ -298,6 +298,12 @@ object NativeEngine {
     /** Limits the animated angle in radians. */
     external fun setBoneLimits(id: Int, bone: Int, minAngle: Float, maxAngle: Float)
     external fun setBoneLocked(id: Int, bone: Int, locked: Boolean)
+    /** Hidden bones still deform but are not drawn. */
+    external fun setBoneHidden(id: Int, bone: Int, hidden: Boolean)
+    /** Shy bones are hidden and skipped by picking. */
+    external fun setBoneShy(id: Int, bone: Int, shy: Boolean)
+    /** ARGB colour for the bone overlay; 0 keeps the default. */
+    external fun setBoneColor(id: Int, bone: Int, color: Int)
     /** Which Vitruvian set a bone belongs to. */
     external fun setBoneSet(id: Int, bone: Int, set: Int)
     /** Nests a bone under another without moving it; -1 makes it a root. */

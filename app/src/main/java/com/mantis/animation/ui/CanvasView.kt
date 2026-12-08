@@ -71,6 +71,8 @@ class CanvasView @JvmOverloads constructor(
     var autoKey: Boolean = true
     // Editor aid; the native render tints neighbouring frames while it is on.
     var onionSkin: Boolean = false
+    /** Draw the active layer's skeleton (the Bone tool page is open). */
+    var showBoneOverlay: Boolean = false
     // Edit the stored mesh instead of the bone-deformed view.
     var editRestPose: Boolean = false
     var fillColor: Int = Color.WHITE
@@ -585,6 +587,8 @@ class CanvasView @JvmOverloads constructor(
         for (i in 0 until count) {
             val o = i * 12
             if (o + 8 >= data.size) break
+            val info = NativeEngine.boneInfo(layer, i).split("|")
+            if ((info.getOrNull(10) ?: "0") == "1") continue
             val d = segmentDistance(x, y, data[o + 5], data[o + 6], data[o + 7], data[o + 8])
             if (d < bestDist) { bestDist = d; best = i }
         }
@@ -603,7 +607,9 @@ class CanvasView @JvmOverloads constructor(
     }
 
     private fun drawBoneOverlay(canvas: Canvas) {
-        if (tool != Tool.BONE_ADD && tool != Tool.BONE_ROTATE) return
+        // The Bone page shows the skeleton whatever the active tool, so bind
+        // and weight work happens against a visible rig.
+        if (!showBoneOverlay && tool != Tool.BONE_ADD && tool != Tool.BONE_ROTATE) return
         val layer = NativeEngine.activeLayer()
         val count = NativeEngine.boneCount(layer)
         if (count == 0) return
@@ -631,14 +637,23 @@ class CanvasView @JvmOverloads constructor(
             val active = i == selected
             val isPin = data[o + 11] < 1e-5f
             val boneInfo = NativeEngine.boneInfo(layer, i).split("|")
+            // Hidden bones still deform; shy bones are also out of the way of
+            // picking, which is how rigs keep control bones from being grabbed.
+            if ((boneInfo.getOrNull(9) ?: "0") == "1") continue
+            if ((boneInfo.getOrNull(10) ?: "0") == "1") continue
             val boneSet = boneInfo.getOrNull(8)?.toIntOrNull() ?: 0
             val inSet = boneSet == activeSet
+            val boneColor = boneInfo.getOrNull(11)?.toIntOrNull() ?: 0
             // Rest pose stays faint so a pose reads against it.
             bonePaint.color = Color.parseColor("#55FFFFFF")
             bonePaint.strokeWidth = 1f * density
             canvas.drawLine(restH.x, restH.y, restT.x, restT.y, bonePaint)
-            bonePaint.color = if (!inSet) Color.parseColor("#33FFFFFF")
-                else Color.parseColor(if (active) "#FFFF6D00" else "#FFBDBDBD")
+            bonePaint.color = when {
+                !inSet -> Color.parseColor("#33FFFFFF")
+                active -> Color.parseColor("#FFFF6D00")
+                boneColor != 0 -> boneColor
+                else -> Color.parseColor("#FFBDBDBD")
+            }
             bonePaint.strokeWidth = 2f * density
             canvas.drawLine(poseH.x, poseH.y, poseT.x, poseT.y, bonePaint)
             if (!inSet) continue
