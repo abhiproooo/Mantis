@@ -108,7 +108,7 @@ class CanvasView @JvmOverloads constructor(
     private var layerDragZ = 0f
     private var boneDragIndex = -1
     private var boneDragValue = 0f
-    private var boneDragStartAngle = 0f
+    private var boneDragLastAngle = 0f
     private var boneScaleStart = 1f
     private var boneMoveStartX = 0f
     private var boneMoveStartY = 0f
@@ -1116,91 +1116,12 @@ class CanvasView @JvmOverloads constructor(
                         lineWidthStartValue = if (lineWidthPath >= 0 && lineWidthAnchor >= 0)
                             NativeEngine.vectorPointWidth(lineWidthPath, lineWidthAnchor) else 0f
                     }
-                    Tool.BONE_ADD -> Unit
                     Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE -> {
                         camDragX = NativeEngine.cameraValue(0, frameIndex)
                         camDragY = NativeEngine.cameraValue(1, frameIndex)
                         camDragZoom = NativeEngine.cameraValue(2, frameIndex)
                         camDragRot = NativeEngine.cameraValue(3, frameIndex)
                         camDragAngle = atan2(y - 0.5f, x - 0.5f)
-                    }
-                    Tool.BONE_MOVE -> {
-                        val layer = NativeEngine.activeLayer()
-                        val bone = NativeEngine.selectedBone()
-                        if (bone >= 0) {
-                            val locked = NativeEngine.boneInfo(layer, bone)
-                                .split("|").getOrNull(7) == "1"
-                            if (!locked) {
-                                val nx = boneMoveStartX + (x - start.x)
-                                val ny = boneMoveStartY + (y - start.y)
-                                for (pair in listOf(1 to nx, 2 to ny)) {
-                                    val ch = pair.first
-                                    if (autoKey ||
-                                        NativeEngine.boneChannelHasKeys(layer, bone, ch)
-                                    ) NativeEngine.setBoneChannelKey(
-                                        layer, bone, ch, frameIndex, pair.second)
-                                    else NativeEngine.setBoneBaseValue(
-                                        layer, bone, ch, pair.second)
-                                }
-                            }
-                            invalidate()
-                        }
-                    }
-                    Tool.BONE_SCALE -> {
-                        val layer = NativeEngine.activeLayer()
-                        val bone = NativeEngine.selectedBone()
-                        if (bone >= 0) {
-                            val locked = NativeEngine.boneInfo(layer, bone)
-                                .split("|").getOrNull(7) == "1"
-                            if (!locked) {
-                                // Drag up to stretch, down to squash.
-                                val value = (boneScaleStart *
-                                    kotlin.math.exp(-(y - start.y) * 2f))
-                                    .coerceIn(0.05f, 5f)
-                                if (autoKey ||
-                                    NativeEngine.boneChannelHasKeys(layer, bone, 3)
-                                ) NativeEngine.setBoneChannelKey(
-                                    layer, bone, 3, frameIndex, value)
-                                else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
-                            }
-                            invalidate()
-                        }
-                    }
-                    Tool.STROKE_EXPOSURE -> {
-                        // Pick the curve under the finger (edge or filled area).
-                        NativeEngine.vectorSelectAt(x, y, tolerance(), false, false)
-                        var path = NativeEngine.vectorSelectedPath()
-                        if (path < 0) path = NativeEngine.vectorFloodSelect(x, y, false)
-                        exposurePath = path
-                        if (path >= 0) applyExposureAt(path, x, y)
-                    }
-                    Tool.STROKE_EXPOSURE -> {
-                        if (exposurePath >= 0) applyExposureAt(exposurePath, x, y)
-                    }
-                    Tool.LINE_WIDTH -> {
-                        if (lineWidthPath >= 0 && lineWidthAnchor >= 0) {
-                            // 0 means "inherit": go slightly positive so a
-                            // width is actually visible.
-                            val value = (lineWidthStartValue + (x - lineWidthStart) * 0.05f)
-                                .coerceIn(0.0002f, 0.2f)
-                            NativeEngine.vectorSetPointWidth(lineWidthPath,
-                                lineWidthAnchor, value)
-                            invalidate()
-                        }
-                    }
-                    Tool.CAMERA_TRACK -> {
-                        // The scene follows the finger, so the camera moves the
-                        // opposite way; the paper centre is the pivot.
-                        writeCameraChannel(0, camDragX - (x - start.x))
-                        writeCameraChannel(1, camDragY - (y - start.y))
-                    }
-                    Tool.CAMERA_ZOOM ->
-                        writeCameraChannel(2,
-                            (camDragZoom * kotlin.math.exp(-(y - start.y) * 3f))
-                                .coerceIn(0.1f, 8f))
-                    Tool.CAMERA_ROTATE -> {
-                        val a = atan2(y - 0.5f, x - 0.5f)
-                        writeCameraChannel(3, camDragRot + (a - camDragAngle))
                     }
                     Tool.BONE_ROTATE -> {
                         val layer = NativeEngine.activeLayer()
@@ -1210,7 +1131,12 @@ class CanvasView @JvmOverloads constructor(
                             val data = NativeEngine.boneData(layer, frameIndex)
                             boneDragIndex = best
                             boneDragValue = NativeEngine.boneChannelValue(layer, best, 0, frameIndex)
-                            boneDragStartAngle = atan2(y - data[best * 12 + 6], x - data[best * 12 + 5])
+                            // Rotate from the previous sample, like Moho's
+                            // transform bone tool: an absolute angle would
+                            // snap a full turn whenever the finger crosses
+                            // the -pi/pi seam around the bone head.
+                            boneDragLastAngle =
+                                atan2(y - data[best * 12 + 6], x - data[best * 12 + 5])
                         } else {
                             boneDragIndex = -1
                             NativeEngine.selectBone(layer, -1)
@@ -1409,9 +1335,7 @@ class CanvasView @JvmOverloads constructor(
                                 val ny = boneMoveStartY + (y - start.y)
                                 for (pair in listOf(1 to nx, 2 to ny)) {
                                     val ch = pair.first
-                                    if (autoKey ||
-                                        NativeEngine.boneChannelHasKeys(layer, bone, ch)
-                                    ) NativeEngine.setBoneChannelKey(
+                                    if (frameIndex > 0) NativeEngine.setBoneChannelKey(
                                         layer, bone, ch, frameIndex, pair.second)
                                     else NativeEngine.setBoneBaseValue(
                                         layer, bone, ch, pair.second)
@@ -1431,9 +1355,7 @@ class CanvasView @JvmOverloads constructor(
                                 val value = (boneScaleStart *
                                     kotlin.math.exp(-(y - start.y) * 2f))
                                     .coerceIn(0.05f, 5f)
-                                if (autoKey ||
-                                    NativeEngine.boneChannelHasKeys(layer, bone, 3)
-                                ) NativeEngine.setBoneChannelKey(
+                                if (frameIndex > 0) NativeEngine.setBoneChannelKey(
                                     layer, bone, 3, frameIndex, value)
                                 else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
                             }
@@ -1447,9 +1369,6 @@ class CanvasView @JvmOverloads constructor(
                         if (path < 0) path = NativeEngine.vectorFloodSelect(x, y, false)
                         exposurePath = path
                         if (path >= 0) applyExposureAt(path, x, y)
-                    }
-                    Tool.STROKE_EXPOSURE -> {
-                        if (exposurePath >= 0) applyExposureAt(exposurePath, x, y)
                     }
                     Tool.LINE_WIDTH -> {
                         if (lineWidthPath >= 0 && lineWidthAnchor >= 0) {
@@ -1485,14 +1404,27 @@ class CanvasView @JvmOverloads constructor(
                                 val locked = NativeEngine.boneInfo(layer, boneDragIndex)
                                     .split("|").getOrNull(7) == "1"
                                 if (!locked) {
+                                    val info = NativeEngine.boneInfo(layer, boneDragIndex)
+                                        .split("|")
+                                    val minA = info.getOrNull(5)?.toFloatOrNull()
+                                        ?: -3.1415927f
+                                    val maxA = info.getOrNull(6)?.toFloatOrNull()
+                                        ?: 3.1415927f
                                     val a = atan2(y - data[o + 6], x - data[o + 5])
-                                    val value = boneDragValue + (a - boneDragStartAngle)
-                                    if (autoKey ||
-                                        NativeEngine.boneChannelHasKeys(layer, boneDragIndex, 0)
-                                    ) NativeEngine.setBoneChannelKey(
-                                        layer, boneDragIndex, 0, frameIndex, value)
+                                    var d = a - boneDragLastAngle
+                                    val pi = 3.1415927f
+                                    if (d > pi) d -= 2f * pi
+                                    if (d < -pi) d += 2f * pi
+                                    boneDragLastAngle = a
+                                    boneDragValue = (boneDragValue + d)
+                                        .coerceIn(minA, maxA)
+                                    // Moho's bone tools key the current frame
+                                    // even with auto-key off; frame 0 edits the
+                                    // base value instead (the setup pose).
+                                    if (frameIndex > 0) NativeEngine.setBoneChannelKey(
+                                        layer, boneDragIndex, 0, frameIndex, boneDragValue)
                                     else NativeEngine.setBoneBaseValue(
-                                        layer, boneDragIndex, 0, value)
+                                        layer, boneDragIndex, 0, boneDragValue)
                                 }
                             }
                             invalidate()
