@@ -3,6 +3,12 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// CI builds share one debug signing key and get a rising version code, so a
+// new APK installs over the previous one instead of failing with
+// INSTALL_FAILED_UPDATE_INCOMPATIBLE. The keystore is a debug key only and
+// must never be used to publish a release.
+def ciBuildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
 android {
     namespace 'com.mantis.animation'
     compileSdk 35
@@ -11,8 +17,8 @@ android {
         applicationId "com.mantis.animation"
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName "1.0.0"
+        versionCode ciBuildNumber
+        versionName "1.0.${ciBuildNumber}"
 
         externalNativeBuild {
             cmake {
@@ -28,7 +34,21 @@ android {
         }
     }
 
+    signingConfigs {
+        sharedDebug {
+            storeFile file("../keystore/mantis-debug.p12")
+            storePassword "mantisdebug"
+            keyAlias "mantis"
+            keyPassword "mantisdebug"
+            storeType "PKCS12"
+        }
+    }
+
     buildTypes {
+        debug {
+            // Same key every run: updates replace the old install.
+            signingConfig signingConfigs.sharedDebug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
