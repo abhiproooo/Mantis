@@ -26,7 +26,7 @@ struct Anchor {
     V2 inHandle;    // relative to pos; points backward along the curve
     V2 outHandle;   // relative to pos; points forward along the curve
     int curvature = 0; // 0 = peak/sharp, 1 = smooth
-    float width = 0.005f;
+    float width = 0.0f; // 0 = inherit the path's stroke width
     bool selected = false;
     bool hidden = false; // LK_SelectPoints fHidden / Shy group
     int color = 0;       // point.fColor override; 0 = inherit path stroke
@@ -47,7 +47,7 @@ struct Path {
     bool hasOutline = true;
     int fillColor = 0xFF000000;
     int strokeColor = 0xFF000000;
-    float strokeWidth = 0.005f;
+    float strokeWidth = 0.002f;
     bool selected = false;
     int layerId = 0;
 };
@@ -1536,7 +1536,11 @@ Skin makeSkin(int layerId, int frame) {
 Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
              const Skin* skin = nullptr, int frame = 0) {
     Path out = in;
+    float scale = std::sqrt(std::abs(xf.a * xf.d - xf.b * xf.c));
+    if (!(scale > 1e-4f)) scale = 1.0f;
     for (Anchor& a : out.anchors) {
+        // A per-point width is in document units too, so it zooms with the art.
+        if (a.width > 0.0f) a.width *= m.stroke * scale;
         V2 p{a.pos.x, a.pos.y};
         int boundBone = -1;
         // Point animation: a tracked anchor takes its value at this frame.
@@ -1567,8 +1571,6 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
         a.outHandle = V2{xf.a * oh.x + xf.c * oh.y, xf.b * oh.x + xf.d * oh.y};
         a = mapAnchor(a, m);
     }
-    float scale = std::sqrt(std::abs(xf.a * xf.d - xf.b * xf.c));
-    if (!(scale > 1e-4f)) scale = 1.0f;
     out.strokeWidth = in.strokeWidth * m.stroke * scale;
     return out;
 }
@@ -4142,19 +4144,19 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorWeldSelected(
         // closing segment continues the drawn curve instead of snapping both
         // endpoints to their average and leaving a kink.
         if (!p.closed && sel.front() == 0 && sel.back() == n - 1 && n >= 3) {
-            p.anchors.front().inHandle = p.anchors.back().inHandle;
-            for (int k = static_cast<int>(sel.size()) - 1; k >= 1; --k)
-                p.anchors.erase(p.anchors.begin() + sel[k]);
+            // Joining the ends keeps both points and adds the closing
+            // segment. The segment is straight (handles cleared), which is
+            // what a connecting line between the first and last point means.
+            p.anchors.front().inHandle = V2{};
+            p.anchors.back().outHandle = V2{};
             p.closed = true;
             rebuildSegments(p);
-            int merged = static_cast<int>(sel.size()) - 1;
             clearVectorSelection(f);
             p.selected = true;
-            p.anchors.front().selected = true;
             g.selectedPath = pi;
-            g.selectedAnchor = 0;
+            g.selectedAnchor = -1;
             g.selectedSegment = -1;
-            return merged;
+            return 1;
         }
 
         // Otherwise the selected points become one: position averaged, the

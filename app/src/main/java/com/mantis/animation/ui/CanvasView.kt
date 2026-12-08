@@ -206,7 +206,11 @@ class CanvasView @JvmOverloads constructor(
 
     private fun ink(): Int = (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
     private fun inkOf(value: Int): Int = (alpha.coerceIn(0, 255) shl 24) or (value and 0x00FFFFFF)
-    private fun widthNorm(): Float = (strokeWidth / 500f).coerceIn(0.0005f, 0.2f)
+    // The width control is in pixels of the project canvas, so a line keeps
+    // the same visual weight at any screen size or zoom.
+    private fun widthNorm(): Float =
+        (strokeWidth / NativeEngine.projectWidth().coerceAtLeast(1))
+            .coerceIn(0.0003f, 0.2f)
     private fun tolerance(): Float =
         (brushSize / paperW.coerceAtLeast(1) * 3.0f).coerceIn(0.018f, 0.07f)
 
