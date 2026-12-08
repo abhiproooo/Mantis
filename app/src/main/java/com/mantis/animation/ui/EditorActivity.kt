@@ -1503,25 +1503,80 @@ class EditorActivity : Activity() {
             val info = NativeEngine.actionInfo(i).split("|")
             val name = info.getOrNull(0) ?: "Action ${i + 1}"
             labels.add("Apply \u201C$name\u201D at playhead")
+            labels.add("Loop \u201C$name\u201D across frames\u2026")
             labels.add("Delete \u201C$name\u201D")
         }
         AlertDialog.Builder(this).setTitle("Actions")
             .setItems(labels.toTypedArray()) { _, which ->
                 when {
                     which == 0 -> captureActionDialog()
-                    (which - 1) % 2 == 0 -> {
+                    (which - 1) % 3 == 0 -> {
                         NativeEngine.pushUndo()
-                        NativeEngine.applyAction((which - 1) / 2, canvas.frameIndex)
+                        NativeEngine.applyAction((which - 1) / 3, canvas.frameIndex)
                         canvas.invalidate(); renderLayers(); renderTimeline()
                         toast("Action applied")
                     }
+                    (which - 1) % 3 == 1 -> loopActionDialog((which - 1) / 3)
                     else -> {
                         NativeEngine.pushUndo()
-                        NativeEngine.deleteAction((which - 1) / 2)
+                        NativeEngine.deleteAction((which - 1) / 3)
                         toast("Action deleted")
                     }
                 }
             }.show()
+    }
+
+    /**
+     * Repeats an action across a frame range, which is how a walk cycle or a
+     * blink loop is built from one captured stride.
+     */
+    private fun loopActionDialog(index: Int) {
+        val info = NativeEngine.actionInfo(index).split("|")
+        val name = info.getOrNull(0) ?: "Action ${index + 1}"
+        val length = info.getOrNull(1)?.toIntOrNull() ?: 0
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), 0)
+        }
+        val start = EditText(this).apply {
+            hint = "First frame"
+            setText("${canvas.frameIndex}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val end = EditText(this).apply {
+            hint = "Last frame"
+            setText("${(NativeEngine.frameCount() - 1).coerceAtLeast(canvas.frameIndex)}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val spacing = EditText(this).apply {
+            hint = "Frames between repeats"
+            setText("${(length + 1).coerceAtLeast(1)}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        box.addView(start); box.addView(end); box.addView(spacing)
+        AlertDialog.Builder(this).setTitle("Loop \u201C$name\u201D")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Loop") { _, _ ->
+                val first = start.text.toString().toIntOrNull() ?: canvas.frameIndex
+                val last = end.text.toString().toIntOrNull()
+                    ?: (NativeEngine.frameCount() - 1)
+                val step = (spacing.text.toString().toIntOrNull() ?: (length + 1))
+                    .coerceAtLeast(1)
+                if (last < first) { toast("Last frame is before the first"); return@setPositiveButton }
+                NativeEngine.pushUndo()
+                var frame = first
+                var repeats = 0
+                while (frame <= last && repeats < 1000) {
+                    NativeEngine.applyAction(index, frame)
+                    frame += step
+                    repeats++
+                }
+                canvas.invalidate(); renderLayers(); renderTimeline()
+                toast("Looped $repeats times")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun captureActionDialog() {

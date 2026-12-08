@@ -882,6 +882,35 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("action", id).put("frame", frame)
             }
         },
+        Tool("action.cycle", "Repeat an action across a frame range (walk/blink loops).",
+            schema(mapOf(
+                "action" to prop("integer", "Action id"),
+                "start" to prop("integer", "First frame, default the playhead"),
+                "end" to prop("integer", "Last frame, default the timeline end"),
+                "spacing" to prop("integer",
+                    "Frames between repeats, default the action length plus one")
+            ), listOf("action"))) { args ->
+            onUi {
+                val id = args.getInt("action")
+                require(id in 0 until NativeEngine.actionCount()) { "action $id does not exist" }
+                val info = NativeEngine.actionInfo(id).split("|")
+                val length = info.getOrNull(1)?.toIntOrNull() ?: 0
+                val first = args.optInt("start", NativeEngine.currentFrame())
+                val last = args.optInt("end", NativeEngine.frameCount() - 1)
+                val step = args.optInt("spacing", length + 1).coerceAtLeast(1)
+                require(last >= first) { "end frame is before the start frame" }
+                NativeEngine.pushUndo()
+                var frame = first
+                var repeats = 0
+                while (frame <= last && repeats < 1000) {
+                    NativeEngine.applyAction(id, frame)
+                    frame += step
+                    repeats++
+                }
+                JSONObject().put("action", id).put("start", first)
+                    .put("end", last).put("spacing", step).put("repeats", repeats)
+            }
+        },
         Tool("action.delete", "Delete an action.",
             schema(mapOf("action" to prop("integer", "Action id")), listOf("action"))) { args ->
             onUi {
