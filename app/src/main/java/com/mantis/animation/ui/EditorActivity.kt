@@ -3798,6 +3798,11 @@ class EditorActivity : Activity() {
         limits.addView(minEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         limits.addView(maxEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         box.addView(limits)
+        val constraintsBox = CheckBox(this).apply {
+            text = "Angle constraints enabled"
+            isChecked = (info.getOrNull(17) ?: "1") == "1"
+        }
+        box.addView(constraintsBox)
         val lockBox = CheckBox(this).apply { text = "Lock bone"; isChecked = locked }
         box.addView(lockBox)
         val hidden = (info.getOrNull(9) ?: "0") == "1"
@@ -3920,6 +3925,7 @@ class EditorActivity : Activity() {
                 val maxA = Math.toRadians(
                     maxEdit.text.toString().toFloatOrNull()?.toDouble() ?: 180.0).toFloat()
                 NativeEngine.setBoneLimits(layer, bone, minA, maxA)
+                NativeEngine.setBoneConstraints(layer, bone, constraintsBox.isChecked)
                 NativeEngine.setBoneLocked(layer, bone, lockBox.isChecked)
                 NativeEngine.setBoneHidden(layer, bone, hiddenBox.isChecked)
                 NativeEngine.setBoneShy(layer, bone, shyBox.isChecked)

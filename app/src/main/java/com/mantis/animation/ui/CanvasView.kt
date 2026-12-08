@@ -1457,10 +1457,17 @@ class CanvasView @JvmOverloads constructor(
                                 if (!locked) {
                                     val info = NativeEngine.boneInfo(layer, boneDragIndex)
                                         .split("|")
-                                    val minA = info.getOrNull(5)?.toFloatOrNull()
-                                        ?: -3.1415927f
-                                    val maxA = info.getOrNull(6)?.toFloatOrNull()
-                                        ?: 3.1415927f
+                                    // Limits only apply while constraints are on.
+                                    val constrained =
+                                        (info.getOrNull(17) ?: "1") == "1"
+                                    val minA = if (constrained)
+                                        info.getOrNull(5)?.toFloatOrNull()
+                                            ?: -3.1415927f
+                                    else -3.1415927f * 8f
+                                    val maxA = if (constrained)
+                                        info.getOrNull(6)?.toFloatOrNull()
+                                            ?: 3.1415927f
+                                    else 3.1415927f * 8f
                                     val a = atan2(y - data[o + 6], x - data[o + 5])
                                     var d = a - boneDragLastAngle
                                     val pi = 3.1415927f

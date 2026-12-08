@@ -128,6 +128,9 @@ struct Bone {
     // bone aims this one at its head, and a locked bone refuses edits.
     float minAngle = -3.14159265f;
     float maxAngle = 3.14159265f;
+    // Moho stores constraint enablement separately from the limits; with it
+    // off the bone rotates freely. Default on preserves existing behaviour.
+    bool constraints = true;
     int targetBone = -1;
     bool locked = false;
     // Vitruvian set: only the bones of the active set deform the artwork,
@@ -1683,7 +1686,8 @@ Aff boneRestLocal(const Bone& b) {
 
 Aff bonePoseLocal(const Bone& b, int frame) {
     float delta = boneValue(b, 0, frame);
-    delta = std::max(b.minAngle, std::min(b.maxAngle, delta));
+    if (b.constraints)
+        delta = std::max(b.minAngle, std::min(b.maxAngle, delta));
     float angle = b.restAngle + delta;
     float scale = std::max(0.01f, boneValue(b, 3, frame));
     Aff m;
@@ -2726,7 +2730,7 @@ std::string serialize() {
               << "," << b.color
               << "," << (b.ignoredByIk ? 1 : 0) << "," << (b.fixedAngle ? 1 : 0)
               << "," << b.angleControlParent << "," << b.angleControlScale
-              << "," << b.angleControlDelay;
+              << "," << b.angleControlDelay << "," << (b.constraints ? 1 : 0);
             for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
@@ -2963,6 +2967,7 @@ void load(const std::string& data) {
                     if (np.size() > 22) b.angleControlParent = std::atoi(np[22].c_str());
                     if (np.size() > 23) b.angleControlScale = static_cast<float>(std::atof(np[23].c_str()));
                     if (np.size() > 24) b.angleControlDelay = std::atoi(np[24].c_str());
+                    if (np.size() > 25) b.constraints = std::atoi(np[25].c_str()) != 0;
                     l.bones.push_back(b);
                     continue;
                 }
@@ -5885,7 +5890,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
       << "|" << (bones[bone].fixedAngle ? 1 : 0)
       << "|" << bones[bone].angleControlParent
       << "|" << bones[bone].angleControlScale
-      << "|" << bones[bone].angleControlDelay;
+      << "|" << bones[bone].angleControlDelay
+      << "|" << (bones[bone].constraints ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6114,7 +6120,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
             while (delta > pi) delta -= 2.0f * pi;
             while (delta < -pi) delta += 2.0f * pi;
             float value = work[bi].keys[0][0].value + delta;
-            value = std::max(work[bi].minAngle, std::min(work[bi].maxAngle, value));
+            if (work[bi].constraints)
+                value = std::max(work[bi].minAngle, std::min(work[bi].maxAngle, value));
             work[bi].keys[0][0].value = value;
             work[bi].baseAngle = value;
         }
@@ -6215,6 +6222,15 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneIgnoredByIk(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
     g.layers[id].bones[bone].ignoredByIk = value == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneConstraints(
+        JNIEnv*, jclass, jint id, jint bone, jboolean value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].constraints = value == JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
