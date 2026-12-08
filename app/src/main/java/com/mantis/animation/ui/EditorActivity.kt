@@ -238,7 +238,6 @@ class EditorActivity : Activity() {
     private val playheadCells = ArrayList<Triple<Int, TextView, Boolean>>()
     // Timeline body: 0 channels/tracks, 1 motion graph.
     private var timelineMode = 0
-    private var graphChannel = 0
     private var graphView: GraphView? = null
 
     private fun icon(type: IconButton.Icon, selected: Boolean = false, onClick: () -> Unit): IconButton =
@@ -1844,14 +1843,55 @@ class EditorActivity : Activity() {
      * Motion graph body: one chip per keyed channel and a draggable curve for
      * the chosen one. Dragging a key writes its value back at that frame.
      */
+    private data class GraphSource(val kind: Int, val a: Int, val b: Int)
+
+    private var graphSource = GraphSource(0, 0, 0)
+
+    /** Every animated channel of the layer: layer, bone and point tracks. */
+    private fun graphChips(layer: Int): List<Pair<GraphSource, String>> {
+        val chips = ArrayList<Pair<GraphSource, String>>()
+        val layerNames = arrayOf("TX", "TY", "Scale", "Rotate", "Shear", "Opacity",
+            "Visible", "Origin X", "Origin Y", "Z", "Switch", "Bone set")
+        val layerChans = LinkedHashSet<Int>()
+        for (token in NativeEngine.layerKeyString(layer).split(";"))
+            token.split(",").getOrNull(0)?.toIntOrNull()?.let { layerChans.add(it) }
+        for (ch in layerChans)
+            chips.add(GraphSource(0, ch, 0) to (layerNames.getOrNull(ch) ?: "Ch$ch"))
+
+        val boneChans = LinkedHashSet<Pair<Int, Int>>()
+        for (token in NativeEngine.boneKeyString(layer).split(";")) {
+            val parts = token.split(",")
+            val bi = parts.getOrNull(0)?.toIntOrNull() ?: continue
+            val ch = parts.getOrNull(1)?.toIntOrNull() ?: continue
+            boneChans.add(Pair(bi, ch))
+        }
+        val boneNames = arrayOf("Angle", "X", "Y", "Scale")
+        for ((bi, ch) in boneChans) {
+            val name = NativeEngine.boneInfo(layer, bi).split("|").getOrNull(0)
+                ?: "Bone ${bi + 1}"
+            chips.add(GraphSource(1, bi, ch) to "$name ${boneNames.getOrNull(ch) ?: ch}")
+        }
+
+        val pointChans = LinkedHashSet<Pair<Int, Int>>()
+        for (token in NativeEngine.pointKeyString(layer).split(";")) {
+            val parts = token.split(",")
+            val uid = parts.getOrNull(0)?.toIntOrNull() ?: continue
+            val ch = parts.getOrNull(1)?.toIntOrNull() ?: continue
+            pointChans.add(Pair(uid, ch))
+        }
+        for ((uid, ch) in pointChans)
+            chips.add(GraphSource(2, uid, ch) to "Pt $uid ${if (ch == 0) "X" else "Y"}")
+        return chips.take(40)
+    }
+
+    /**
+     * Motion graph body: one chip per animated channel (layer, bone or point)
+     * and a draggable curve for the chosen one.
+     */
     private fun renderGraphRows() {
         val layer = NativeEngine.activeLayer()
-        val keyed = LinkedHashSet<Int>()
-        for (token in NativeEngine.layerKeyString(layer).split(";")) {
-            val ch = token.split(",").getOrNull(0)?.toIntOrNull() ?: continue
-            keyed.add(ch)
-        }
-        if (keyed.isEmpty()) {
+        val chips = graphChips(layer)
+        if (chips.isEmpty()) {
             frameRow.addView(TextView(this).apply {
                 text = "  No keys on this layer"
                 setTextColor(Color.parseColor("#FF9E9E9E"))
@@ -1859,40 +1899,61 @@ class EditorActivity : Activity() {
             })
             return
         }
-        if (graphChannel !in keyed) graphChannel = keyed.first()
-        val names = arrayOf("TX", "TY", "Scale", "Rotate", "Shear", "Opacity",
-            "Visible", "Origin X", "Origin Y", "Z", "Switch")
+        if (chips.none { it.first == graphSource }) graphSource = chips.first().first
         frameRow.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            for (ch in keyed) {
+            for ((source, label) in chips) {
                 addView(TextView(this@EditorActivity).apply {
-                    text = names.getOrNull(ch) ?: "Ch$ch"
+                    text = label
                     textSize = 9f
                     gravity = Gravity.CENTER
                     setPadding(Ui.dp(this@EditorActivity, 8), 0,
                         Ui.dp(this@EditorActivity, 8), 0)
-                    setTextColor(if (ch == graphChannel) Color.BLACK else Color.WHITE)
-                    setBackgroundColor(if (ch == graphChannel)
+                    setTextColor(if (source == graphSource) Color.BLACK else Color.WHITE)
+                    setBackgroundColor(if (source == graphSource)
                         Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
                     setOnClickListener {
-                        graphChannel = ch
+                        graphSource = source
                         renderTimeline()
                     }
                 })
             }
         })
+
         val keys = ArrayList<Triple<Int, Float, Int>>()
-        for (token in NativeEngine.layerKeyString(layer).split(";")) {
-            val parts = token.split(",")
-            val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
-            if (ch != graphChannel) continue
-            val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
-            val interp = parts.getOrNull(2)?.toIntOrNull() ?: 0
-            keys.add(Triple(fr, NativeEngine.layerChannelValue(layer, ch, fr), interp))
+        when (graphSource.kind) {
+            0 -> for (token in NativeEngine.layerKeyString(layer).split(";")) {
+                val parts = token.split(",")
+                val ch = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                if (ch != graphSource.a) continue
+                val fr = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                keys.add(Triple(fr, NativeEngine.layerChannelValue(layer, ch, fr),
+                    parts.getOrNull(2)?.toIntOrNull() ?: 0))
+            }
+            1 -> for (token in NativeEngine.boneKeyString(layer).split(";")) {
+                val parts = token.split(",")
+                val bi = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                val ch = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                if (bi != graphSource.a || ch != graphSource.b) continue
+                val fr = parts.getOrNull(2)?.toIntOrNull() ?: continue
+                keys.add(Triple(fr, NativeEngine.boneChannelValue(layer, bi, ch, fr),
+                    parts.getOrNull(3)?.toIntOrNull() ?: 0))
+            }
+            else -> for (token in NativeEngine.pointKeyString(layer).split(";")) {
+                val parts = token.split(",")
+                val uid = parts.getOrNull(0)?.toIntOrNull() ?: continue
+                val ch = parts.getOrNull(1)?.toIntOrNull() ?: continue
+                if (uid != graphSource.a || ch != graphSource.b) continue
+                val fr = parts.getOrNull(2)?.toIntOrNull() ?: continue
+                keys.add(Triple(fr, NativeEngine.pointChannelValue(layer, uid, ch, fr),
+                    parts.getOrNull(3)?.toIntOrNull() ?: 0))
+            }
         }
+
         val count = NativeEngine.frameCount().coerceAtLeast(1)
         val cell = Ui.dp(this, 13)
         val nameW = Ui.dp(this, 54)
+        val source = graphSource
         val view = GraphView(this).apply {
             frameCount = count
             playhead = canvas.frameIndex
@@ -1901,7 +1962,11 @@ class EditorActivity : Activity() {
                 nameW + count * cell, Ui.dp(this@EditorActivity, 150))
             onDragStart = { NativeEngine.pushUndo() }
             onKeyMoved = { frame, value ->
-                NativeEngine.setLayerChannelKey(layer, graphChannel, frame, value)
+                when (source.kind) {
+                    0 -> NativeEngine.setLayerChannelKey(layer, source.a, frame, value)
+                    1 -> NativeEngine.setBoneChannelKey(layer, source.a, source.b, frame, value)
+                    else -> NativeEngine.setPointChannelKey(layer, source.a, source.b, frame, value)
+                }
                 canvas.invalidate()
             }
             onDragEnd = {
