@@ -302,6 +302,9 @@ object NativeEngine {
     /** "enabled|focusDepth|focusRange|focusBlur" for the document. */
     external fun depthOfFieldInfo(): String
     external fun setDepthOfField(enabled: Boolean, depth: Float, range: Float, blur: Float)
+    /** Deterministic camera shake amplitude in paper units; 0 is off. */
+    external fun cameraShake(): Float
+    external fun setCameraShake(amplitude: Float)
     /** Layer comps: "name|entries" per comp. */
     external fun layerCompCount(): Int
     external fun layerCompInfo(index: Int): String

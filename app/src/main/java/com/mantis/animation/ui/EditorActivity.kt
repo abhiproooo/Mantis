@@ -3417,7 +3417,10 @@ class EditorActivity : Activity() {
         val focusRange = decimal("Focus range", dof.getOrNull(2) ?: "1")
         val focusBlur = decimal("Focus blur (paper units)",
             dof.getOrNull(3) ?: "0.03")
+        val shake = decimal("Camera shake (0 = off)",
+            "${NativeEngine.cameraShake()}")
         box.addView(focusDepth); box.addView(focusRange); box.addView(focusBlur)
+        box.addView(shake)
         box.addView(TextView(this).apply {
             text = "Canvas ${NativeEngine.projectWidth()}\u00D7${NativeEngine.projectHeight()}" +
                 " \u00B7 ${NativeEngine.projectFps()} FPS"
@@ -3432,6 +3435,8 @@ class EditorActivity : Activity() {
                 frames.text.toString().toIntOrNull()?.let {
                     NativeEngine.setFrameCount(it.coerceIn(1, 2000))
                 }
+                NativeEngine.setCameraShake(
+                    shake.text.toString().toFloatOrNull() ?: 0f)
                 NativeEngine.setDepthOfField(dofBox.isChecked,
                     focusDepth.text.toString().toFloatOrNull() ?: 0f,
                     focusRange.text.toString().toFloatOrNull() ?: 1f,

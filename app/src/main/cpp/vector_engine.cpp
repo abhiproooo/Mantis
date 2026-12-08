@@ -311,6 +311,9 @@ struct Project {
     float focusDepth = 0.0f;
     float focusRange = 1.0f;
     float focusBlur = 0.03f;
+    // Camera shake amplitude in paper units (0 = off). The offset is a
+    // deterministic hash of the frame, so scrubbing and export agree.
+    float cameraShake = 0.0f;
     // Layer comps: named snapshots of every layer's visibility and opacity,
     // matched back by layer name so reordering layers cannot corrupt them.
     struct LayerComp {
@@ -1360,6 +1363,7 @@ float layerDepthZ(int id, int frame) {
 }
 
 float cameraValue(const Camera& cam, int ch, int frame);
+float particleRand(int seed, int k, int salt);
 
 // Perspective projection about the paper centre, the way a camera at Z = 0
 // would see a layer sitting at depth z. With no pan/tilt this is the plain
@@ -1417,6 +1421,10 @@ float cameraValue(const Camera& cam, int ch, int frame) {
 Aff cameraAff(const Camera& cam, int frame) {
     float x = cameraValue(cam, 0, frame);
     float y = cameraValue(cam, 1, frame);
+    if (g.cameraShake > 0.0f) {
+        x += g.cameraShake * (particleRand(987654321, frame, 11) - 0.5f) * 2.0f;
+        y += g.cameraShake * (particleRand(987654321, frame, 22) - 0.5f) * 2.0f;
+    }
     float zoom = std::max(0.05f, std::min(20.0f, cameraValue(cam, 2, frame)));
     float rot = cameraValue(cam, 3, frame);
     Aff m;
@@ -2738,8 +2746,9 @@ std::string serialize() {
               << "," << (st.defineFill ? 1 : 0) << "," << (st.defineStroke ? 1 : 0)
               << "," << (st.defineWidth ? 1 : 0) << ";";
     }
-    if (g.dofEnabled)
-        o << "W" << g.focusDepth << "," << g.focusRange << "," << g.focusBlur << ";";
+    if (g.dofEnabled || g.cameraShake > 0.0f)
+        o << "W" << g.focusDepth << "," << g.focusRange << "," << g.focusBlur
+          << "," << g.cameraShake << "," << (g.dofEnabled ? 1 : 0) << ";";
     if (!g.layerComps.empty()) {
         o << "K" << g.layerComps.size() << ";";
         for (const Project::LayerComp& comp : g.layerComps) {
@@ -3104,10 +3113,13 @@ void load(const std::string& data) {
     }
     if (index < t.size() && !t[index].empty() && t[index][0] == 'W') {
         std::vector<std::string> wp = split(t[index].substr(1), ',');
-        next.dofEnabled = true;
+        // Legacy W tokens were only written when DOF was on; newer ones
+        // carry the flag explicitly as the fifth field.
+        next.dofEnabled = wp.size() > 4 ? std::atoi(wp[4].c_str()) != 0 : true;
         if (wp.size() > 0) next.focusDepth = static_cast<float>(std::atof(wp[0].c_str()));
         if (wp.size() > 1) next.focusRange = static_cast<float>(std::atof(wp[1].c_str()));
         if (wp.size() > 2) next.focusBlur = static_cast<float>(std::atof(wp[2].c_str()));
+        if (wp.size() > 3) next.cameraShake = static_cast<float>(std::atof(wp[3].c_str()));
         ++index;
     }
     if (index < t.size() && !t[index].empty() && t[index][0] == 'K') {
@@ -6954,6 +6966,17 @@ JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerComp(JNIEnv*, jclass, jint index) {
     if (index < 0 || index >= static_cast<int>(g.layerComps.size())) return;
     g.layerComps.erase(g.layerComps.begin() + index);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_cameraShake(JNIEnv*, jclass) {
+    return g.cameraShake;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setCameraShake(
+        JNIEnv*, jclass, jfloat amplitude) {
+    g.cameraShake = std::max(0.0f, std::min(0.5f, amplitude));
 }
 
 JNIEXPORT void JNICALL

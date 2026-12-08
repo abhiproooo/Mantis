@@ -1067,6 +1067,7 @@ class MantisTools(private val context: Context) {
                     .put("rotation", NativeEngine.cameraValue(3, frame))
                     .put("pan", NativeEngine.cameraValue(4, frame))
                     .put("tilt", NativeEngine.cameraValue(5, frame))
+                    .put("shake", NativeEngine.cameraShake())
                     .put("keys", NativeEngine.cameraKeyString())
             }
         },
