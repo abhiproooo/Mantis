@@ -30,7 +30,7 @@ class ToolsPanel @JvmOverloads constructor(
         ADD_BONE, ROTATE_BONE, SCALE_BONE, MOVE_BONE, SELECT_BONE, BONE_STRENGTH, SMART_BONE,
         BIND_POINTS, ADD_WEIGHT, UNBIND_POINTS, BONE_SETTINGS, REST_POSE,
         DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE,
-        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_RESET,
+        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_PAN_TILT, CAMERA_RESET,
         CREATE_SHAPE, DELETE_SHAPE, COLOR_POINTS, STYLES,
         WORKSPACE_FIT, WORKSPACE_RESET, WORKSPACE_ZOOM_IN, WORKSPACE_ZOOM_OUT,
         WORKSPACE_ONION, WORKSPACE_GUIDES
@@ -63,7 +63,8 @@ class ToolsPanel @JvmOverloads constructor(
         Action.MOVE_BONE to CanvasView.Tool.BONE_MOVE,
         Action.CAMERA_TRACK to CanvasView.Tool.CAMERA_TRACK,
         Action.CAMERA_ZOOM to CanvasView.Tool.CAMERA_ZOOM,
-        Action.CAMERA_ROTATE to CanvasView.Tool.CAMERA_ROTATE
+        Action.CAMERA_ROTATE to CanvasView.Tool.CAMERA_ROTATE,
+        Action.CAMERA_PAN_TILT to CanvasView.Tool.CAMERA_PAN_TILT
     )
     private val tabRow: LinearLayout
     private val bodyColumn: LinearLayout
@@ -139,6 +140,7 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.CAMERA_TRACK, IconButton.Icon.MOVE),
         Item.ActionItem(Action.CAMERA_ZOOM, IconButton.Icon.ZOOM_IN),
         Item.ActionItem(Action.CAMERA_ROTATE, IconButton.Icon.REDO),
+        Item.ActionItem(Action.CAMERA_PAN_TILT, IconButton.Icon.PERSPECTIVE_POINTS),
         Item.ActionItem(Action.CAMERA_RESET, IconButton.Icon.RESET_VIEW)
     )
 

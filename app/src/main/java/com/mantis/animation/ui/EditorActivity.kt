@@ -362,6 +362,7 @@ class EditorActivity : Activity() {
         CanvasView.Tool.CAMERA_TRACK -> IconButton.Icon.MOVE
         CanvasView.Tool.CAMERA_ZOOM -> IconButton.Icon.ZOOM_IN
         CanvasView.Tool.CAMERA_ROTATE -> IconButton.Icon.REDO
+        CanvasView.Tool.CAMERA_PAN_TILT -> IconButton.Icon.PERSPECTIVE_POINTS
         else -> IconButton.Icon.SELECT
     }
 
@@ -606,6 +607,7 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.CAMERA_TRACK -> selectTool(CanvasView.Tool.CAMERA_TRACK)
             ToolsPanel.Action.CAMERA_ZOOM -> selectTool(CanvasView.Tool.CAMERA_ZOOM)
             ToolsPanel.Action.CAMERA_ROTATE -> selectTool(CanvasView.Tool.CAMERA_ROTATE)
+            ToolsPanel.Action.CAMERA_PAN_TILT -> selectTool(CanvasView.Tool.CAMERA_PAN_TILT)
             ToolsPanel.Action.CAMERA_RESET -> resetCamera()
             ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
         }
@@ -762,10 +764,10 @@ class EditorActivity : Activity() {
                 }
             }
             CanvasView.Tool.CAMERA_TRACK, CanvasView.Tool.CAMERA_ZOOM,
-            CanvasView.Tool.CAMERA_ROTATE -> {
+            CanvasView.Tool.CAMERA_ROTATE, CanvasView.Tool.CAMERA_PAN_TILT -> {
                 add("Key camera at frame") {
                     NativeEngine.pushUndo()
-                    for (ch in 0 until 4)
+                    for (ch in 0 until 6)
                         NativeEngine.setCameraKey(ch, canvas.frameIndex,
                             NativeEngine.cameraValue(ch, canvas.frameIndex))
                     canvas.invalidate(); renderTimeline()
@@ -2446,7 +2448,7 @@ class EditorActivity : Activity() {
                 1 -> moveCameraKeysDialog(frame)
                 else -> {
                     NativeEngine.pushUndo()
-                    for (ch in 0 until 4)
+                    for (ch in 0 until 6)
                         NativeEngine.setCameraKeyInterp(ch, frame, which - 2)
                 }
             }
@@ -3411,8 +3413,8 @@ class EditorActivity : Activity() {
      */
     private fun resetCamera() {
         NativeEngine.pushUndo()
-        val defaults = floatArrayOf(0f, 0f, 1f, 0f)
-        for (ch in 0 until 4) {
+        val defaults = floatArrayOf(0f, 0f, 1f, 0f, 0f, 0f)
+        for (ch in 0 until 6) {
             if (canvas.autoKey || NativeEngine.cameraChannelHasKeys(ch))
                 NativeEngine.setCameraKey(ch, canvas.frameIndex, defaults[ch])
             else

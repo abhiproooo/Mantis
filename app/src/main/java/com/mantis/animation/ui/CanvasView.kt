@@ -34,7 +34,7 @@ class CanvasView @JvmOverloads constructor(
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
         BONE_ADD, BONE_ROTATE, BONE_SCALE, BONE_MOVE,
-        LINE_WIDTH, STROKE_EXPOSURE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
+        LINE_WIDTH, STROKE_EXPOSURE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_PAN_TILT
     }
 
     var frameIndex: Int = 0
@@ -118,6 +118,8 @@ class CanvasView @JvmOverloads constructor(
     private var camDragY = 0f
     private var camDragZoom = 1f
     private var camDragRot = 0f
+    private var camDragPan = 0f
+    private var camDragTilt = 0f
     private var camDragAngle = 0f
     private var lineWidthPath = -1
     private var lineWidthAnchor = -1
@@ -1030,7 +1032,7 @@ class CanvasView @JvmOverloads constructor(
         // Tools edit the document, not the camera: undo the camera framing.
         // Camera tools act in camera space themselves.
         if (tool != Tool.CAMERA_TRACK && tool != Tool.CAMERA_ZOOM &&
-            tool != Tool.CAMERA_ROTATE) {
+            tool != Tool.CAMERA_ROTATE && tool != Tool.CAMERA_PAN_TILT) {
             val det = cameraVals[0] * cameraVals[3] - cameraVals[1] * cameraVals[2]
             if (kotlin.math.abs(det) > 1e-9f) {
                 val dx = x - cameraVals[4]
@@ -1056,7 +1058,8 @@ class CanvasView @JvmOverloads constructor(
         if (tool != Tool.LAYER_TRANSFORM && tool != Tool.LAYER_ORIGIN &&
             tool != Tool.LAYER_ROTATE && tool != Tool.LAYER_SHEAR &&
             tool != Tool.LAYER_Z && tool != Tool.CAMERA_TRACK &&
-            tool != Tool.CAMERA_ZOOM && tool != Tool.CAMERA_ROTATE) {
+            tool != Tool.CAMERA_ZOOM && tool != Tool.CAMERA_ROTATE &&
+            tool != Tool.CAMERA_PAN_TILT) {
             val local = activeLayerToLocal(x, y)
             x = local.x
             y = local.y
@@ -1131,11 +1134,14 @@ class CanvasView @JvmOverloads constructor(
                         lineWidthStartValue = if (lineWidthPath >= 0 && lineWidthAnchor >= 0)
                             NativeEngine.vectorPointWidth(lineWidthPath, lineWidthAnchor) else 0f
                     }
-                    Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE -> {
+                    Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE,
+                    Tool.CAMERA_PAN_TILT -> {
                         camDragX = NativeEngine.cameraValue(0, frameIndex)
                         camDragY = NativeEngine.cameraValue(1, frameIndex)
                         camDragZoom = NativeEngine.cameraValue(2, frameIndex)
                         camDragRot = NativeEngine.cameraValue(3, frameIndex)
+                        camDragPan = NativeEngine.cameraValue(4, frameIndex)
+                        camDragTilt = NativeEngine.cameraValue(5, frameIndex)
                         camDragAngle = atan2(y - 0.5f, x - 0.5f)
                     }
                     Tool.BONE_ROTATE -> {
@@ -1421,6 +1427,15 @@ class CanvasView @JvmOverloads constructor(
                         val a = atan2(y - 0.5f, x - 0.5f)
                         writeCameraChannel(3, camDragRot + (a - camDragAngle))
                     }
+                    Tool.CAMERA_PAN_TILT -> {
+                        // Deeper layers travel further, so dragging right
+                        // turns the camera right and dragging down tilts it
+                        // down; clamped well inside the projection's range.
+                        writeCameraChannel(4,
+                            (camDragPan + (x - start.x) * 1.5f).coerceIn(-1.2f, 1.2f))
+                        writeCameraChannel(5,
+                            (camDragTilt - (y - start.y) * 1.5f).coerceIn(-1.2f, 1.2f))
+                    }
                     Tool.BONE_ROTATE -> {
                         if (boneDragIndex >= 0) {
                             val layer = NativeEngine.activeLayer()
@@ -1556,8 +1571,8 @@ class CanvasView @JvmOverloads constructor(
                     Tool.LINE_WIDTH -> onCommit?.invoke()
                     Tool.STROKE_EXPOSURE -> onCommit?.invoke()
                     Tool.BONE_MOVE -> onCommit?.invoke()
-                    Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE ->
-                        onCommit?.invoke()
+                    Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE,
+                    Tool.CAMERA_PAN_TILT -> onCommit?.invoke()
                     Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
                     Tool.LAYER_SHEAR, Tool.LAYER_ORIGIN, Tool.LAYER_Z -> onCommit?.invoke()
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> {

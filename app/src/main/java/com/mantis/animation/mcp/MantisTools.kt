@@ -843,6 +843,8 @@ class MantisTools(private val context: Context) {
                     .put("y", NativeEngine.cameraValue(1, frame))
                     .put("zoom", NativeEngine.cameraValue(2, frame))
                     .put("rotation", NativeEngine.cameraValue(3, frame))
+                    .put("pan", NativeEngine.cameraValue(4, frame))
+                    .put("tilt", NativeEngine.cameraValue(5, frame))
                     .put("keys", NativeEngine.cameraKeyString())
             }
         },
@@ -852,11 +854,14 @@ class MantisTools(private val context: Context) {
                 "x" to prop("number", "Pan x"),
                 "y" to prop("number", "Pan y"),
                 "zoom" to prop("number", "Zoom"),
-                "rotation" to prop("number", "Rotation in radians")
+                "rotation" to prop("number", "Rotation in radians"),
+                "pan" to prop("number", "Pan angle in radians (depth parallax)"),
+                "tilt" to prop("number", "Tilt angle in radians (depth parallax)")
             ))) { args ->
             onUi {
                 val frame = args.optInt("frame", NativeEngine.currentFrame())
-                val channels = listOf("x" to 0, "y" to 1, "zoom" to 2, "rotation" to 3)
+                val channels = listOf("x" to 0, "y" to 1, "zoom" to 2, "rotation" to 3,
+                    "pan" to 4, "tilt" to 5)
                 NativeEngine.pushUndo()
                 var count = 0
                 for ((name, ch) in channels) {

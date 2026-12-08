@@ -222,11 +222,14 @@ struct Action {
 };
 
 // The document camera. Values are paper-space: x/y shift the framing centre,
-// zoom magnifies, rot rolls. Like layers, each channel has a rest value and
-// sparse keys, so camera moves are ordinary keyframe animation.
+// zoom magnifies, rot rolls, and pan/tilt (Moho's camera_pan_tilt) rotate the
+// camera so layers at different depths shift by different amounts. Like
+// layers, each channel has a rest value and sparse keys, so camera moves are
+// ordinary keyframe animation.
 struct Camera {
-    float base[4] = {0.0f, 0.0f, 1.0f, 0.0f}; // x, y, zoom, rotation
-    std::vector<Key> keys[4];
+    float base[6] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    // x, y, zoom, rotation, pan, tilt
+    std::vector<Key> keys[6];
 };
 
 // A named fill/stroke preset shared by shapes.
@@ -1307,16 +1310,31 @@ float layerDepthZ(int id, int frame) {
     return z;
 }
 
+float cameraValue(const Camera& cam, int ch, int frame);
+
 // Perspective projection about the paper centre, the way a camera at Z = 0
-// would see a layer sitting at depth z: scale = 1 / (1 + z).
-Aff perspectiveAff(float z) {
-    float p = 1.0f / (1.0f + z);
-    p = std::max(0.05f, std::min(20.0f, p));
+// would see a layer sitting at depth z. With no pan/tilt this is the plain
+// scale 1 / (1 + z). Pan and tilt rotate the camera: the layer's centre is
+// rotated by (pan, tilt) and projected, and its axes are foreshortened by
+// cos(pan) / cos(tilt), so deeper layers travel further when the camera
+// turns — the parallax Moho's 2.5D camera produces. The projection is
+// linearised about the paper centre, which keeps every layer an affine.
+Aff perspectiveAff(float z, float pan, float tilt) {
+    pan = std::max(-1.4f, std::min(1.4f, pan));
+    tilt = std::max(-1.4f, std::min(1.4f, tilt));
+    float cp = std::cos(pan), sp = std::sin(pan);
+    float ct = std::cos(tilt), st = std::sin(tilt);
+    float denom = std::max(0.05f, std::min(20.0f, 1.0f + z * cp * ct));
+    float p = 1.0f / denom;
     Aff a;
-    a.a = p;
-    a.d = p;
-    a.e = 0.5f * (1.0f - p);
-    a.f = 0.5f * (1.0f - p);
+    a.a = cp * p;
+    a.b = sp * st * p;
+    a.c = 0.0f;
+    a.d = ct * p;
+    float cx = 0.5f + z * sp * p;
+    float cy = 0.5f - z * cp * st * p;
+    a.e = cx - (a.a * 0.5f + a.c * 0.5f);
+    a.f = cy - (a.b * 0.5f + a.d * 0.5f);
     return a;
 }
 
@@ -1334,13 +1352,14 @@ Aff layerWorldAff(int id, int frame) {
         first = false;
         cur = g.layers[cur].parent;
     }
-    return affCompose(perspectiveAff(layerDepthZ(id, frame)), m);
+    return affCompose(perspectiveAff(layerDepthZ(id, frame),
+        cameraValue(g.camera, 4, frame), cameraValue(g.camera, 5, frame)), m);
 }
 
-// Camera channels: x, y, zoom, rotation. A missing key falls back to the
-// rest value, and zoom is clamped so the matrix never degenerates.
+// Camera channels: x, y, zoom, rotation, pan, tilt. A missing key falls
+// back to the rest value, and zoom is clamped so the matrix never degenerates.
 float cameraValue(const Camera& cam, int ch, int frame) {
-    if (ch < 0 || ch > 3) return 0.0f;
+    if (ch < 0 || ch > 5) return 0.0f;
     return evalKeyTrack(cam.keys[ch], cam.base[ch], frame);
 }
 
@@ -2521,8 +2540,9 @@ std::string serialize() {
     }
     // Camera: C<bases>; then Q<channel>,<frame>,<value>,<easing> keys.
     o << "C" << g.camera.base[0] << "," << g.camera.base[1] << ","
-      << g.camera.base[2] << "," << g.camera.base[3] << ";";
-    for (int ch = 0; ch < 4; ++ch) {
+      << g.camera.base[2] << "," << g.camera.base[3] << ","
+      << g.camera.base[4] << "," << g.camera.base[5] << ";";
+    for (int ch = 0; ch < 6; ++ch) {
         for (const Key& k : g.camera.keys[ch])
             o << "Q" << ch << "," << k.frame << "," << k.value << "," << k.interp << ";";
     }
@@ -2806,14 +2826,14 @@ void load(const std::string& data) {
     }
     if (index < t.size() && !t[index].empty() && t[index][0] == 'C') {
         std::vector<std::string> cp = split(t[index].substr(1), ',');
-        for (int ch = 0; ch < 4 && ch < static_cast<int>(cp.size()); ++ch)
+        for (int ch = 0; ch < 6 && ch < static_cast<int>(cp.size()); ++ch)
             next.camera.base[ch] = static_cast<float>(std::atof(cp[ch].c_str()));
         ++index;
         while (index < t.size() && !t[index].empty() && t[index][0] == 'Q') {
             std::vector<std::string> kp = split(t[index].substr(1), ',');
             if (kp.size() >= 4) {
                 int ch = std::atoi(kp[0].c_str());
-                if (ch >= 0 && ch < 4) {
+                if (ch >= 0 && ch < 6) {
                     Key k;
                     k.frame = std::atoi(kp[1].c_str());
                     k.value = static_cast<float>(std::atof(kp[2].c_str()));
@@ -2823,7 +2843,7 @@ void load(const std::string& data) {
             }
             ++index;
         }
-        for (int ch = 0; ch < 4; ++ch) {
+        for (int ch = 0; ch < 6; ++ch) {
             std::sort(next.camera.keys[ch].begin(), next.camera.keys[ch].end(),
                 [](const Key& a, const Key& b) { return a.frame < b.frame; });
         }
@@ -3146,7 +3166,7 @@ void forEachKeyList(Fn fn) {
         for (PointTrack& tr : l.pointTracks)
             for (int ch = 0; ch < 3; ++ch) fn(tr.keys[ch]);
     }
-    for (int ch = 0; ch < 4; ++ch) fn(g.camera.keys[ch]);
+    for (int ch = 0; ch < 6; ++ch) fn(g.camera.keys[ch]);
 }
 
 // Inserting or removing time has to move the keys after it, or the animation
@@ -3541,14 +3561,14 @@ Java_com_mantis_animation_nativebridge_NativeEngine_cameraValue(
 JNIEXPORT jboolean JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_cameraChannelHasKeys(
         JNIEnv*, jclass, jint ch) {
-    if (ch < 0 || ch > 3) return JNI_FALSE;
+    if (ch < 0 || ch > 5) return JNI_FALSE;
     return g.camera.keys[ch].empty() ? JNI_FALSE : JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setCameraKey(
         JNIEnv*, jclass, jint ch, jint frame, jfloat value) {
-    if (ch < 0 || ch > 3) return;
+    if (ch < 0 || ch > 5) return;
     std::vector<Key>& keys = g.camera.keys[ch];
     for (Key& k : keys) {
         if (k.frame == frame) { k.value = value; return; }
@@ -3564,13 +3584,13 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setCameraKey(
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setCameraBaseValue(
         JNIEnv*, jclass, jint ch, jfloat value) {
-    if (ch >= 0 && ch < 4) g.camera.base[ch] = value;
+    if (ch >= 0 && ch < 6) g.camera.base[ch] = value;
 }
 
 JNIEXPORT jfloat JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_cameraBaseValue(
         JNIEnv*, jclass, jint ch) {
-    return (ch >= 0 && ch < 4) ? g.camera.base[ch] : 0.0f;
+    return (ch >= 0 && ch < 6) ? g.camera.base[ch] : 0.0f;
 }
 
 // "channel,frame,easing" for every camera key.
@@ -3578,7 +3598,7 @@ JNIEXPORT jstring JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_cameraKeyString(JNIEnv* env, jclass) {
     std::ostringstream o;
     bool first = true;
-    for (int ch = 0; ch < 4; ++ch) {
+    for (int ch = 0; ch < 6; ++ch) {
         for (const Key& k : g.camera.keys[ch]) {
             if (!first) o << ";";
             first = false;
@@ -3591,7 +3611,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_cameraKeyString(JNIEnv* env,
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_removeCameraChannelKey(
         JNIEnv*, jclass, jint ch, jint frame) {
-    if (ch < 0 || ch > 3) return;
+    if (ch < 0 || ch > 5) return;
     std::vector<Key>& keys = g.camera.keys[ch];
     keys.erase(std::remove_if(keys.begin(), keys.end(),
         [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -3600,7 +3620,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeCameraChannelKey(
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_removeCameraKeysAt(
         JNIEnv*, jclass, jint frame) {
-    for (int ch = 0; ch < 4; ++ch) {
+    for (int ch = 0; ch < 6; ++ch) {
         std::vector<Key>& keys = g.camera.keys[ch];
         keys.erase(std::remove_if(keys.begin(), keys.end(),
             [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -3609,13 +3629,13 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeCameraKeysAt(
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_clearCameraKeys(JNIEnv*, jclass) {
-    for (int ch = 0; ch < 4; ++ch) g.camera.keys[ch].clear();
+    for (int ch = 0; ch < 6; ++ch) g.camera.keys[ch].clear();
 }
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setCameraKeyInterp(
         JNIEnv*, jclass, jint ch, jint frame, jint interp) {
-    if (ch < 0 || ch > 3) return;
+    if (ch < 0 || ch > 5) return;
     for (Key& k : g.camera.keys[ch]) {
         if (k.frame == frame) {
             k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
