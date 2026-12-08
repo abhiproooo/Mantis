@@ -439,6 +439,25 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", bone)
             }
         },
+        Tool("bone.solveIK", "Solve a bone chain towards its target bone and key it.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "End bone index (must have a target)"),
+                "chain" to prop("integer", "Bones in the chain, default 2"),
+                "frame" to prop("integer", "Frame, default the playhead")
+            ), listOf("layer", "bone"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
+                val frame = args.optInt("frame", NativeEngine.currentFrame())
+                NativeEngine.pushUndo()
+                val keyed = NativeEngine.solveIK(id, bone,
+                    args.optInt("chain", 2).coerceIn(1, 8), frame)
+                JSONObject().put("layer", id).put("bone", bone)
+                    .put("frame", frame).put("keyed", keyed)
+            }
+        },
         Tool("bone.delete", "Delete a bone; its children inherit its parent.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),

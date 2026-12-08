@@ -648,6 +648,9 @@ class EditorActivity : Activity() {
                 if (NativeEngine.selectedBone() >= 0) {
                     add("Influence\u2026") { boneStrengthDialog() }
                     add("Smart bone action\u2026") { boneSmartActionDialog() }
+                    val target = NativeEngine.boneInfo(layer, bone).split("|")
+                        .getOrNull(4)?.toIntOrNull() ?: -1
+                    if (target >= 0) add("Solve IK\u2026") { ikChainDialog(layer, bone) }
                     add("Delete bone") { deleteSelectedBone() }
                     add("Clear bone keys at frame") { clearSelectedBoneKeys() }
                 }
@@ -2858,6 +2861,19 @@ class EditorActivity : Activity() {
             NativeEngine.setBoneStrength(layer, bone, it / 100f)
             canvas.invalidate()
         }
+    }
+
+    /** Picks how many bones the IK chain may use, then bakes the solution. */
+    private fun ikChainDialog(layer: Int, bone: Int) {
+        val labels = (1..6).map { "$it bone(s)" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("IK chain length")
+            .setItems(labels) { _, which ->
+                NativeEngine.pushUndo()
+                val keyed = NativeEngine.solveIK(layer, bone, which + 1, canvas.frameIndex)
+                canvas.invalidate(); renderTimeline()
+                toast(if (keyed > 0) "IK solved: $keyed bone(s) keyed"
+                    else "IK could not improve this pose")
+            }.show()
     }
 
     private fun boneSmartActionDialog() {

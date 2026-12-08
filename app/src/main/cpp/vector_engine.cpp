@@ -4720,6 +4720,100 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneTarget(
     g.layers[id].bones[bone].targetBone = target;
 }
 
+// Inverse kinematics: CCD over a chain of bones ending at [endBone], pulling
+// its tip towards the target bone's head, then baking the solved angles as keys
+// at [frame]. Baking keeps playback free of solver state.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
+        JNIEnv*, jclass, jint id, jint endBone, jint chainLength, jint frame) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
+    std::vector<Bone>& bones = g.layers[id].bones;
+    if (endBone < 0 || endBone >= static_cast<int>(bones.size())) return 0;
+    int targetBone = bones[endBone].targetBone;
+    if (targetBone < 0 || targetBone >= static_cast<int>(bones.size()) ||
+        targetBone == endBone) return 0;
+
+    // Chain: the end bone and its ancestors, nearest first.
+    std::vector<int> chain;
+    int cur = endBone;
+    int guard = 0;
+    int want = std::max(1, std::min(8, static_cast<int>(chainLength)));
+    while (cur >= 0 && cur < static_cast<int>(bones.size()) &&
+           static_cast<int>(chain.size()) < want && guard++ <= static_cast<int>(bones.size())) {
+        chain.push_back(cur);
+        cur = bones[cur].parent;
+    }
+    if (chain.empty()) return 0;
+    const float pi = 3.14159265f;
+
+    // Freeze every channel of a working copy at the current frame so the solver
+    // sees exactly the pose on screen.
+    std::vector<Bone> work = bones;
+    for (int i = 0; i < static_cast<int>(work.size()); ++i) {
+        for (int ch = 0; ch < 4; ++ch) {
+            float v = boneValue(bones[i], ch, frame);
+            work[i].keys[ch].clear();
+            Key k;
+            k.frame = 0;
+            k.value = v;
+            k.interp = INTERP_LINEAR;
+            work[i].keys[ch].push_back(k);
+        }
+        work[i].baseAngle = boneValue(bones[i], 0, frame);
+        work[i].baseX = boneValue(bones[i], 1, frame);
+        work[i].baseY = boneValue(bones[i], 2, frame);
+        work[i].baseScale = boneValue(bones[i], 3, frame);
+    }
+
+    Aff targetM = bonePoseWorld(bones, targetBone, frame);
+    V2 target{targetM.e, targetM.f};
+
+    for (int iter = 0; iter < 16; ++iter) {
+        Aff endM = bonePoseWorld(work, endBone, 0);
+        V2 effector = endM.apply(V2{work[endBone].length, 0.0f});
+        if (std::hypot(effector.x - target.x, effector.y - target.y) < 0.001f) break;
+        for (int bi : chain) {
+            if (work[bi].locked) continue;
+            Aff jm = bonePoseWorld(work, bi, 0);
+            V2 joint{jm.e, jm.f};
+            Aff em = bonePoseWorld(work, endBone, 0);
+            V2 eff = em.apply(V2{work[endBone].length, 0.0f});
+            float a1 = std::atan2(eff.y - joint.y, eff.x - joint.x);
+            float a2 = std::atan2(target.y - joint.y, target.x - joint.x);
+            float delta = a2 - a1;
+            while (delta > pi) delta -= 2.0f * pi;
+            while (delta < -pi) delta += 2.0f * pi;
+            float value = work[bi].keys[0][0].value + delta;
+            value = std::max(work[bi].minAngle, std::min(work[bi].maxAngle, value));
+            work[bi].keys[0][0].value = value;
+            work[bi].baseAngle = value;
+        }
+    }
+
+    int keyed = 0;
+    for (int bi : chain) {
+        if (bones[bi].locked) continue;
+        float value = work[bi].keys[0][0].value;
+        if (std::abs(value - boneValue(bones[bi], 0, frame)) < 1e-5f) continue;
+        std::vector<Key>& keys = bones[bi].keys[0];
+        bool found = false;
+        for (Key& k : keys) {
+            if (k.frame == frame) { k.value = value; found = true; break; }
+        }
+        if (!found) {
+            Key k;
+            k.frame = frame;
+            k.value = value;
+            keys.push_back(k);
+            std::sort(keys.begin(), keys.end(),
+                [](const Key& a, const Key& b) { return a.frame < b.frame; });
+        }
+        ++keyed;
+    }
+    return keyed;
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setBoneSet(
         JNIEnv*, jclass, jint id, jint bone, jint set) {
