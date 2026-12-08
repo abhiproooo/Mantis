@@ -3020,6 +3020,7 @@ class EditorActivity : Activity() {
         val frameByFrame = (info.getOrNull(18) ?: "0") == "1"
         val isParticle = (info.getOrNull(19) ?: "0") == "1"
         val outlineWidth = info.getOrNull(21)?.toFloatOrNull() ?: 0f
+        val depthSort = (info.getOrNull(23) ?: "0") == "1"
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -3041,6 +3042,7 @@ class EditorActivity : Activity() {
             if (isParticle) "Particles… (emitting)" else "Particles… (off)",
             if (outlineWidth > 0f) "Outline… (${(outlineWidth * 1000).toInt()}/1000)"
             else "Outline… (off)",
+            if (depthSort) "Sort children by depth: on" else "Sort children by depth: off",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -3069,7 +3071,12 @@ class EditorActivity : Activity() {
                 }
                 13 -> showParticleDialog(index)
                 14 -> showOutlineDialog(index)
-                15 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                15 -> {
+                    NativeEngine.pushUndo()
+                    NativeEngine.setLayerDepthSort(index, !depthSort,
+                        (info.getOrNull(24) ?: "0") == "1")
+                }
+                16 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()

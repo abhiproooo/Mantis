@@ -209,6 +209,11 @@ struct Layer {
     // 4 overlay, 5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge,
     // 10 color burn, 11 hard light, 12 soft light.
     int blend = 0;
+    // Depth/distance sorting of this layer's children (Moho group settings):
+    // siblings are drawn far-to-near by their total Z instead of by stack
+    // order, permuted only within the slots the siblings already occupy.
+    bool depthSort = false;
+    bool distanceSort = false;
     // Layer outline effect (Moho layer_outline): a solid silhouette of the
     // layer expanded by this many paper units, drawn beneath the art.
     float outlineWidth = 0.0f;
@@ -2358,7 +2363,29 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
     std::map<int, std::vector<uint8_t>> masks;
     std::vector<uint32_t> layerBuf;
     std::vector<uint32_t> outlineBuf;
-    for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
+    // Draw order. Depth/distance sorting permutes each sorting parent's
+    // direct children among the slots they already occupy (far first), so
+    // unrelated layers keep their stacking exactly.
+    std::vector<int> drawOrder(g.layers.size());
+    for (size_t i = 0; i < drawOrder.size(); ++i) drawOrder[i] = static_cast<int>(i);
+    for (size_t pi = 0; pi < g.layers.size(); ++pi) {
+        if (!g.layers[pi].depthSort && !g.layers[pi].distanceSort) continue;
+        std::vector<size_t> slots;
+        std::vector<int> children;
+        for (size_t oi = 0; oi < drawOrder.size(); ++oi) {
+            if (g.layers[drawOrder[oi]].parent == static_cast<int>(pi)) {
+                slots.push_back(oi);
+                children.push_back(drawOrder[oi]);
+            }
+        }
+        if (children.size() < 2) continue;
+        std::stable_sort(children.begin(), children.end(), [&](int a, int b) {
+            return layerDepthZ(a, frameIndex) > layerDepthZ(b, frameIndex);
+        });
+        for (size_t i = 0; i < slots.size(); ++i) drawOrder[slots[i]] = children[i];
+    }
+    for (int oi = 0; oi < static_cast<int>(drawOrder.size()); ++oi) {
+        int li = drawOrder[oi];
         const Layer& layer = g.layers[li];
         if (!layerVisibleAt(li, frameIndex)) continue;
         // An invisible mask still shapes the group but is not drawn itself.
@@ -2664,6 +2691,8 @@ std::string serialize() {
         if (l.blend != 0) o << "|F" << l.blend;
         if (l.dofImmune) o << "|D1";
         if (l.frameByFrame) o << "|Y1";
+        if (l.depthSort || l.distanceSort)
+            o << "|S" << (l.depthSort ? 1 : 0) << "," << (l.distanceSort ? 1 : 0);
         if (l.outlineWidth > 0.0f)
             o << "|O" << l.outlineWidth << "," << l.outlineColor;
         if (l.isParticle)
@@ -2868,6 +2897,12 @@ void load(const std::string& data) {
                 }
                 if (kv.size() > 1 && kv[0] == 'Y') {
                     l.frameByFrame = std::atoi(kv.substr(1).c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'S') {
+                    std::vector<std::string> sp = split(kv.substr(1), ',');
+                    if (sp.size() > 0) l.depthSort = std::atoi(sp[0].c_str()) != 0;
+                    if (sp.size() > 1) l.distanceSort = std::atoi(sp[1].c_str()) != 0;
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'O') {
@@ -6817,7 +6852,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << l.pRate << "," << l.pLifetime << "," << l.pSpeed << "," << l.pAngle
       << "," << l.pSpread << "," << l.pGravity << "," << l.pSize << ","
       << l.pColor << "," << l.pSeed
-      << "|" << l.outlineWidth << "|" << l.outlineColor;
+      << "|" << l.outlineWidth << "|" << l.outlineColor
+      << "|" << (l.depthSort ? 1 : 0) << "|" << (l.distanceSort ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6837,6 +6873,15 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerOutline(
     Layer& l = g.layers[id];
     l.outlineWidth = std::max(0.0f, std::min(0.25f, width));
     l.outlineColor = color;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerDepthSort(
+        JNIEnv*, jclass, jint id, jboolean depth, jboolean distance) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].depthSort = depth == JNI_TRUE;
+    g.layers[id].distanceSort = distance == JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL

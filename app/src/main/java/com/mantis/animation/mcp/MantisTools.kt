@@ -94,6 +94,8 @@ class MantisTools(private val context: Context) {
             .put("particleSettings", info.getOrNull(20) ?: "")
             .put("outlineWidth", info.getOrNull(21)?.toFloatOrNull() ?: 0f)
             .put("outlineColor", info.getOrNull(22)?.toIntOrNull() ?: 0)
+            .put("depthSort", (info.getOrNull(23) ?: "0") == "1")
+            .put("distanceSort", (info.getOrNull(24) ?: "0") == "1")
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -209,6 +211,10 @@ class MantisTools(private val context: Context) {
                 "shadowY" to prop("number", "Shadow y offset in paper units"),
                 "shadowOpacity" to prop("number", "Shadow opacity 0..1"),
                 "dofImmune" to prop("boolean", "Stay sharp when depth of field is on"),
+                "depthSort" to prop("boolean",
+                    "Sort this layer's children far-to-near by Z"),
+                "distanceSort" to prop("boolean",
+                    "Sort this layer's children by camera distance"),
                 "outlineWidth" to prop("number",
                     "Outline silhouette width in paper units, 0 off"),
                 "outlineColor" to prop("integer", "Outline ARGB colour"),
@@ -235,6 +241,12 @@ class MantisTools(private val context: Context) {
                 if (args.has("blend")) NativeEngine.setLayerBlend(id, args.getInt("blend"))
                 if (args.has("dofImmune"))
                     NativeEngine.setLayerDofImmune(id, args.getBoolean("dofImmune"))
+                if (args.has("depthSort") || args.has("distanceSort")) {
+                    val info = NativeEngine.layerInfo(id).split("|")
+                    NativeEngine.setLayerDepthSort(id,
+                        args.optBoolean("depthSort", (info.getOrNull(23) ?: "0") == "1"),
+                        args.optBoolean("distanceSort", (info.getOrNull(24) ?: "0") == "1"))
+                }
                 if (args.has("outlineWidth") || args.has("outlineColor")) {
                     val info = NativeEngine.layerInfo(id).split("|")
                     NativeEngine.setLayerOutline(id,

@@ -290,6 +290,8 @@ object NativeEngine {
     external fun setLayerBlend(id: Int, mode: Int)
     /** DOF immunity: this layer stays sharp when depth of field is on. */
     external fun setLayerOutline(id: Int, width: Float, color: Int)
+    /** Sort this layer's children far-to-near by depth. */
+    external fun setLayerDepthSort(id: Int, depth: Boolean, distance: Boolean)
     external fun setLayerDofImmune(id: Int, value: Boolean)
     /** New frames start blank on a frame-by-frame layer. */
     external fun setLayerFrameByFrame(id: Int, value: Boolean)
