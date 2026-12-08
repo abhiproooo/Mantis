@@ -224,6 +224,12 @@ struct Layer {
     // layer expanded by this many paper units, drawn beneath the art.
     float outlineWidth = 0.0f;
     int outlineColor = 0xFF000000;
+    // Layer shading (Moho layer_shading): an inner shadow along [angle],
+    // inset by [offset], softened by [blur]. Offset 0 disables it.
+    float shadingAngle = 5.497787f;
+    float shadingOffset = 0.0f;
+    float shadingBlur = 0.066667f;
+    int shadingColor = 0xFF000000;
     // Drop shadow in paper units; opacity 0 turns it off.
     float shadowX = 0.0f;
     float shadowY = 0.0f;
@@ -2315,6 +2321,28 @@ void paintOutlineSilhouette(const std::vector<uint32_t>& src,
     }
 }
 
+// Inner shading band: pixels of the shape whose neighbour toward the light
+// direction (sampled [offset] px along [angle]) lies outside the shape.
+// The band is filled with [color] into [dst] (fresh buffer), ready to blur.
+void paintShadingBand(const std::vector<uint32_t>& src,
+                      std::vector<uint32_t>& dst, int w, int h,
+                      float angle, int offsetPx, uint32_t color) {
+    size_t n = static_cast<size_t>(w) * h;
+    dst.assign(n, 0u);
+    int dx = static_cast<int>(std::lround(std::cos(angle) * offsetPx));
+    int dy = static_cast<int>(std::lround(std::sin(angle) * offsetPx));
+    for (int y = 0; y < h; ++y) {
+        int sy = std::min(h - 1, std::max(0, y + dy));
+        for (int x = 0; x < w; ++x) {
+            size_t i = static_cast<size_t>(y) * w + x;
+            if ((src[i] >> 24) == 0) continue;
+            int sx = std::min(w - 1, std::max(0, x + dx));
+            uint32_t there = src[static_cast<size_t>(sy) * w + sx];
+            if ((there >> 24) == 0) dst[i] = color;
+        }
+    }
+}
+
 // Draws one layer's own artwork into a buffer.
 void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
                    const Aff& xf, float op, int li, int frameIndex,
@@ -2370,6 +2398,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
     std::map<int, std::vector<uint8_t>> masks;
     std::vector<uint32_t> layerBuf;
     std::vector<uint32_t> outlineBuf;
+    std::vector<uint32_t> shadeBuf;
     // Draw order. Depth/distance sorting permutes each sorting parent's
     // direct children among the slots they already occupy (far first), so
     // unrelated layers keep their stacking exactly.
@@ -2438,7 +2467,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                     drawParticles(target, w, h, layer, m, lxf, fi, opacity);
             };
             if (!mask && effBlur <= 1e-4f && blendMode == 0 &&
-                layer.outlineWidth <= 1e-4f) {
+                layer.outlineWidth <= 1e-4f && layer.shadingOffset <= 1e-4f) {
                 drawArt(px);
                 return;
             }
@@ -2448,6 +2477,26 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                 int radius = static_cast<int>(std::lround(
                     effBlur * static_cast<float>(w)));
                 boxBlurArgb(layerBuf, w, h, std::max(1, std::min(80, radius)));
+            }
+            // Inner shading darkens the band along the light angle, over
+            // the art but clipped to it (main pose only).
+            if (layer.shadingOffset > 1e-4f && colour == 0 && tint == 0 &&
+                fi == frameIndex) {
+                int offsetPx = static_cast<int>(std::lround(
+                    layer.shadingOffset * static_cast<float>(w)));
+                offsetPx = std::max(1, std::min(128, offsetPx));
+                paintShadingBand(layerBuf, shadeBuf, w, h, layer.shadingAngle,
+                    offsetPx, static_cast<uint32_t>(layer.shadingColor));
+                if (layer.shadingBlur > 1e-4f) {
+                    int sr = static_cast<int>(std::lround(
+                        layer.shadingBlur * static_cast<float>(w)));
+                    boxBlurArgb(shadeBuf, w, h, std::max(1, std::min(80, sr)));
+                }
+                for (size_t k = 0; k < shadeBuf.size(); ++k) {
+                    if (shadeBuf[k] == 0 || layerBuf[k] == 0) continue;
+                    if (mask && !(*mask)[k]) continue;
+                    blend(&layerBuf[k], shadeBuf[k]);
+                }
             }
             // Outline silhouette goes beneath the art (main pose only, so
             // smear ghosts and shadows do not multiply the cost).
@@ -2700,6 +2749,9 @@ std::string serialize() {
         if (l.frameByFrame) o << "|Y1";
         if (l.depthSort || l.distanceSort)
             o << "|S" << (l.depthSort ? 1 : 0) << "," << (l.distanceSort ? 1 : 0);
+        if (l.shadingOffset > 0.0f)
+            o << "|T" << l.shadingAngle << "," << l.shadingOffset << ","
+              << l.shadingBlur << "," << l.shadingColor;
         if (l.outlineWidth > 0.0f)
             o << "|O" << l.outlineWidth << "," << l.outlineColor;
         if (l.isParticle)
@@ -2911,6 +2963,14 @@ void load(const std::string& data) {
                     std::vector<std::string> sp = split(kv.substr(1), ',');
                     if (sp.size() > 0) l.depthSort = std::atoi(sp[0].c_str()) != 0;
                     if (sp.size() > 1) l.distanceSort = std::atoi(sp[1].c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'T') {
+                    std::vector<std::string> tp = split(kv.substr(1), ',');
+                    if (tp.size() > 0) l.shadingAngle = static_cast<float>(std::atof(tp[0].c_str()));
+                    if (tp.size() > 1) l.shadingOffset = static_cast<float>(std::atof(tp[1].c_str()));
+                    if (tp.size() > 2) l.shadingBlur = static_cast<float>(std::atof(tp[2].c_str()));
+                    if (tp.size() > 3) l.shadingColor = std::atoi(tp[3].c_str());
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'O') {
@@ -6909,7 +6969,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "," << l.pSpread << "," << l.pGravity << "," << l.pSize << ","
       << l.pColor << "," << l.pSeed
       << "|" << l.outlineWidth << "|" << l.outlineColor
-      << "|" << (l.depthSort ? 1 : 0) << "|" << (l.distanceSort ? 1 : 0);
+      << "|" << (l.depthSort ? 1 : 0) << "|" << (l.distanceSort ? 1 : 0)
+      << "|" << l.shadingAngle << "," << l.shadingOffset << ","
+      << l.shadingBlur << "," << l.shadingColor;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6938,6 +7000,19 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerDepthSort(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].depthSort = depth == JNI_TRUE;
     g.layers[id].distanceSort = distance == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerShading(
+        JNIEnv*, jclass, jint id, jfloat angle, jfloat offset, jfloat blur,
+        jint color) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Layer& l = g.layers[id];
+    l.shadingAngle = angle;
+    l.shadingOffset = std::max(0.0f, std::min(0.5f, offset));
+    l.shadingBlur = std::max(0.0f, std::min(0.5f, blur));
+    l.shadingColor = color;
 }
 
 JNIEXPORT void JNICALL

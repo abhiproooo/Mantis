@@ -96,6 +96,7 @@ class MantisTools(private val context: Context) {
             .put("outlineColor", info.getOrNull(22)?.toIntOrNull() ?: 0)
             .put("depthSort", (info.getOrNull(23) ?: "0") == "1")
             .put("distanceSort", (info.getOrNull(24) ?: "0") == "1")
+            .put("shading", info.getOrNull(25) ?: "")
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -215,6 +216,11 @@ class MantisTools(private val context: Context) {
                     "Sort this layer's children far-to-near by Z"),
                 "distanceSort" to prop("boolean",
                     "Sort this layer's children by camera distance"),
+                "shadingAngle" to prop("number", "Inner shading angle in radians"),
+                "shadingOffset" to prop("number",
+                    "Inner shading inset in paper units, 0 off"),
+                "shadingBlur" to prop("number", "Inner shading blur in paper units"),
+                "shadingColor" to prop("integer", "Inner shading ARGB colour"),
                 "outlineWidth" to prop("number",
                     "Outline silhouette width in paper units, 0 off"),
                 "outlineColor" to prop("integer", "Outline ARGB colour"),
@@ -246,6 +252,22 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setLayerDepthSort(id,
                         args.optBoolean("depthSort", (info.getOrNull(23) ?: "0") == "1"),
                         args.optBoolean("distanceSort", (info.getOrNull(24) ?: "0") == "1"))
+                }
+                if (args.has("shadingAngle") || args.has("shadingOffset") ||
+                    args.has("shadingBlur") || args.has("shadingColor")) {
+                    val cur = (NativeEngine.layerInfo(id).split("|").getOrNull(25)
+                        ?: "5.497787,0,0.066667,0").split(",")
+                        .mapNotNull { it.toFloatOrNull() }
+                    fun curAt(i: Int, fallback: Float): Float =
+                        cur.getOrNull(i) ?: fallback
+                    NativeEngine.setLayerShading(id,
+                        args.optDouble("shadingAngle",
+                            curAt(0, 5.497787f).toDouble()).toFloat(),
+                        args.optDouble("shadingOffset",
+                            curAt(1, 0f).toDouble()).toFloat(),
+                        args.optDouble("shadingBlur",
+                            curAt(2, 0.066667f).toDouble()).toFloat(),
+                        args.optInt("shadingColor", curAt(3, 0f).toInt()))
                 }
                 if (args.has("outlineWidth") || args.has("outlineColor")) {
                     val info = NativeEngine.layerInfo(id).split("|")

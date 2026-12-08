@@ -3021,6 +3021,7 @@ class EditorActivity : Activity() {
         val isParticle = (info.getOrNull(19) ?: "0") == "1"
         val outlineWidth = info.getOrNull(21)?.toFloatOrNull() ?: 0f
         val depthSort = (info.getOrNull(23) ?: "0") == "1"
+        val shading = (info.getOrNull(25) ?: "5.497787,0,0.066667,0").split(",")
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -3043,6 +3044,8 @@ class EditorActivity : Activity() {
             if (outlineWidth > 0f) "Outline… (${(outlineWidth * 1000).toInt()}/1000)"
             else "Outline… (off)",
             if (depthSort) "Sort children by depth: on" else "Sort children by depth: off",
+            if ((shading.getOrNull(1)?.toFloatOrNull() ?: 0f) > 0f)
+                "Shading… (on)" else "Shading… (off)",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -3076,7 +3079,8 @@ class EditorActivity : Activity() {
                     NativeEngine.setLayerDepthSort(index, !depthSort,
                         (info.getOrNull(24) ?: "0") == "1")
                 }
-                16 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                16 -> showShadingDialog(index)
+                17 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
@@ -3193,6 +3197,58 @@ class EditorActivity : Activity() {
                     else -> {
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerOutline(index, 0f, color)
+                        canvas.invalidate(); renderLayers()
+                    }
+                }
+            }
+            .show()
+    }
+
+    /** Layer shading (inner shadow): angle, offset, blur and colour. */
+    private fun showShadingDialog(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val vals = (info.getOrNull(25) ?: "5.497787,0,0.066667,0")
+            .split(",").mapNotNull { it.toFloatOrNull() }
+        fun at(i: Int, fallback: Float): Float = vals.getOrNull(i) ?: fallback
+        val color = at(3, 0f).toInt()
+        AlertDialog.Builder(this).setTitle("Layer shading")
+            .setItems(arrayOf("Angle…", "Offset…", "Blur…", "Colour…", "Off")) { _, which ->
+                when (which) {
+                    0 -> seekDialog("Shading angle", 0, 360,
+                        ((Math.toDegrees(at(0, 5.497787f).toDouble()) + 360) % 360)
+                            .toInt()) {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerShading(index,
+                            Math.toRadians(it.toDouble()).toFloat(),
+                            at(1, 0.033f), at(2, 0.0667f), color)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    1 -> seekDialog("Shading offset", 0, 50,
+                        (at(1, 0.033f) * 1000).toInt().coerceIn(0, 50)) {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerShading(index, at(0, 5.497787f),
+                            it / 1000f, at(2, 0.0667f), color)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    2 -> seekDialog("Shading blur", 0, 100,
+                        (at(2, 0.0667f) * 1000).toInt().coerceIn(0, 100)) {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerShading(index, at(0, 5.497787f),
+                            if (at(1, 0f) > 0f) at(1, 0.033f) else 0.033f,
+                            it / 1000f, color)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    3 -> colorDialog("Shading colour") { picked ->
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerShading(index, at(0, 5.497787f),
+                            if (at(1, 0f) > 0f) at(1, 0.033f) else 0.033f,
+                            at(2, 0.0667f), picked)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    else -> {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerShading(index, at(0, 5.497787f),
+                            0f, at(2, 0.0667f), color)
                         canvas.invalidate(); renderLayers()
                     }
                 }

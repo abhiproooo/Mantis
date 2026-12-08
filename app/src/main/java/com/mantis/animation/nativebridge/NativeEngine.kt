@@ -292,6 +292,9 @@ object NativeEngine {
     external fun setLayerOutline(id: Int, width: Float, color: Int)
     /** Sort this layer's children far-to-near by depth. */
     external fun setLayerDepthSort(id: Int, depth: Boolean, distance: Boolean)
+    external fun setLayerShading(
+        id: Int, angle: Float, offset: Float, blur: Float, color: Int
+    )
     external fun setLayerDofImmune(id: Int, value: Boolean)
     /** New frames start blank on a frame-by-frame layer. */
     external fun setLayerFrameByFrame(id: Int, value: Boolean)
