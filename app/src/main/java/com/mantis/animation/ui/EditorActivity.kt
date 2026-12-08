@@ -3019,6 +3019,7 @@ class EditorActivity : Activity() {
         val dofImmune = (info.getOrNull(17) ?: "0") == "1"
         val frameByFrame = (info.getOrNull(18) ?: "0") == "1"
         val isParticle = (info.getOrNull(19) ?: "0") == "1"
+        val outlineWidth = info.getOrNull(21)?.toFloatOrNull() ?: 0f
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -3038,6 +3039,8 @@ class EditorActivity : Activity() {
             if (dofImmune) "Depth-of-field immune: on" else "Depth-of-field immune: off",
             if (frameByFrame) "Frame by frame: on" else "Frame by frame: off",
             if (isParticle) "Particles… (emitting)" else "Particles… (off)",
+            if (outlineWidth > 0f) "Outline… (${(outlineWidth * 1000).toInt()}/1000)"
+            else "Outline… (off)",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -3065,7 +3068,8 @@ class EditorActivity : Activity() {
                     NativeEngine.setLayerFrameByFrame(index, !frameByFrame)
                 }
                 13 -> showParticleDialog(index)
-                14 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                14 -> showOutlineDialog(index)
+                15 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
@@ -3156,6 +3160,36 @@ class EditorActivity : Activity() {
                 canvas.invalidate()
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Layer outline effect: width and colour of the silhouette stroke. */
+    private fun showOutlineDialog(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val width = info.getOrNull(21)?.toFloatOrNull() ?: 0f
+        val color = info.getOrNull(22)?.toIntOrNull() ?: Color.BLACK
+        AlertDialog.Builder(this).setTitle("Layer outline")
+            .setItems(arrayOf("Width…", "Colour…", "Off")) { _, which ->
+                when (which) {
+                    0 -> seekDialog("Outline width", 0, 50,
+                        (width * 1000).toInt().coerceIn(0, 50)) {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerOutline(index, it / 1000f, color)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    1 -> colorDialog("Outline colour") { picked ->
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerOutline(index,
+                            if (width > 0f) width else 0.004f, picked)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    else -> {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerOutline(index, 0f, color)
+                        canvas.invalidate(); renderLayers()
+                    }
+                }
+            }
             .show()
     }
 

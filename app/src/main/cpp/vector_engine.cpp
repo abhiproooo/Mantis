@@ -209,6 +209,10 @@ struct Layer {
     // 4 overlay, 5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge,
     // 10 color burn, 11 hard light, 12 soft light.
     int blend = 0;
+    // Layer outline effect (Moho layer_outline): a solid silhouette of the
+    // layer expanded by this many paper units, drawn beneath the art.
+    float outlineWidth = 0.0f;
+    int outlineColor = 0xFF000000;
     // Drop shadow in paper units; opacity 0 turns it off.
     float shadowX = 0.0f;
     float shadowY = 0.0f;
@@ -2258,6 +2262,39 @@ void drawParticles(uint32_t* px, int w, int h, const Layer& layer, const ViewMap
     }
 }
 
+// Solid silhouette of a layer buffer dilated by r pixels (square window),
+// filled with [color]. An integral image of the alpha mask makes the
+// dilation O(n) regardless of radius.
+void paintOutlineSilhouette(const std::vector<uint32_t>& src,
+                            std::vector<uint32_t>& dst, int w, int h, int r,
+                            uint32_t color) {
+    size_t n = static_cast<size_t>(w) * h;
+    dst.assign(n, 0u);
+    std::vector<int> integral(static_cast<size_t>(w + 1) * (h + 1), 0);
+    int stride = w + 1;
+    for (int y = 0; y < h; ++y) {
+        int rowSum = 0;
+        const uint32_t* row = &src[static_cast<size_t>(y) * w];
+        int* cur = &integral[static_cast<size_t>(y + 1) * stride];
+        int* prev = &integral[static_cast<size_t>(y) * stride];
+        for (int x = 0; x < w; ++x) {
+            if ((row[x] >> 24) != 0) ++rowSum;
+            cur[x + 1] = prev[x + 1] + rowSum;
+        }
+    }
+    for (int y = 0; y < h; ++y) {
+        int y0 = std::max(0, y - r), y1 = std::min(h - 1, y + r);
+        for (int x = 0; x < w; ++x) {
+            int x0 = std::max(0, x - r), x1 = std::min(w - 1, x + r);
+            int sum = integral[static_cast<size_t>(y1 + 1) * stride + x1 + 1] -
+                      integral[static_cast<size_t>(y0) * stride + x1 + 1] -
+                      integral[static_cast<size_t>(y1 + 1) * stride + x0] +
+                      integral[static_cast<size_t>(y0) * stride + x0];
+            if (sum > 0) dst[static_cast<size_t>(y) * w + x] = color;
+        }
+    }
+}
+
 // Draws one layer's own artwork into a buffer.
 void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
                    const Aff& xf, float op, int li, int frameIndex,
@@ -2312,6 +2349,7 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
     }
     std::map<int, std::vector<uint8_t>> masks;
     std::vector<uint32_t> layerBuf;
+    std::vector<uint32_t> outlineBuf;
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
         const Layer& layer = g.layers[li];
         if (!layerVisibleAt(li, frameIndex)) continue;
@@ -2357,7 +2395,8 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                 if (layer.isParticle)
                     drawParticles(target, w, h, layer, m, lxf, fi, opacity);
             };
-            if (!mask && effBlur <= 1e-4f && blendMode == 0) {
+            if (!mask && effBlur <= 1e-4f && blendMode == 0 &&
+                layer.outlineWidth <= 1e-4f) {
                 drawArt(px);
                 return;
             }
@@ -2367,6 +2406,21 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                 int radius = static_cast<int>(std::lround(
                     effBlur * static_cast<float>(w)));
                 boxBlurArgb(layerBuf, w, h, std::max(1, std::min(80, radius)));
+            }
+            // Outline silhouette goes beneath the art (main pose only, so
+            // smear ghosts and shadows do not multiply the cost).
+            if (layer.outlineWidth > 1e-4f && colour == 0 && tint == 0 &&
+                fi == frameIndex) {
+                int radius = static_cast<int>(std::lround(
+                    layer.outlineWidth * static_cast<float>(w)));
+                radius = std::max(1, std::min(64, radius));
+                paintOutlineSilhouette(layerBuf, outlineBuf, w, h, radius,
+                    static_cast<uint32_t>(layer.outlineColor));
+                for (size_t k = 0; k < outlineBuf.size(); ++k) {
+                    if (outlineBuf[k] == 0) continue;
+                    if (mask && !(*mask)[k]) continue;
+                    blend(&px[k], outlineBuf[k]);
+                }
             }
             for (size_t k = 0; k < layerBuf.size(); ++k) {
                 if (layerBuf[k] == 0) continue;
@@ -2602,6 +2656,8 @@ std::string serialize() {
         if (l.blend != 0) o << "|F" << l.blend;
         if (l.dofImmune) o << "|D1";
         if (l.frameByFrame) o << "|Y1";
+        if (l.outlineWidth > 0.0f)
+            o << "|O" << l.outlineWidth << "," << l.outlineColor;
         if (l.isParticle)
             o << "|P" << l.pRate << "," << l.pLifetime << "," << l.pSpeed
               << "," << l.pAngle << "," << l.pSpread << "," << l.pGravity
@@ -2803,6 +2859,12 @@ void load(const std::string& data) {
                 }
                 if (kv.size() > 1 && kv[0] == 'Y') {
                     l.frameByFrame = std::atoi(kv.substr(1).c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'O') {
+                    std::vector<std::string> op = split(kv.substr(1), ',');
+                    if (op.size() > 0) l.outlineWidth = static_cast<float>(std::atof(op[0].c_str()));
+                    if (op.size() > 1) l.outlineColor = std::atoi(op[1].c_str());
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'P') {
@@ -6742,7 +6804,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << (l.isParticle ? 1 : 0)
       << "|" << l.pRate << "," << l.pLifetime << "," << l.pSpeed << "," << l.pAngle
       << "," << l.pSpread << "," << l.pGravity << "," << l.pSize << ","
-      << l.pColor << "," << l.pSeed;
+      << l.pColor << "," << l.pSeed
+      << "|" << l.outlineWidth << "|" << l.outlineColor;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6752,6 +6815,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBlend(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].blend = std::max(0, std::min(12, static_cast<int>(mode)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerOutline(
+        JNIEnv*, jclass, jint id, jfloat width, jint color) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Layer& l = g.layers[id];
+    l.outlineWidth = std::max(0.0f, std::min(0.25f, width));
+    l.outlineColor = color;
 }
 
 JNIEXPORT void JNICALL

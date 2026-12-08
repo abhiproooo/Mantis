@@ -92,6 +92,8 @@ class MantisTools(private val context: Context) {
             .put("frameByFrame", (info.getOrNull(18) ?: "0") == "1")
             .put("particles", (info.getOrNull(19) ?: "0") == "1")
             .put("particleSettings", info.getOrNull(20) ?: "")
+            .put("outlineWidth", info.getOrNull(21)?.toFloatOrNull() ?: 0f)
+            .put("outlineColor", info.getOrNull(22)?.toIntOrNull() ?: 0)
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -116,6 +118,20 @@ class MantisTools(private val context: Context) {
             .put("properties", props)
             .put("required", JSONArray(required))
             .put("additionalProperties", false)
+    }
+
+    /** Schema for a viseme sequence: items of {shape, frames}. */
+    private fun visemeSequenceSchema(): JSONObject {
+        val props = JSONObject()
+            .put("shape", prop("string", "Child index or child layer name"))
+            .put("frames", prop("integer", "Frames to hold, default 1"))
+        val items = JSONObject()
+            .put("type", "object")
+            .put("properties", props)
+        return JSONObject()
+            .put("type", "array")
+            .put("description", "Visemes in order, each held for frames")
+            .put("items", items)
     }
 
     private data class Tool(
@@ -193,6 +209,9 @@ class MantisTools(private val context: Context) {
                 "shadowY" to prop("number", "Shadow y offset in paper units"),
                 "shadowOpacity" to prop("number", "Shadow opacity 0..1"),
                 "dofImmune" to prop("boolean", "Stay sharp when depth of field is on"),
+                "outlineWidth" to prop("number",
+                    "Outline silhouette width in paper units, 0 off"),
+                "outlineColor" to prop("integer", "Outline ARGB colour"),
                 "frameByFrame" to prop("boolean",
                     "New frames start blank on this layer"),
                 "blend" to prop("integer",
@@ -216,6 +235,14 @@ class MantisTools(private val context: Context) {
                 if (args.has("blend")) NativeEngine.setLayerBlend(id, args.getInt("blend"))
                 if (args.has("dofImmune"))
                     NativeEngine.setLayerDofImmune(id, args.getBoolean("dofImmune"))
+                if (args.has("outlineWidth") || args.has("outlineColor")) {
+                    val info = NativeEngine.layerInfo(id).split("|")
+                    NativeEngine.setLayerOutline(id,
+                        args.optDouble("outlineWidth",
+                            info.getOrNull(21)?.toFloatOrNull()?.toDouble() ?: 0.0).toFloat(),
+                        args.optInt("outlineColor",
+                            info.getOrNull(22)?.toIntOrNull() ?: 0xFF000000.toInt()))
+                }
                 if (args.has("frameByFrame"))
                     NativeEngine.setLayerFrameByFrame(id, args.getBoolean("frameByFrame"))
                 if (args.has("shadowX") || args.has("shadowY") || args.has("shadowOpacity")) {
@@ -515,15 +542,7 @@ class MantisTools(private val context: Context) {
             schema(mapOf(
                 "layer" to prop("integer", "Mouth switch layer id"),
                 "start" to prop("integer", "First frame, default the playhead"),
-                "sequence" to JSONObject()
-                    .put("type", "array")
-                    .put("description", "Visemes in order, each held for frames")
-                    .put("items", JSONObject()
-                        .put("type", "object")
-                        .put("properties", JSONObject()
-                            .put("shape", JSONObject().put("type", "string")
-                                .put("description", "Child index or child layer name"))
-                            .put("frames", prop("integer", "Frames to hold, default 1")))
+                "sequence" to visemeSequenceSchema()
             ), listOf("layer", "sequence"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -561,7 +580,7 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("keys", keys)
                     .put("endFrame", frame - 1)
             }
-        }),
+        },
         Tool("vector.importSvg", "Import SVG artwork into a layer; new paths are appended.",
             schema(mapOf(
                 "svg" to prop("string", "SVG document text"),
