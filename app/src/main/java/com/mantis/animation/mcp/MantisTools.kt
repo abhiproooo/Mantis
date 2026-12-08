@@ -157,6 +157,17 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setLayerBlur(id, args.getDouble("blur").toFloat())
                 if (args.has("smear"))
                     NativeEngine.setLayerSmear(id, args.getInt("smear"))
+                if (args.has("shadowX") || args.has("shadowY") || args.has("shadowOpacity")) {
+                    val cur = (NativeEngine.layerInfo(id).split("|").getOrNull(16)
+                        ?: "0,0,0").split(",")
+                    NativeEngine.setLayerShadow(id,
+                        if (args.has("shadowX")) args.getDouble("shadowX").toFloat()
+                        else cur.getOrNull(0)?.toFloatOrNull() ?: 0f,
+                        if (args.has("shadowY")) args.getDouble("shadowY").toFloat()
+                        else cur.getOrNull(1)?.toFloatOrNull() ?: 0f,
+                        if (args.has("shadowOpacity")) args.getDouble("shadowOpacity").toFloat()
+                        else cur.getOrNull(2)?.toFloatOrNull() ?: 0f)
+                }
                 layerJson(id)
             }
         },
@@ -169,7 +180,10 @@ class MantisTools(private val context: Context) {
                 "locked" to prop("boolean", "Lock editing"),
                 "parent" to prop("integer", "Parent layer id, -1 for none"),
                 "blur" to prop("number", "Blur radius in paper units, 0 to 0.1"),
-                "smear" to prop("integer", "Motion smear length in frames, 0 to 12")
+                "smear" to prop("integer", "Motion smear length in frames, 0 to 12"),
+                "shadowX" to prop("number", "Shadow x offset in paper units"),
+                "shadowY" to prop("number", "Shadow y offset in paper units"),
+                "shadowOpacity" to prop("number", "Shadow opacity 0..1")
             ), listOf("layer"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -184,6 +198,17 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setLayerBlur(id, args.getDouble("blur").toFloat())
                 if (args.has("smear"))
                     NativeEngine.setLayerSmear(id, args.getInt("smear"))
+                if (args.has("shadowX") || args.has("shadowY") || args.has("shadowOpacity")) {
+                    val cur = (NativeEngine.layerInfo(id).split("|").getOrNull(16)
+                        ?: "0,0,0").split(",")
+                    NativeEngine.setLayerShadow(id,
+                        if (args.has("shadowX")) args.getDouble("shadowX").toFloat()
+                        else cur.getOrNull(0)?.toFloatOrNull() ?: 0f,
+                        if (args.has("shadowY")) args.getDouble("shadowY").toFloat()
+                        else cur.getOrNull(1)?.toFloatOrNull() ?: 0f,
+                        if (args.has("shadowOpacity")) args.getDouble("shadowOpacity").toFloat()
+                        else cur.getOrNull(2)?.toFloatOrNull() ?: 0f)
+                }
                 layerJson(id)
             }
         },

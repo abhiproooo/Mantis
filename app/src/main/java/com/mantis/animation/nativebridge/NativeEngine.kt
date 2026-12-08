@@ -75,6 +75,8 @@ object NativeEngine {
     /** Project background picture (a file name in the projects folder). */
     external fun setBackgroundImage(name: String)
     external fun backgroundImage(): String
+    /** Drop shadow: paper-unit offset and opacity (0 turns it off). */
+    external fun setLayerShadow(id: Int, x: Float, y: Float, opacity: Float)
     /** Editor aid: ghost the previous (red) and next (green) frames. */
     external fun setOnionSkin(enabled: Boolean)
 

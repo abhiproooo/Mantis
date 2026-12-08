@@ -165,6 +165,10 @@ struct Layer {
     float blur = 0.0f;
     // Trailing motion smear: how many previous frames to ghost (0 = off).
     int smearFrames = 0;
+    // Drop shadow in paper units; opacity 0 turns it off.
+    float shadowX = 0.0f;
+    float shadowY = 0.0f;
+    float shadowOpacity = 0.0f;
 };
 
 struct Frame {
@@ -1936,14 +1940,15 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         // Draws one pose of this layer and composites it (mask and blur
         // included), so smears go through exactly the same path as the layer.
         auto compose = [&](const Frame& fr, int fi, const Aff& lxf,
-                           const Skin& sk, float opacity) {
+                           const Skin& sk, float opacity, uint32_t colour) {
+            uint32_t tintOf = colour != 0 ? colour : tint;
             if (!mask && layer.blur <= 1e-4f) {
-                drawLayerInto(px, w, h, fr, m, lxf, opacity, li, fi, &sk, tint, tintAlpha);
+                drawLayerInto(px, w, h, fr, m, lxf, opacity, li, fi, &sk, tintOf, tintAlpha);
                 return;
             }
             layerBuf.assign(static_cast<size_t>(w) * h, 0u);
             drawLayerInto(layerBuf.data(), w, h, fr, m, lxf, opacity, li, fi, &sk,
-                tint, tintAlpha);
+                tintOf, tintAlpha);
             if (layer.blur > 1e-4f) {
                 int radius = static_cast<int>(std::lround(
                     layer.blur * static_cast<float>(w)));
@@ -1971,9 +1976,15 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
             Aff gxf = layerWorldAff(li, gi);
             if (std::abs(gxf.a * gxf.d - gxf.b * gxf.c) < 1e-8f) continue;
             Skin gskin = makeSkin(li, gi);
-            compose(g.frames[gi], gi, gxf, gskin, gop);
+            compose(g.frames[gi], gi, gxf, gskin, gop, 0u);
         }
-        compose(frame, frameIndex, xf, skin, op);
+        if (layer.shadowOpacity > 0.01f) {
+            Aff sxf = xf;
+            sxf.e += layer.shadowX;
+            sxf.f += layer.shadowY;
+            compose(frame, frameIndex, sxf, skin, op * layer.shadowOpacity, 0xFF000000u);
+        }
+        compose(frame, frameIndex, xf, skin, op, 0u);
     }
 }
 
@@ -2161,6 +2172,8 @@ std::string serialize() {
             o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
         if (l.blur > 0.0f) o << "|E" << l.blur;
         if (l.smearFrames > 0) o << "|H" << l.smearFrames;
+        if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f)
+            o << "|G" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
         for (const PointTrack& tr : l.pointTracks) {
             if (!tr.bindings.empty()) {
                 o << "|B" << tr.anchorUid;
@@ -2305,6 +2318,13 @@ void load(const std::string& data) {
                             }
                         }
                     }
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'G') {
+                    std::vector<std::string> gp = split(kv.substr(1), ',');
+                    if (gp.size() > 0) l.shadowX = static_cast<float>(std::atof(gp[0].c_str()));
+                    if (gp.size() > 1) l.shadowY = static_cast<float>(std::atof(gp[1].c_str()));
+                    if (gp.size() > 2) l.shadowOpacity = static_cast<float>(std::atof(gp[2].c_str()));
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'H') {
@@ -5470,6 +5490,17 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerSmear(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].smearFrames = std::max(0, std::min(12, static_cast<int>(frames)));
+}
+
+// Drop shadow: offset in paper units and opacity (0 turns it off).
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerShadow(
+        JNIEnv*, jclass, jint id, jfloat x, jfloat y, jfloat opacity) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].shadowX = x;
+    g.layers[id].shadowY = y;
+    g.layers[id].shadowOpacity = std::max(0.0f, std::min(1.0f, opacity));
 }
 
 // Makes a layer a switch: its children become alternatives and the switch

@@ -3444,6 +3444,10 @@ class EditorActivity : Activity() {
         val flips = (info.getOrNull(12) ?: "0,0").split(",")
         val blur = ((info.getOrNull(13)?.toFloatOrNull() ?: 0f) * 1000).toInt()
         val smear = info.getOrNull(14)?.toIntOrNull() ?: 0
+        val shadow = (info.getOrNull(16) ?: "0,0,0").split(",")
+        val shadowX = shadow.getOrNull(0)?.toFloatOrNull() ?: 0f
+        val shadowY = shadow.getOrNull(1)?.toFloatOrNull() ?: 0f
+        val shadowOpacity = shadow.getOrNull(2)?.toFloatOrNull() ?: 0f
         val children = switchChildNames(index)
 
         val box = LinearLayout(this).apply {
@@ -3460,6 +3464,22 @@ class EditorActivity : Activity() {
                     Ui.dp(this@EditorActivity, 2))
             })
         }
+        fun slider(text: (Int) -> String, maxValue: Int, startValue: Int): SeekBar {
+            val label = TextView(this).apply { this.text = text(startValue) }
+            box.addView(label)
+            return SeekBar(this).apply {
+                max = maxValue
+                progress = startValue.coerceIn(0, maxValue)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
+                        label.text = text(value)
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) {}
+                })
+            }.also { box.addView(it) }
+        }
+
         fun check(text: String, checked: Boolean): CheckBox =
             CheckBox(this).apply {
                 this.text = text
@@ -3542,6 +3562,12 @@ class EditorActivity : Activity() {
             })
         }
         box.addView(smearSeek)
+        val shadowOpacitySeek = slider({ "Shadow opacity $it%" }, 100,
+            (shadowOpacity * 100).toInt())
+        val shadowXSeek = slider({ "Shadow X ${(it - 50) / 1000f}" }, 100,
+            (shadowX * 1000f + 50f).toInt())
+        val shadowYSeek = slider({ "Shadow Y ${(it - 50) / 1000f}" }, 100,
+            (shadowY * 1000f + 50f).toInt())
 
         header("Masking")
         box.addView(TextView(this).apply { text = "Use this layer as a mask" })
@@ -3597,6 +3623,10 @@ class EditorActivity : Activity() {
                 NativeEngine.setLayerFlip(index, flipHBox.isChecked, flipVBox.isChecked)
                 NativeEngine.setLayerBlur(index, blurSeek.progress / 1000f)
                 NativeEngine.setLayerSmear(index, smearSeek.progress)
+                NativeEngine.setLayerShadow(index,
+                    (shadowXSeek.progress - 50) / 1000f,
+                    (shadowYSeek.progress - 50) / 1000f,
+                    shadowOpacitySeek.progress / 100f)
                 NativeEngine.setLayerMask(index, maskSpinner.selectedItemPosition)
                 NativeEngine.setLayerMaskOptions(index, maskInvisibleBox.isChecked,
                     maskExpandBox.isChecked)
