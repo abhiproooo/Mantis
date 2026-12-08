@@ -4102,17 +4102,42 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
 
     int index = std::max(0, std::min(static_cast<int>(frameIndex),
         static_cast<int>(g.frames.size()) - 1));
-    std::vector<uint32_t> tmp(static_cast<size_t>(w * h),
+    // Supersample 2x when the budget allows: the rasteriser point-samples,
+    // so exported edges alias badly at final size. The stroke scale stays
+    // 1.0 (the doubled width carries the resolution), and the 2x2 box
+    // downsample produces the anti-aliased frame. Capped so the extra
+    // buffers stay bounded on large canvases.
+    int ss = (static_cast<long long>(w) * h * 4 <= 4194304LL) ? 2 : 1;
+    int sw = w * ss, sh = h * ss;
+    std::vector<uint32_t> tmp(static_cast<size_t>(sw * sh),
         static_cast<uint32_t>(g.background));
-    ViewMap identity{static_cast<float>(w), 0.0f, 0.0f, static_cast<float>(h),
-                     0.0f, 0.0f, 1.0f, w, h};
+    ViewMap identity{static_cast<float>(sw), 0.0f, 0.0f, static_cast<float>(sh),
+                     0.0f, 0.0f, 1.0f, sw, sh};
     // Export asks for frames other than the playhead, so animated points have
     // to be evaluated for this frame before it is drawn.
     syncPointTracks(index);
-    drawFrameLayered(tmp.data(), w, h, g.frames[index],
+    drawFrameLayered(tmp.data(), sw, sh, g.frames[index],
         applyCameraToView(identity, g.camera, index), index);
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
+    if (ss == 1) {
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
+    } else {
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                uint32_t c00 = tmp[static_cast<size_t>(2 * y) * sw + 2 * x];
+                uint32_t c10 = tmp[static_cast<size_t>(2 * y) * sw + 2 * x + 1];
+                uint32_t c01 = tmp[static_cast<size_t>(2 * y + 1) * sw + 2 * x];
+                uint32_t c11 = tmp[static_cast<size_t>(2 * y + 1) * sw + 2 * x + 1];
+                uint32_t out = 0;
+                for (int shift = 24; shift >= 0; shift -= 8) {
+                    uint32_t sum = ((c00 >> shift) & 0xFFu) + ((c10 >> shift) & 0xFFu) +
+                                   ((c01 >> shift) & 0xFFu) + ((c11 >> shift) & 0xFFu);
+                    out |= ((sum + 2u) / 4u) << shift;
+                }
+                px[y * stride + x] = out;
+            }
+        }
+    }
     AndroidBitmap_unlockPixels(env, bitmap);
 }
 
