@@ -644,8 +644,10 @@ class EditorActivity : Activity() {
             }
             CanvasView.Tool.BONE_ADD, CanvasView.Tool.BONE_ROTATE,
             CanvasView.Tool.BONE_SCALE, CanvasView.Tool.BONE_MOVE -> {
-                add("Select bone\u2026") { pickBone(NativeEngine.activeLayer()) }
-                if (NativeEngine.selectedBone() >= 0) {
+                val layer = NativeEngine.activeLayer()
+                val bone = NativeEngine.selectedBone()
+                add("Select bone\u2026") { pickBone(layer) }
+                if (bone >= 0) {
                     add("Influence\u2026") { boneStrengthDialog() }
                     add("Smart bone action\u2026") { boneSmartActionDialog() }
                     val target = NativeEngine.boneInfo(layer, bone).split("|")
