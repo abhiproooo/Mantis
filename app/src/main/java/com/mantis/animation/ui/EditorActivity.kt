@@ -1461,7 +1461,8 @@ class EditorActivity : Activity() {
     private fun showMoreMenu() {
         val items = arrayListOf("Save project", "Addons & agents", "Export", "Style…",
             "Fit view", "Duplicate frame", "Delete frame", "Project settings",
-            "Import character…", "Actions…", "Repair project…", "Import audio…",
+            "Import character…", "Actions…", "Layer comps…", "Repair project…",
+            "Import audio…",
             "Import image…", if (previewMode) "Exit preview" else "Preview",
             "Set background image…")
         if (NativeEngine.backgroundImage().isNotBlank()) items.add("Remove background image")
@@ -1482,6 +1483,7 @@ class EditorActivity : Activity() {
                     "Project settings" -> showProjectSettings()
                     "Import character…" -> pickCharacterFolder()
                     "Actions…" -> showActionsDialog()
+                    "Layer comps…" -> showLayerCompsDialog()
                     "Repair project…" -> repairProject()
                     "Import audio…" -> pickAudio()
                     "Import image…" -> pickImage()
@@ -1491,6 +1493,59 @@ class EditorActivity : Activity() {
                     "Remove audio" -> removeAudio()
                 }
             }.show()
+    }
+
+    /**
+     * Layer comps: named snapshots of layer visibility/opacity (front view,
+     * side view, clean-up pass) applied by layer name.
+     */
+    private fun showLayerCompsDialog() {
+        val labels = ArrayList<String>()
+        labels.add("Capture current layers as comp…")
+        for (i in 0 until NativeEngine.layerCompCount()) {
+            val info = NativeEngine.layerCompInfo(i).split("|")
+            val name = info.getOrNull(0) ?: "Comp ${i + 1}"
+            val entries = info.getOrNull(1) ?: "0"
+            labels.add("$name ($entries layers)")
+        }
+        AlertDialog.Builder(this).setTitle("Layer comps")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    val input = EditText(this).apply {
+                        hint = "Comp name"
+                        setText("Comp ${NativeEngine.layerCompCount() + 1}")
+                    }
+                    AlertDialog.Builder(this).setTitle("Capture layer comp")
+                        .setView(input)
+                        .setPositiveButton("Capture") { _, _ ->
+                            NativeEngine.pushUndo()
+                            NativeEngine.captureLayerComp(
+                                input.text.toString().ifBlank { "Comp" })
+                            canvas.invalidate(); renderLayers()
+                            toast("Layer comp captured")
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    val index = which - 1
+                    val info = NativeEngine.layerCompInfo(index).split("|")
+                    val name = info.getOrNull(0) ?: "Comp ${index + 1}"
+                    AlertDialog.Builder(this).setTitle(name)
+                        .setItems(arrayOf("Apply comp", "Delete comp")) { _, pick ->
+                            NativeEngine.pushUndo()
+                            if (pick == 0) {
+                                val applied = NativeEngine.applyLayerComp(index)
+                                canvas.invalidate(); renderLayers()
+                                toast("Applied to $applied layer(s)")
+                            } else {
+                                NativeEngine.removeLayerComp(index)
+                                toast("Layer comp deleted")
+                            }
+                        }
+                        .show()
+                }
+            }
+            .show()
     }
 
     /**

@@ -626,6 +626,48 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
             }
         },
+        Tool("layercomp.list", "Layer comps (visibility/opacity snapshots).",
+            schema(emptyMap())) {
+            onUi {
+                val arr = JSONArray()
+                for (i in 0 until NativeEngine.layerCompCount()) {
+                    val info = NativeEngine.layerCompInfo(i).split("|")
+                    arr.put(JSONObject()
+                        .put("index", i)
+                        .put("name", info.getOrNull(0) ?: "")
+                        .put("entries", info.getOrNull(1)?.toIntOrNull() ?: 0))
+                }
+                JSONObject().put("comps", arr)
+            }
+        },
+        Tool("layercomp.capture", "Capture current layer visibility/opacity as a comp.",
+            schema(mapOf("name" to prop("string", "Comp name")))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                val index = NativeEngine.captureLayerComp(
+                    args.optString("name", "Comp ${NativeEngine.layerCompCount() + 1}"))
+                JSONObject().put("index", index)
+            }
+        },
+        Tool("layercomp.apply", "Apply a layer comp by layer name.",
+            schema(mapOf("index" to prop("integer", "Comp index")), listOf("index"))) { args ->
+            onUi {
+                val index = args.getInt("index")
+                require(index in 0 until NativeEngine.layerCompCount())
+                    { "comp $index does not exist" }
+                NativeEngine.pushUndo()
+                val applied = NativeEngine.applyLayerComp(index)
+                JSONObject().put("index", index).put("applied", applied)
+            }
+        },
+        Tool("layercomp.remove", "Delete a layer comp.",
+            schema(mapOf("index" to prop("integer", "Comp index")), listOf("index"))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                NativeEngine.removeLayerComp(args.getInt("index"))
+                JSONObject().put("comps", NativeEngine.layerCompCount())
+            }
+        },
         Tool("style.list", "Named fill/stroke styles shared by shapes.", schema(emptyMap())) {
             onUi {
                 val arr = JSONArray()

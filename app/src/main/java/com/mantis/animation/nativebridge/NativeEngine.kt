@@ -292,6 +292,13 @@ object NativeEngine {
     /** "enabled|focusDepth|focusRange|focusBlur" for the document. */
     external fun depthOfFieldInfo(): String
     external fun setDepthOfField(enabled: Boolean, depth: Float, range: Float, blur: Float)
+    /** Layer comps: "name|entries" per comp. */
+    external fun layerCompCount(): Int
+    external fun layerCompInfo(index: Int): String
+    external fun captureLayerComp(name: String): Int
+    /** Applies by layer name; returns matched layer count. */
+    external fun applyLayerComp(index: Int): Int
+    external fun removeLayerComp(index: Int)
     /** Trailing motion smear length in frames (0..12); 0 turns it off. */
     external fun setLayerSmear(id: Int, frames: Int)
     /** World matrix [a,b,c,d,e,f] of the layer at a frame, parents composed. */

@@ -293,6 +293,15 @@ struct Project {
     float focusDepth = 0.0f;
     float focusRange = 1.0f;
     float focusBlur = 0.03f;
+    // Layer comps: named snapshots of every layer's visibility and opacity,
+    // matched back by layer name so reordering layers cannot corrupt them.
+    struct LayerComp {
+        std::string name = "Comp";
+        std::vector<std::string> names;
+        std::vector<int> visible;
+        std::vector<float> opacity;
+    };
+    std::vector<LayerComp> layerComps;
     bool onionSkin = false; // editor aid only; never exported
     bool editRestPose = false; // ignore bone deformation while editing points
 };
@@ -2588,6 +2597,15 @@ std::string serialize() {
     }
     if (g.dofEnabled)
         o << "W" << g.focusDepth << "," << g.focusRange << "," << g.focusBlur << ";";
+    if (!g.layerComps.empty()) {
+        o << "K" << g.layerComps.size() << ";";
+        for (const Project::LayerComp& comp : g.layerComps) {
+            o << "k" << sanitize(comp.name) << "," << comp.names.size() << ";";
+            for (size_t i = 0; i < comp.names.size(); ++i)
+                o << "v" << sanitize(comp.names[i]) << "," << comp.visible[i]
+                  << "," << comp.opacity[i] << ";";
+        }
+    }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -2928,6 +2946,27 @@ void load(const std::string& data) {
         if (wp.size() > 1) next.focusRange = static_cast<float>(std::atof(wp[1].c_str()));
         if (wp.size() > 2) next.focusBlur = static_cast<float>(std::atof(wp[2].c_str()));
         ++index;
+    }
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'K') {
+        int compCount = std::atoi(t[index].substr(1).c_str());
+        ++index;
+        for (int ci = 0; ci < compCount && index < t.size(); ++ci) {
+            if (t[index].empty() || t[index][0] != 'k') break;
+            std::vector<std::string> kp = split(t[index].substr(1), ',');
+            Project::LayerComp comp;
+            if (kp.size() > 0) comp.name = kp[0];
+            int entries = kp.size() > 1 ? std::atoi(kp[1].c_str()) : 0;
+            ++index;
+            for (int ei = 0; ei < entries && index < t.size(); ++ei, ++index) {
+                if (t[index].empty() || t[index][0] != 'v') continue;
+                std::vector<std::string> vp = split(t[index].substr(1), ',');
+                if (vp.size() < 3) continue;
+                comp.names.push_back(vp[0]);
+                comp.visible.push_back(std::atoi(vp[1].c_str()));
+                comp.opacity.push_back(static_cast<float>(std::atof(vp[2].c_str())));
+            }
+            next.layerComps.push_back(comp);
+        }
     }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
         Frame f;
@@ -3356,8 +3395,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_selectFrame(JNIEnv*, jclass,
     syncPointTracks(g.current);
 }
 
-JNIEXPORT void JNICALL
-// Removes one layer's drawings (shapes and paths) from a frame copy.
+// Removes frame-by-frame layers' drawings (shapes and paths) from a frame copy.
 static void blankFrameByFrameLayers(Frame& f) {
     std::vector<char> fbf(g.layers.size(), 0);
     bool any = false;
@@ -6623,6 +6661,72 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setDepthOfField(
     g.focusDepth = depth;
     g.focusRange = std::max(0.001f, range);
     g.focusBlur = std::max(0.0f, std::min(0.25f, blur));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerCompCount(JNIEnv*, jclass) {
+    return static_cast<jint>(g.layerComps.size());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerCompInfo(
+        JNIEnv* env, jclass, jint index) {
+    if (index < 0 || index >= static_cast<int>(g.layerComps.size()))
+        return env->NewStringUTF("");
+    const Project::LayerComp& comp = g.layerComps[index];
+    std::ostringstream o;
+    o << comp.name << "|" << comp.names.size();
+    return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_captureLayerComp(
+        JNIEnv* env, jclass, jstring name) {
+    ensureLayers();
+    Project::LayerComp comp;
+    if (name != nullptr) {
+        const char* chars = env->GetStringUTFChars(name, nullptr);
+        if (chars) {
+            comp.name = chars;
+            env->ReleaseStringUTFChars(name, chars);
+        }
+    }
+    if (comp.name.empty())
+        comp.name = "Comp " + std::to_string(g.layerComps.size() + 1);
+    for (const Layer& l : g.layers) {
+        comp.names.push_back(l.name);
+        comp.visible.push_back(l.visible ? 1 : 0);
+        comp.opacity.push_back(l.opacity);
+    }
+    g.layerComps.push_back(comp);
+    return static_cast<jint>(g.layerComps.size()) - 1;
+}
+
+// Applies a comp by layer name; returns how many layers it matched.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_applyLayerComp(JNIEnv*, jclass, jint index) {
+    ensureLayers();
+    if (index < 0 || index >= static_cast<int>(g.layerComps.size())) return 0;
+    const Project::LayerComp& comp = g.layerComps[index];
+    int applied = 0;
+    for (size_t e = 0; e < comp.names.size(); ++e) {
+        for (Layer& l : g.layers) {
+            if (l.name != comp.names[e]) continue;
+            l.visible = comp.visible[e] != 0;
+            l.base[CH_VISIBLE] = l.visible ? 1.0f : 0.0f;
+            l.opacity = std::max(0.0f, std::min(1.0f, comp.opacity[e]));
+            l.base[CH_OPACITY] = l.opacity;
+            ++applied;
+            break;
+        }
+    }
+    return applied;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerComp(JNIEnv*, jclass, jint index) {
+    if (index < 0 || index >= static_cast<int>(g.layerComps.size())) return;
+    g.layerComps.erase(g.layerComps.begin() + index);
 }
 
 JNIEXPORT void JNICALL
