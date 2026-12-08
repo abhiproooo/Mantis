@@ -2819,6 +2819,7 @@ class EditorActivity : Activity() {
         val isSwitch = (info.getOrNull(10) ?: "0") == "1"
         val boneCount = info.getOrNull(11)?.toIntOrNull() ?: 0
         val flips = (info.getOrNull(12) ?: "0,0").split(",")
+        val blur = ((info.getOrNull(13)?.toFloatOrNull() ?: 0f) * 1000).toInt()
         val children = switchChildNames(index)
 
         val box = LinearLayout(this).apply {
@@ -2888,6 +2889,22 @@ class EditorActivity : Activity() {
         val flipHBox = check("Flip horizontal", flips.getOrNull(0) == "1")
         val flipVBox = check("Flip vertical", flips.getOrNull(1) == "1")
 
+        header("Effects")
+        val blurLabel = TextView(this).apply { text = "Blur $blur" }
+        box.addView(blurLabel)
+        val blurSeek = SeekBar(this).apply {
+            max = 100
+            progress = blur.coerceIn(0, 100)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
+                    blurLabel.text = "Blur $value"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        box.addView(blurSeek)
+
         header("Masking")
         box.addView(TextView(this).apply { text = "Use this layer as a mask" })
         val maskSpinner = Spinner(this).apply {
@@ -2940,6 +2957,7 @@ class EditorActivity : Activity() {
                 NativeEngine.setLayerOpacity(index, opacitySeek.progress / 100f)
                 NativeEngine.setLayerParent(index, parentIds[parentSpinner.selectedItemPosition])
                 NativeEngine.setLayerFlip(index, flipHBox.isChecked, flipVBox.isChecked)
+                NativeEngine.setLayerBlur(index, blurSeek.progress / 1000f)
                 NativeEngine.setLayerMask(index, maskSpinner.selectedItemPosition)
                 NativeEngine.setLayerMaskOptions(index, maskInvisibleBox.isChecked,
                     maskExpandBox.isChecked)

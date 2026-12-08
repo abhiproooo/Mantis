@@ -221,6 +221,8 @@ object NativeEngine {
     external fun setLayerParent(id: Int, parent: Int)
     /** Mirrors a layer around its origin, like Moho's Flip Layer. */
     external fun setLayerFlip(id: Int, flipH: Boolean, flipV: Boolean)
+    /** Soft-focus radius in paper units (0..0.1); 0 turns it off. */
+    external fun setLayerBlur(id: Int, value: Float)
     /** World matrix [a,b,c,d,e,f] of the layer at a frame, parents composed. */
     external fun layerWorldMatrix(id: Int, frame: Int): FloatArray
 

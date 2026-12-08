@@ -153,6 +153,8 @@ struct Layer {
     // Mirrors around the layer origin, like Moho's Flip Layer.
     bool flipH = false;
     bool flipV = false;
+    // Soft-focus radius in paper units (0 = off).
+    float blur = 0.0f;
 };
 
 struct Frame {
@@ -1668,6 +1670,73 @@ void buildGroupMask(std::vector<uint8_t>& mask, int w, int h, const Frame& frame
     mask.swap(grown);
 }
 
+// Separable box blur on premultiplied ARGB. Two passes approximate a
+// Gaussian; the scratch row buffer is reused so playback does not allocate.
+void boxBlurArgb(std::vector<uint32_t>& buf, int w, int h, int radius) {
+    if (radius < 1 || w < 2 || h < 2) return;
+    static std::vector<uint32_t> tmp;
+    tmp.resize(buf.size());
+    int window = radius * 2 + 1;
+
+    auto addPixel = [&](int& rp, int& gp, int& bp, int& ap, uint32_t c) {
+        int a = static_cast<int>(c >> 24);
+        rp += static_cast<int>(((c >> 16) & 0xFF) * a / 255);
+        gp += static_cast<int>(((c >> 8) & 0xFF) * a / 255);
+        bp += static_cast<int>((c & 0xFF) * a / 255);
+        ap += a;
+    };
+    auto put = [&](uint32_t* dst, int rp, int gp, int bp, int ap) {
+        int a = ap / window;
+        int r = ap > 0 ? rp * 255 / ap : 0;
+        int gg = ap > 0 ? gp * 255 / ap : 0;
+        int b = ap > 0 ? bp * 255 / ap : 0;
+        r = std::max(0, std::min(255, r));
+        gg = std::max(0, std::min(255, gg));
+        b = std::max(0, std::min(255, b));
+        *dst = (static_cast<uint32_t>(a) << 24) | (static_cast<uint32_t>(r) << 16) |
+               (static_cast<uint32_t>(gg) << 8) | static_cast<uint32_t>(b);
+    };
+
+    for (int pass = 0; pass < 2; ++pass) {
+        // horizontal
+        for (int y = 0; y < h; ++y) {
+            int rp = 0, gp = 0, bp = 0, ap = 0;
+            for (int x = -radius; x <= radius; ++x)
+                addPixel(rp, gp, bp, ap, buf[y * w + std::max(0, std::min(w - 1, x))]);
+            for (int x = 0; x < w; ++x) {
+                put(&tmp[y * w + x], rp, gp, bp, ap);
+                addPixel(rp, gp, bp, ap,
+                    buf[y * w + std::min(w - 1, x + radius + 1)]);
+                int ox = std::max(0, x - radius);
+                uint32_t c = buf[y * w + ox];
+                int a = static_cast<int>(c >> 24);
+                rp -= static_cast<int>(((c >> 16) & 0xFF) * a / 255);
+                gp -= static_cast<int>(((c >> 8) & 0xFF) * a / 255);
+                bp -= static_cast<int>((c & 0xFF) * a / 255);
+                ap -= a;
+            }
+        }
+        // vertical
+        for (int x = 0; x < w; ++x) {
+            int rp = 0, gp = 0, bp = 0, ap = 0;
+            for (int y = -radius; y <= radius; ++y)
+                addPixel(rp, gp, bp, ap, tmp[std::max(0, std::min(h - 1, y)) * w + x]);
+            for (int y = 0; y < h; ++y) {
+                put(&buf[y * w + x], rp, gp, bp, ap);
+                addPixel(rp, gp, bp, ap,
+                    tmp[std::min(h - 1, y + radius + 1) * w + x]);
+                int oy = std::max(0, y - radius);
+                uint32_t c = tmp[oy * w + x];
+                int a = static_cast<int>(c >> 24);
+                rp -= static_cast<int>(((c >> 16) & 0xFF) * a / 255);
+                gp -= static_cast<int>(((c >> 8) & 0xFF) * a / 255);
+                bp -= static_cast<int>((c & 0xFF) * a / 255);
+                ap -= a;
+            }
+        }
+    }
+}
+
 // Draws one layer's own artwork into a buffer.
 void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
                    const Aff& xf, float op, int li, int frameIndex,
@@ -1918,6 +1987,7 @@ std::string serialize() {
             o << "|W" << (l.isSwitch ? 1 : 0) << "," << l.switchBase;
         if (l.flipH || l.flipV)
             o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
+        if (l.blur > 0.0f) o << "|E" << l.blur;
         for (const PointTrack& tr : l.pointTracks) {
             if (tr.boundBone >= 0)
                 o << "|B" << tr.anchorUid << "," << tr.boundBone << "," << tr.boundWeight;
@@ -2052,6 +2122,10 @@ void load(const std::string& data) {
                             }
                         }
                     }
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'E') {
+                    l.blur = static_cast<float>(std::atof(kv.substr(1).c_str()));
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'X') {
@@ -4885,6 +4959,15 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFlip(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].flipH = flipH != JNI_FALSE;
     g.layers[id].flipV = flipV != JNI_FALSE;
+}
+
+// Soft-focus radius in paper units; 0 turns it off.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBlur(
+        JNIEnv*, jclass, jint id, jfloat value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].blur = std::max(0.0f, std::min(0.1f, value));
 }
 
 // Makes a layer a switch: its children become alternatives and the switch

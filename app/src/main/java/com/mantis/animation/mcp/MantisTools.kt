@@ -153,6 +153,8 @@ class MantisTools(private val context: Context) {
                 val id = NativeEngine.addLayer()
                 if (args.has("name")) NativeEngine.renameLayer(id, args.optString("name"))
                 if (args.has("parent")) NativeEngine.setLayerParent(id, args.optInt("parent", -1))
+                if (args.has("blur"))
+                    NativeEngine.setLayerBlur(id, args.getDouble("blur").toFloat())
                 layerJson(id)
             }
         },
@@ -163,7 +165,8 @@ class MantisTools(private val context: Context) {
                 "visible" to prop("boolean", "Show or hide"),
                 "opacity" to prop("number", "0..1"),
                 "locked" to prop("boolean", "Lock editing"),
-                "parent" to prop("integer", "Parent layer id, -1 for none")
+                "parent" to prop("integer", "Parent layer id, -1 for none"),
+                "blur" to prop("number", "Blur radius in paper units, 0 to 0.1")
             ), listOf("layer"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -174,6 +177,8 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setLayerOpacity(id, args.optDouble("opacity").toFloat())
                 if (args.has("locked")) NativeEngine.setLayerLocked(id, args.optBoolean("locked"))
                 if (args.has("parent")) NativeEngine.setLayerParent(id, args.optInt("parent", -1))
+                if (args.has("blur"))
+                    NativeEngine.setLayerBlur(id, args.getDouble("blur").toFloat())
                 layerJson(id)
             }
         },
