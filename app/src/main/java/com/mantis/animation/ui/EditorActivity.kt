@@ -576,6 +576,11 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.ADD_WEIGHT -> addSelectedWeight()
             ToolsPanel.Action.UNBIND_POINTS -> unbindSelectedPoints()
             ToolsPanel.Action.BONE_SETTINGS -> showBoneSettings()
+            ToolsPanel.Action.REST_POSE -> {
+                canvas.toggleRestPose()
+                toast(if (canvas.editRestPose) "Editing the rest pose"
+                    else "Showing the bone pose")
+            }
             ToolsPanel.Action.DESELECT_BONE -> {
                 NativeEngine.selectBone(NativeEngine.activeLayer(), -1)
                 canvas.invalidate()

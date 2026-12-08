@@ -71,6 +71,8 @@ class CanvasView @JvmOverloads constructor(
     var autoKey: Boolean = true
     // Editor aid; the native render tints neighbouring frames while it is on.
     var onionSkin: Boolean = false
+    // Edit the stored mesh instead of the bone-deformed view.
+    var editRestPose: Boolean = false
     var fillColor: Int = Color.WHITE
     var strokeColor: Int = Color.BLACK
     // Paint Bucket + creation mode: 0 fill, 1 stroke, 2 both.
@@ -1915,6 +1917,12 @@ class CanvasView @JvmOverloads constructor(
     fun pasteSelected() { NativeEngine.pasteSelected(); invalidate(); onCommit?.invoke() }
     fun moveSelected(dx: Float, dy: Float) { NativeEngine.moveSelected(dx, dy); invalidate(); onCommit?.invoke() }
     fun applyRuler(value: Boolean) { ruler = value; NativeEngine.setRuler(value); invalidate() }
+    fun toggleRestPose() {
+        editRestPose = !editRestPose
+        NativeEngine.setEditRestPose(editRestPose)
+        invalidate()
+    }
+
     fun toggleOnionSkin() {
         onionSkin = !onionSkin
         NativeEngine.setOnionSkin(onionSkin)

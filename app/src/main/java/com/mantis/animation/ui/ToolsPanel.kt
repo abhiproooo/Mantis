@@ -126,6 +126,7 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.ADD_WEIGHT, IconButton.Icon.SHAPE_ADD),
         Item.ActionItem(Action.UNBIND_POINTS, IconButton.Icon.POINT_SELECT),
         Item.ActionItem(Action.BONE_SETTINGS, IconButton.Icon.OPTIONS),
+        Item.ActionItem(Action.REST_POSE, IconButton.Icon.RULER),
         Item.ActionItem(Action.DELETE_BONE, IconButton.Icon.DELETE),
         Item.ActionItem(Action.CLEAR_BONE_KEYS, IconButton.Icon.DIAMOND),
         Item.ActionItem(Action.DESELECT_BONE, IconButton.Icon.CLOSE)

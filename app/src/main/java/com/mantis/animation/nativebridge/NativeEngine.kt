@@ -79,6 +79,8 @@ object NativeEngine {
     external fun setLayerShadow(id: Int, x: Float, y: Float, opacity: Float)
     /** Editor aid: ghost the previous (red) and next (green) frames. */
     external fun setOnionSkin(enabled: Boolean)
+    /** Draw and edit the undeformed mesh (useful while a bone pose is active). */
+    external fun setEditRestPose(enabled: Boolean)
 
     external fun render(bitmap: Bitmap, frameIndex: Int)
     /** Export-quality frame: artwork and background only, no editor overlay. */

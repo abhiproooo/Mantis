@@ -238,6 +238,7 @@ struct Project {
     // Background picture file name, drawn behind every layer.
     std::string bgImage;
     bool onionSkin = false; // editor aid only; never exported
+    bool editRestPose = false; // ignore bone deformation while editing points
 };
 
 Project g;
@@ -1626,16 +1627,40 @@ struct Skin {
         for (float x : w) total += x;
         if (total <= 1e-6f) return p;
         V2 o = toOwner.apply(p);
-        V2 out{0, 0};
+        Aff blended;
+        blended.a = 0; blended.b = 0; blended.c = 0; blended.d = 0;
+        blended.e = 0; blended.f = 0;
         for (size_t i = 0; i < w.size(); ++i) {
             if (w[i] <= 0.0f) continue;
-            V2 q = rig.skin[i].apply(o);
-            out.x += q.x * w[i];
-            out.y += q.y * w[i];
+            const Aff& sk = rig.skin[i];
+            blended.a += sk.a * w[i];
+            blended.b += sk.b * w[i];
+            blended.c += sk.c * w[i];
+            blended.d += sk.d * w[i];
+            blended.e += sk.e * w[i];
+            blended.f += sk.f * w[i];
         }
-        out.x /= total;
-        out.y /= total;
-        return fromOwner.apply(out);
+        blended.a /= total; blended.b /= total;
+        blended.c /= total; blended.d /= total;
+        blended.e /= total; blended.f /= total;
+        // Scale compensation (Moho's layer option): blending two rotations
+        // shortens the vector, so the weighted angle is averaged on the unit
+        // circle and rebuilt as a pure rotation. The shape keeps its size at
+        // the joint instead of shrinking (the classic LBS candy-wrapper).
+        float sinSum = 0.0f, cosSum = 0.0f, firstAngle = 0.0f;
+        bool haveFirst = false;
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (w[i] <= 0.0f) continue;
+            float ang = std::atan2(rig.skin[i].b, rig.skin[i].a);
+            if (!haveFirst) { firstAngle = ang; haveFirst = true; }
+            sinSum += std::sin(ang) * w[i];
+            cosSum += std::cos(ang) * w[i];
+        }
+        float angle = (std::hypot(sinSum, cosSum) > 1e-6f)
+            ? std::atan2(sinSum, cosSum) : firstAngle;
+        blended.a = std::cos(angle); blended.b = std::sin(angle);
+        blended.c = -std::sin(angle); blended.d = std::cos(angle);
+        return fromOwner.apply(blended.apply(o));
     }
 
     V2 vectorWith(V2 v, const std::vector<float>& w) const {
@@ -1644,15 +1669,27 @@ struct Skin {
         for (float x : w) total += x;
         if (total <= 1e-6f) return v;
         V2 o = toOwner.applyVector(v);
-        V2 out{0, 0};
+        float ma = 0.0f, mb = 0.0f, mc = 0.0f, md = 0.0f;
         for (size_t i = 0; i < w.size(); ++i) {
             if (w[i] <= 0.0f) continue;
-            V2 q = rig.skin[i].applyVector(o);
-            out.x += q.x * w[i];
-            out.y += q.y * w[i];
+            const Aff& sk = rig.skin[i];
+            ma += sk.a * w[i]; mb += sk.b * w[i];
+            mc += sk.c * w[i]; md += sk.d * w[i];
         }
-        out.x /= total;
-        out.y /= total;
+        ma /= total; mb /= total; mc /= total; md /= total;
+        float sinSum = 0.0f, cosSum = 0.0f;
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (w[i] <= 0.0f) continue;
+            float ang = std::atan2(rig.skin[i].b, rig.skin[i].a);
+            sinSum += std::sin(ang) * w[i];
+            cosSum += std::cos(ang) * w[i];
+        }
+        float angle = std::atan2(sinSum, cosSum);
+        if (std::hypot(sinSum, cosSum) > 1e-6f) {
+            ma = std::cos(angle); mb = std::sin(angle);
+            mc = -std::sin(angle); md = std::cos(angle);
+        }
+        V2 out{ma * o.x + mc * o.y, mb * o.x + md * o.y};
         return fromOwner.applyVector(out);
     }
 };
@@ -1671,6 +1708,9 @@ int boneOwner(int id) {
 
 Skin makeSkin(int layerId, int frame) {
     Skin skin;
+    // Editing the rest mesh: the overlay and the art both show the stored
+    // points, so hit tests and handle drags stay consistent.
+    if (g.editRestPose) return skin;
     int owner = boneOwner(layerId);
     if (owner < 0) return skin;
     Aff sxf = layerWorldAff(owner, frame);
@@ -3317,6 +3357,12 @@ Java_com_mantis_animation_nativebridge_NativeEngine_audioDurationMs(JNIEnv*, jcl
 JNIEXPORT jstring JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_audioEnvelope(JNIEnv* env, jclass) {
     return env->NewStringUTF(g.audioEnvelope.c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setEditRestPose(
+        JNIEnv*, jclass, jboolean enabled) {
+    g.editRestPose = enabled != JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
