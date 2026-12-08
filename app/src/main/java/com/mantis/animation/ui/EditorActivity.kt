@@ -4219,6 +4219,8 @@ class EditorActivity : Activity() {
             return
         }
         if (playing) togglePlay()
+        // Resolve the soundtrack path before encoding so the muxer can add it.
+        prepareAudio()
         val out = File(Paths.exports(this), "mantis_${System.currentTimeMillis()}.mp4")
         val dialog = AlertDialog.Builder(this)
             .setTitle("Rendering video")
@@ -4248,7 +4250,10 @@ class EditorActivity : Activity() {
                 },
                 onProgress = { done ->
                     runOnUiThread { dialog.setMessage("$done / $count frames") }
-                }
+                },
+                // Include the imported soundtrack when there is one, like
+                // Moho's "include audio" export.
+                audioFile = audioFile
             )
             runOnUiThread {
                 dialog.dismiss()

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import java.io.File
@@ -27,6 +28,8 @@ object VideoExporter {
      *
      * @param frameRenderer draws frame `index` into the bitmap it is given.
      * @param onProgress reports how many frames have been submitted.
+     * @param audioFile optional soundtrack; its audio track is copied into the
+     *   MP4 unchanged, clipped to the animation length (as Moho exports it).
      */
     fun export(
         out: File,
@@ -35,7 +38,8 @@ object VideoExporter {
         fps: Int,
         frameCount: Int,
         frameRenderer: (Bitmap, Int) -> Unit,
-        onProgress: (Int) -> Unit = {}
+        onProgress: (Int) -> Unit = {},
+        audioFile: File? = null
     ): Result {
         if (frameCount <= 0) return Result(false, "no frames to encode")
         // H.264 wants macroblock-aligned frames; rounding down to 16 keeps the
@@ -48,7 +52,9 @@ object VideoExporter {
 
         var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
+        var extractor: MediaExtractor? = null
         var track = -1
+        var audioMuxTrack = -1
         var muxerStarted = false
         var bitmap: Bitmap? = null
 
@@ -71,6 +77,34 @@ object VideoExporter {
 
             val mux = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = mux
+
+            // The soundtrack is remuxed, not re-encoded: MediaExtractor hands
+            // over the original compressed samples, so quality is untouched.
+            var audioFormat: MediaFormat? = null
+            var audioMaxInput = 256 * 1024
+            if (audioFile != null && audioFile.exists()) {
+                runCatching {
+                    val ex = MediaExtractor()
+                    ex.setDataSource(audioFile.absolutePath)
+                    var picked = -1
+                    for (i in 0 until ex.trackCount) {
+                        val f = ex.getTrackFormat(i)
+                        val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                        if (!mime.startsWith("audio/")) continue
+                        picked = i
+                        audioFormat = f
+                        if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE))
+                            audioMaxInput = f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                        break
+                    }
+                    if (picked >= 0) {
+                        ex.selectTrack(picked)
+                        extractor = ex
+                    } else {
+                        ex.release()
+                    }
+                }.onFailure { runCatching { extractor?.release() }; extractor = null }
+            }
 
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             bitmap = bmp
@@ -123,6 +157,7 @@ object VideoExporter {
                     if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (!muxerStarted) {
                             track = mux.addTrack(codec.outputFormat)
+                            audioFormat?.let { audioMuxTrack = mux.addTrack(it) }
                             mux.start()
                             muxerStarted = true
                         }
@@ -148,10 +183,35 @@ object VideoExporter {
 
             // No sample ever came out, so the muxer cannot produce a valid file.
             if (!muxerStarted) return Result(false, "encoder produced no video samples")
+
+            // Copy the audio samples after the video so the muxer interleaves
+            // them; stop at the animation length instead of letting a longer
+            // track run past the picture.
+            val audio = extractor
+            if (audio != null && audioMuxTrack >= 0) {
+                val videoEndUs = frameCount * 1_000_000L / rate
+                val buffer = ByteBuffer.allocateDirect(audioMaxInput)
+                val info = MediaCodec.BufferInfo()
+                while (true) {
+                    val size = audio.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    val pts = audio.sampleTime
+                    if (pts > videoEndUs) break
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = maxOf(0L, pts)
+                    info.flags = if ((audio.sampleFlags and
+                            MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    mux.writeSampleData(audioMuxTrack, buffer, info)
+                    if (!audio.advance()) break
+                }
+            }
             Result(true)
         } catch (t: Throwable) {
             Result(false, t.message ?: t.javaClass.simpleName)
         } finally {
+            runCatching { extractor?.release() }
             runCatching { encoder?.stop() }
             runCatching { encoder?.release() }
             runCatching { muxer?.stop() }
