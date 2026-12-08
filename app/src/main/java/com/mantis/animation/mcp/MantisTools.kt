@@ -455,6 +455,113 @@ class MantisTools(private val context: Context) {
                     .put("shape", layerName(children[index]))
             }
         },
+        Tool("preset.blink", "Key an eye switch blinking across the timeline.",
+            schema(mapOf(
+                "layer" to prop("integer", "Eye switch layer id, default the first 'eye' switch"),
+                "open" to prop("integer", "Open-eye child index, default 0"),
+                "closed" to prop("integer", "Closed-eye child index, default 1"),
+                "start" to prop("integer", "First blink frame, default the playhead"),
+                "interval" to prop("integer", "Frames between blinks, default 72"),
+                "duration" to prop("integer", "Closed frames per blink, default 2"),
+                "count" to prop("integer", "Number of blinks, default until timeline end")
+            ))) { args ->
+            onUi {
+                val id = if (args.has("layer")) requireLayer(args) else {
+                    var found = -1
+                    for (i in 0 until NativeEngine.layerCount()) {
+                        if ((layerField(i, 10) ?: "0") == "1" &&
+                            layerName(i).contains("eye", ignoreCase = true)) {
+                            found = i
+                            break
+                        }
+                    }
+                    require(found >= 0) { "no eye switch layer; pass layer" }
+                    found
+                }
+                val children = NativeEngine.layerCount().let { count ->
+                    (0 until count).count { (layerField(it, 3)?.toIntOrNull() ?: -1) == id }
+                }
+                require(children >= 2) { "layer $id needs at least two children" }
+                val open = args.optInt("open", 0)
+                val closed = args.optInt("closed", 1)
+                require(open in 0 until children && closed in 0 until children) {
+                    "open/closed must be within 0..${children - 1}"
+                }
+                val start = args.optInt("start", NativeEngine.currentFrame())
+                val duration = args.optInt("duration", 2).coerceAtLeast(1)
+                val interval = args.optInt("interval", 72)
+                    .coerceAtLeast(duration + 1)
+                val limit = if (args.has("count")) args.getInt("count")
+                    else Int.MAX_VALUE
+                val last = NativeEngine.frameCount() - 1
+                NativeEngine.pushUndo()
+                var frame = start
+                var blinks = 0
+                while (frame + duration <= last && blinks < limit && blinks < 1000) {
+                    NativeEngine.setLayerChannelKey(id, NativeEngine.CH_SWITCH,
+                        frame, open.toFloat())
+                    NativeEngine.setLayerChannelKey(id, NativeEngine.CH_SWITCH,
+                        frame + 1, closed.toFloat())
+                    NativeEngine.setLayerChannelKey(id, NativeEngine.CH_SWITCH,
+                        frame + duration, open.toFloat())
+                    frame += interval
+                    blinks++
+                }
+                JSONObject().put("layer", id).put("blinks", blinks)
+                    .put("start", start).put("interval", interval)
+            }
+        },
+        Tool("preset.lipsync", "Key a mouth switch through a viseme sequence.",
+            schema(mapOf(
+                "layer" to prop("integer", "Mouth switch layer id"),
+                "start" to prop("integer", "First frame, default the playhead"),
+                "sequence" to JSONObject()
+                    .put("type", "array")
+                    .put("description", "Visemes in order, each held for frames")
+                    .put("items", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject()
+                            .put("shape", JSONObject().put("type", "string")
+                                .put("description", "Child index or child layer name"))
+                            .put("frames", prop("integer", "Frames to hold, default 1")))
+            ), listOf("layer", "sequence"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val children = (0 until NativeEngine.layerCount())
+                    .filter { (layerField(it, 3)?.toIntOrNull() ?: -1) == id }
+                require(children.isNotEmpty()) { "layer $id has no children" }
+                val sequence = args.getJSONArray("sequence")
+                require(sequence.length() > 0) { "sequence is empty" }
+                var frame = args.optInt("start", NativeEngine.currentFrame())
+                NativeEngine.pushUndo()
+                var keys = 0
+                for (i in 0 until sequence.length()) {
+                    val item = sequence.getJSONObject(i)
+                    val raw = item.get("shape")
+                    val index = when (raw) {
+                        is Number -> raw.toInt()
+                        else -> {
+                            val name = raw.toString()
+                            val byName = children.indexOfFirst { layerName(it) == name }
+                            if (byName >= 0) byName else name.toIntOrNull() ?: -1
+                        }
+                    }
+                    require(index in children.indices) {
+                        "viseme $i shape must be 0..${children.size - 1} or a child name"
+                    }
+                    val hold = item.optInt("frames", 1).coerceAtLeast(1)
+                    NativeEngine.setLayerChannelKey(id, NativeEngine.CH_SWITCH,
+                        frame, index.toFloat())
+                    // Hold explicitly so long vowels survive step easing.
+                    NativeEngine.setLayerChannelKey(id, NativeEngine.CH_SWITCH,
+                        frame + hold - 1, index.toFloat())
+                    frame += hold
+                    keys += 2
+                }
+                JSONObject().put("layer", id).put("keys", keys)
+                    .put("endFrame", frame - 1)
+            }
+        }),
         Tool("vector.importSvg", "Import SVG artwork into a layer; new paths are appended.",
             schema(mapOf(
                 "svg" to prop("string", "SVG document text"),
