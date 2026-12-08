@@ -1304,6 +1304,40 @@ int switchActiveChild(int switchId, int frame) {
     return -1;
 }
 
+// Child names of a switch in the order the switch indexes them.
+std::vector<std::string> switchChildOrder(int parentId) {
+    std::vector<std::string> names;
+    if (parentId < 0 || parentId >= static_cast<int>(g.layers.size())) return names;
+    for (const Layer& l : g.layers)
+        if (l.parent == parentId) names.push_back(l.name);
+    return names;
+}
+
+// A switch key stores an index into the child list, but the artist thinks in
+// names (Moho stores the child's name on the channel). When the children are
+// reordered, deleted or reparented, each stored index is rewritten so every
+// key still selects the same child instead of whichever shape landed there.
+void remapSwitchChildKeys(int parentId, const std::vector<std::string>& before) {
+    if (parentId < 0 || parentId >= static_cast<int>(g.layers.size())) return;
+    Layer& sw = g.layers[parentId];
+    if (!sw.isSwitch || before.empty()) return;
+    std::vector<std::string> after = switchChildOrder(parentId);
+    if (after.empty()) return;
+    auto follow = [&](float value) -> float {
+        int idx = static_cast<int>(std::lround(value));
+        if (idx < 0 || idx >= static_cast<int>(before.size())) return value;
+        const std::string& name = before[idx];
+        for (size_t i = 0; i < after.size(); ++i)
+            if (after[i] == name) return static_cast<float>(i);
+        // The child is gone (it was deleted): keep the value inside the list.
+        float last = static_cast<float>(after.size() - 1);
+        return std::min(last, std::max(0.0f, value));
+    };
+    for (Key& k : sw.switchKeys) k.value = follow(k.value);
+    sw.switchBase = static_cast<int>(std::lround(follow(static_cast<float>(sw.switchBase))));
+    sw.base[CH_SWITCH] = static_cast<float>(sw.switchBase);
+}
+
 bool layerVisibleAt(int id, int frame) {
     int cur = id;
     int guard = 0;
@@ -4907,6 +4941,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_deleteLayer(JNIEnv*, jclass,
     if (g.layers.size() <= 1) return;
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     int inherited = g.layers[id].parent;
+    std::vector<std::string> switchOrder;
+    if (inherited >= 0 && inherited < static_cast<int>(g.layers.size()) &&
+        g.layers[inherited].isSwitch)
+        switchOrder = switchChildOrder(inherited);
     for (Layer& l : g.layers) if (l.parent == id) l.parent = inherited;
     g.layers.erase(g.layers.begin() + id);
     for (Layer& l : g.layers) {
@@ -4929,6 +4967,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_deleteLayer(JNIEnv*, jclass,
     else if (g.activeLayer == id) g.activeLayer = std::max(0, id - 1);
     if (g.activeLayer >= static_cast<int>(g.layers.size()))
         g.activeLayer = static_cast<int>(g.layers.size()) - 1;
+    if (!switchOrder.empty())
+        remapSwitchChildKeys(inherited > id ? inherited - 1 : inherited, switchOrder);
 }
 
 JNIEXPORT void JNICALL
@@ -4958,6 +4998,17 @@ Java_com_mantis_animation_nativebridge_NativeEngine_moveLayer(
     int to = id + delta;
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (to < 0 || to >= static_cast<int>(g.layers.size())) return;
+    // Reordering changes every child index, so remember the current order to
+    // keep switch keys pointing at the same child afterwards.
+    std::vector<std::pair<int, std::vector<std::string>>> switchOrders;
+    auto rememberOrder = [&](int parent) {
+        if (parent < 0 || parent >= static_cast<int>(g.layers.size())) return;
+        if (!g.layers[parent].isSwitch) return;
+        for (const auto& o : switchOrders) if (o.first == parent) return;
+        switchOrders.emplace_back(parent, switchChildOrder(parent));
+    };
+    rememberOrder(g.layers[id].parent);
+    rememberOrder(g.layers[to].parent);
     std::swap(g.layers[id], g.layers[to]);
     // Layer ids stay attached to their artwork; order is only stacking.
     for (Frame& f : g.frames) {
@@ -4976,6 +5027,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_moveLayer(
     for (Layer& l : g.layers) {
         if (l.parent == id) l.parent = to;
         else if (l.parent == to) l.parent = id;
+    }
+    for (auto& o : switchOrders) {
+        int p = o.first == id ? to : (o.first == to ? id : o.first);
+        remapSwitchChildKeys(p, o.second);
     }
 }
 
@@ -5010,7 +5065,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerParent(
         if (cur == id) return;
         cur = g.layers[cur].parent;
     }
+    int oldParent = g.layers[id].parent;
+    std::vector<std::string> oldOrder, newOrder;
+    if (oldParent >= 0 && oldParent < count && g.layers[oldParent].isSwitch)
+        oldOrder = switchChildOrder(oldParent);
+    if (parent >= 0 && g.layers[parent].isSwitch)
+        newOrder = switchChildOrder(parent);
     g.layers[id].parent = parent;
+    // Both switches lose or gain a child, so their stored indices shift.
+    if (!oldOrder.empty()) remapSwitchChildKeys(oldParent, oldOrder);
+    if (!newOrder.empty()) remapSwitchChildKeys(parent, newOrder);
 }
 
 // ---------------------------------------------------------------------------
