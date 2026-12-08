@@ -589,6 +589,95 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
             }
         },
+        Tool("style.list", "Named fill/stroke styles shared by shapes.", schema(emptyMap())) {
+            onUi {
+                val arr = JSONArray()
+                for (i in 0 until NativeEngine.styleCount()) {
+                    val info = NativeEngine.styleInfo(i).split("|")
+                    arr.put(JSONObject()
+                        .put("index", i)
+                        .put("name", info.getOrNull(0) ?: "")
+                        .put("fill", info.getOrNull(1)?.toIntOrNull() ?: 0)
+                        .put("stroke", info.getOrNull(2)?.toIntOrNull() ?: 0)
+                        .put("width", info.getOrNull(3)?.toFloatOrNull() ?: 0f)
+                        .put("hasFill", (info.getOrNull(4) ?: "0") == "1")
+                        .put("hasOutline", (info.getOrNull(5) ?: "1") == "1"))
+                }
+                JSONObject().put("styles", arr)
+            }
+        },
+        Tool("style.add", "Create a named style; returns its index.",
+            schema(mapOf(
+                "name" to prop("string", "Style name"),
+                "fill" to prop("integer", "Fill ARGB colour"),
+                "stroke" to prop("integer", "Stroke ARGB colour"),
+                "width" to prop("number", "Stroke width in paper units"),
+                "hasFill" to prop("boolean", "Fill the shape"),
+                "hasOutline" to prop("boolean", "Draw the outline")
+            ), listOf("name"))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                val index = NativeEngine.addStyle(args.getString("name"))
+                if (args.has("fill") || args.has("stroke") || args.has("width") ||
+                    args.has("hasFill") || args.has("hasOutline")) {
+                    val cur = NativeEngine.styleInfo(index).split("|")
+                    NativeEngine.setStyle(index,
+                        args.optInt("fill", cur.getOrNull(1)?.toIntOrNull() ?: 0xFF000000.toInt()),
+                        args.optInt("stroke", cur.getOrNull(2)?.toIntOrNull() ?: 0xFF000000.toInt()),
+                        args.optDouble("width", cur.getOrNull(3)?.toFloatOrNull()?.toDouble()
+                            ?: 0.002).toFloat(),
+                        args.optBoolean("hasFill", (cur.getOrNull(4) ?: "0") == "1"),
+                        args.optBoolean("hasOutline", (cur.getOrNull(5) ?: "1") == "1"))
+                }
+                JSONObject().put("index", index)
+            }
+        },
+        Tool("style.update", "Change a style; every shape using it restyles.",
+            schema(mapOf(
+                "index" to prop("integer", "Style index"),
+                "fill" to prop("integer", "Fill ARGB colour"),
+                "stroke" to prop("integer", "Stroke ARGB colour"),
+                "width" to prop("number", "Stroke width in paper units"),
+                "hasFill" to prop("boolean", "Fill the shape"),
+                "hasOutline" to prop("boolean", "Draw the outline")
+            ), listOf("index"))) { args ->
+            onUi {
+                val index = args.getInt("index")
+                require(index in 0 until NativeEngine.styleCount()) { "style $index does not exist" }
+                val cur = NativeEngine.styleInfo(index).split("|")
+                NativeEngine.pushUndo()
+                NativeEngine.setStyle(index,
+                    args.optInt("fill", cur.getOrNull(1)?.toIntOrNull() ?: 0xFF000000.toInt()),
+                    args.optInt("stroke", cur.getOrNull(2)?.toIntOrNull() ?: 0xFF000000.toInt()),
+                    args.optDouble("width", cur.getOrNull(3)?.toFloatOrNull()?.toDouble()
+                        ?: 0.002).toFloat(),
+                    args.optBoolean("hasFill", (cur.getOrNull(4) ?: "0") == "1"),
+                    args.optBoolean("hasOutline", (cur.getOrNull(5) ?: "1") == "1"))
+                JSONObject().put("index", index)
+            }
+        },
+        Tool("style.remove", "Delete a style; shapes using it keep their last look.",
+            schema(mapOf("index" to prop("integer", "Style index")), listOf("index"))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                NativeEngine.removeStyle(args.getInt("index"))
+                JSONObject().put("styles", NativeEngine.styleCount())
+            }
+        },
+        Tool("style.apply", "Attach a style to the selected shape, or -1 to detach.",
+            schema(mapOf(
+                "style" to prop("integer", "Style index, -1 to detach"),
+                "path" to prop("integer", "Path id, default the selected shape")
+            ), listOf("style"))) { args ->
+            onUi {
+                val path = if (args.has("path")) args.getInt("path")
+                    else NativeEngine.vectorSelectedPath()
+                require(path >= 0) { "select a shape first" }
+                NativeEngine.pushUndo()
+                NativeEngine.setPathStyle(path, args.getInt("style"))
+                JSONObject().put("path", path).put("style", NativeEngine.pathStyle(path))
+            }
+        },
         Tool("point.list", "Anchors of a layer's paths with their stable ids and positions.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id, default the active layer")

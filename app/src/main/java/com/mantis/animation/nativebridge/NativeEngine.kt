@@ -155,6 +155,18 @@ object NativeEngine {
         pathId: Int, fillColor: Int, strokeColor: Int, width: Float,
         hasFill: Boolean, hasOutline: Boolean
     )
+    /** Named styles: "name|fill|stroke|width|hasFill|hasOutline". */
+    external fun styleCount(): Int
+    external fun styleInfo(index: Int): String
+    external fun addStyle(name: String): Int
+    external fun setStyle(
+        index: Int, fillColor: Int, strokeColor: Int, width: Float,
+        hasFill: Boolean, hasOutline: Boolean
+    )
+    external fun removeStyle(index: Int)
+    external fun setPathStyle(pathId: Int, styleIndex: Int)
+    /** Style of a shape, or -1 when it uses its own colours. */
+    external fun pathStyle(pathId: Int): Int
     external fun vectorSetPointWidth(pathId: Int, anchorId: Int, width: Float)
     /** Keys the anchor's stroke width (point channel 2) at a frame. */
     external fun vectorSetPointWidthKeyed(

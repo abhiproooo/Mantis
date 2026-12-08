@@ -31,7 +31,7 @@ class ToolsPanel @JvmOverloads constructor(
         BIND_POINTS, ADD_WEIGHT, UNBIND_POINTS, BONE_SETTINGS, REST_POSE,
         DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE,
         CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_RESET,
-        CREATE_SHAPE, DELETE_SHAPE, COLOR_POINTS,
+        CREATE_SHAPE, DELETE_SHAPE, COLOR_POINTS, STYLES,
         WORKSPACE_FIT, WORKSPACE_RESET, WORKSPACE_ZOOM_IN, WORKSPACE_ZOOM_OUT,
         WORKSPACE_ONION, WORKSPACE_GUIDES
     }
@@ -104,7 +104,8 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ToolItem(CanvasView.Tool.LINE_WIDTH, IconButton.Icon.SIZE),
         Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
         Item.ToolItem(CanvasView.Tool.STROKE_EXPOSURE, IconButton.Icon.CURVE),
-        Item.ActionItem(Action.COLOR_POINTS, IconButton.Icon.COLOR)
+        Item.ActionItem(Action.COLOR_POINTS, IconButton.Icon.COLOR),
+        Item.ActionItem(Action.STYLES, IconButton.Icon.OPTIONS)
     )
 
     private val workspaceItems = listOf(

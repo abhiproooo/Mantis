@@ -53,6 +53,10 @@ struct Path {
     // Stroke exposure along the path, 0..1 from its start to its end.
     float exposureStart = 0.0f;
     float exposureEnd = 1.0f;
+    // Named style this shape follows, or -1 for its own colours. A styled
+    // shape takes fill, stroke, width and visibility from the style, so one
+    // edit restyles every shape using it (Moho's Styles panel).
+    int style = -1;
 };
 
 struct Shape {
@@ -217,6 +221,16 @@ struct Camera {
     std::vector<Key> keys[4];
 };
 
+// A named fill/stroke preset shared by shapes.
+struct Style {
+    std::string name = "Style";
+    int fillColor = 0xFF000000;
+    int strokeColor = 0xFF000000;
+    float width = 0.002f;
+    bool hasFill = false;
+    bool hasOutline = true;
+};
+
 struct Project {
     std::string name = "Untitled";
     int width = 1280;
@@ -251,6 +265,7 @@ struct Project {
     // note like "contact" or "lip sync start" is shared by every layer.
     struct Marker { int frame = 0; std::string name = "Marker"; };
     std::vector<Marker> markers;
+    std::vector<Style> styles;
     bool onionSkin = false; // editor aid only; never exported
     bool editRestPose = false; // ignore bone deformation while editing points
 };
@@ -1905,6 +1920,14 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
         a.outHandle = V2{xf.a * oh.x + xf.c * oh.y, xf.b * oh.x + xf.d * oh.y};
         a = mapAnchor(a, m);
     }
+    if (out.style >= 0 && out.style < static_cast<int>(g.styles.size())) {
+        const Style& st = g.styles[out.style];
+        out.fillColor = st.fillColor;
+        out.strokeColor = st.strokeColor;
+        out.strokeWidth = st.width;
+        out.hasFill = st.hasFill;
+        out.hasOutline = st.hasOutline;
+    }
     out.strokeWidth = in.strokeWidth * m.stroke * scale;
     return out;
 }
@@ -2241,7 +2264,16 @@ std::string shapeSvg(const Shape& s, int w, int h) {
     return o.str();
 }
 
-std::string pathSvg(const Path& p, int w, int h) {
+std::string pathSvg(const Path& in, int w, int h) {
+    Path p = in;
+    if (p.style >= 0 && p.style < static_cast<int>(g.styles.size())) {
+        const Style& st = g.styles[p.style];
+        p.fillColor = st.fillColor;
+        p.strokeColor = st.strokeColor;
+        p.strokeWidth = st.width;
+        p.hasFill = st.hasFill;
+        p.hasOutline = st.hasOutline;
+    }
     std::ostringstream d;
     bool move = true;
     int count = segmentCount(p);
@@ -2287,7 +2319,8 @@ std::string serializePath(const Path& p) {
     o << "V" << (p.closed ? 1 : 0) << "|" << (p.hasFill ? 1 : 0) << "|" << (p.hasOutline ? 1 : 0)
       << "|" << p.fillColor << "|" << p.strokeColor << "|" << p.strokeWidth << "|"
       << p.anchors.size() << "|" << p.segments.size() << "|" << p.layerId
-      << "|" << p.exposureStart << "|" << p.exposureEnd;
+      << "|" << p.exposureStart << "|" << p.exposureEnd
+      << "|" << p.style;
     for (const Anchor& a : p.anchors) {
         o << "/A" << a.pos.x << "," << a.pos.y << "," << a.inHandle.x << "," << a.inHandle.y
           << "," << a.outHandle.x << "," << a.outHandle.y << "," << a.curvature << ","
@@ -2316,6 +2349,7 @@ bool parsePathToken(const std::string& token, Path& p) {
     if (head.size() > 8) p.layerId = std::atoi(head[8].c_str());
     if (head.size() > 9) p.exposureStart = static_cast<float>(std::atof(head[9].c_str()));
     if (head.size() > 10) p.exposureEnd = static_cast<float>(std::atof(head[10].c_str()));
+    if (head.size() > 11) p.style = std::atoi(head[11].c_str());
     for (size_t i = 1; i < pieces.size(); ++i) {
         if (pieces[i].size() < 2 || pieces[i][0] == 'S') {
             if (pieces[i].size() >= 2 && pieces[i][0] == 'S') {
@@ -2448,6 +2482,13 @@ std::string serialize() {
     if (!g.bgImage.empty()) o << "I" << sanitize(g.bgImage) << ";";
     for (const Project::Marker& m : g.markers)
         o << "V" << m.frame << "," << sanitize(m.name) << ";";
+    if (!g.styles.empty()) {
+        o << "O" << g.styles.size() << ";";
+        for (const Style& st : g.styles)
+            o << "o" << sanitize(st.name) << "," << st.fillColor << ","
+              << st.strokeColor << "," << st.width << ","
+              << (st.hasFill ? 1 : 0) << "," << (st.hasOutline ? 1 : 0) << ";";
+    }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -2748,6 +2789,22 @@ void load(const std::string& data) {
             next.bgImage = t[index].substr(1);
         }
         ++index;
+    }
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'O') {
+        int styleCount = std::atoi(t[index].substr(1).c_str());
+        ++index;
+        for (int si = 0; si < styleCount && index < t.size(); ++si, ++index) {
+            if (t[index].empty() || t[index][0] != 'o') continue;
+            std::vector<std::string> sp = split(t[index].substr(1), ',');
+            Style st;
+            if (sp.size() > 0) st.name = sp[0];
+            if (sp.size() > 1) st.fillColor = std::atoi(sp[1].c_str());
+            if (sp.size() > 2) st.strokeColor = std::atoi(sp[2].c_str());
+            if (sp.size() > 3) st.width = static_cast<float>(std::atof(sp[3].c_str()));
+            if (sp.size() > 4) st.hasFill = std::atoi(sp[4].c_str()) != 0;
+            if (sp.size() > 5) st.hasOutline = std::atoi(sp[5].c_str()) != 0;
+            next.styles.push_back(st);
+        }
     }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
         Frame f;
@@ -4256,7 +4313,85 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetStyle(
     p.strokeWidth = width;
     p.hasFill = hasFill == JNI_TRUE;
     p.hasOutline = hasOutline == JNI_TRUE;
+    // A hand edit detaches the shape from its named style, as in Moho.
+    p.style = -1;
     for (Anchor& a : p.anchors) a.width = width;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_styleCount(JNIEnv*, jclass) {
+    return static_cast<jint>(g.styles.size());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_styleInfo(
+        JNIEnv* env, jclass, jint index) {
+    if (index < 0 || index >= static_cast<int>(g.styles.size()))
+        return env->NewStringUTF("");
+    const Style& st = g.styles[index];
+    std::ostringstream o;
+    o << st.name << "|" << st.fillColor << "|" << st.strokeColor << "|" << st.width
+      << "|" << (st.hasFill ? 1 : 0) << "|" << (st.hasOutline ? 1 : 0);
+    return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_addStyle(
+        JNIEnv* env, jclass, jstring name) {
+    Style st;
+    if (name != nullptr) {
+        const char* chars = env->GetStringUTFChars(name, nullptr);
+        if (chars) {
+            st.name = chars;
+            env->ReleaseStringUTFChars(name, chars);
+        }
+    }
+    if (st.name.empty()) st.name = "Style " + std::to_string(g.styles.size() + 1);
+    g.styles.push_back(st);
+    return static_cast<jint>(g.styles.size()) - 1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setStyle(
+        JNIEnv*, jclass, jint index, jint fillColor, jint strokeColor, jfloat width,
+        jboolean hasFill, jboolean hasOutline) {
+    if (index < 0 || index >= static_cast<int>(g.styles.size())) return;
+    Style& st = g.styles[index];
+    st.fillColor = fillColor;
+    st.strokeColor = strokeColor;
+    st.width = width;
+    st.hasFill = hasFill == JNI_TRUE;
+    st.hasOutline = hasOutline == JNI_TRUE;
+}
+
+// Removing a style detaches every shape that used it and shifts the links of
+// shapes using later styles down by one.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeStyle(JNIEnv*, jclass, jint index) {
+    if (index < 0 || index >= static_cast<int>(g.styles.size())) return;
+    g.styles.erase(g.styles.begin() + index);
+    for (Frame& f : g.frames) {
+        for (Path& p : f.paths) {
+            if (p.style == index) p.style = -1;
+            else if (p.style > index) --p.style;
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setPathStyle(
+        JNIEnv*, jclass, jint pathId, jint styleIndex) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    if (styleIndex >= static_cast<int>(g.styles.size())) styleIndex = -1;
+    f.paths[pathId].style = styleIndex;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_pathStyle(JNIEnv*, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return -1;
+    return f.paths[pathId].style;
 }
 
 JNIEXPORT jfloatArray JNICALL

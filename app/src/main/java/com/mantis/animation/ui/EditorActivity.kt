@@ -596,6 +596,7 @@ class EditorActivity : Activity() {
                 }
             }
             ToolsPanel.Action.COLOR_POINTS -> colorDialog { canvas.applySelectedPointColor(it) }
+            ToolsPanel.Action.STYLES -> showStylesDialog()
             ToolsPanel.Action.WORKSPACE_FIT -> canvas.fitView()
             ToolsPanel.Action.WORKSPACE_RESET -> canvas.resetView()
             ToolsPanel.Action.WORKSPACE_ZOOM_IN -> canvas.zoomBy(1.25f)
@@ -2912,6 +2913,91 @@ class EditorActivity : Activity() {
     private val blendNames = arrayOf("Normal", "Multiply", "Screen", "Add", "Overlay",
         "Darken", "Lighten", "Difference", "Exclusion", "Color Dodge", "Color Burn",
         "Hard Light", "Soft Light")
+
+    /**
+     * Named styles, Moho's shared fill/stroke presets. Styles are stored in the
+     * document, so editing one restyles every shape that follows it.
+     */
+    private fun showStylesDialog() {
+        val names = ArrayList<String>()
+        names.add("New style\u2026")
+        for (i in 0 until NativeEngine.styleCount()) {
+            val info = NativeEngine.styleInfo(i).split("|")
+            names.add(info.getOrNull(0)?.ifBlank { "Style ${i + 1}" } ?: "Style ${i + 1}")
+        }
+        AlertDialog.Builder(this).setTitle("Styles").setItems(names.toTypedArray()) { _, which ->
+            if (which == 0) {
+                NativeEngine.pushUndo()
+                NativeEngine.addStyle("Style ${NativeEngine.styleCount() + 1}")
+                canvas.invalidate()
+                showStylesDialog()
+            } else {
+                showStyleActions(which - 1)
+            }
+        }.show()
+    }
+
+    private fun showStyleActions(index: Int) {
+        val info = NativeEngine.styleInfo(index).split("|")
+        val name = info.getOrNull(0) ?: "Style ${index + 1}"
+        val items = arrayOf(
+            "Apply to selected shape",
+            "Detach selected shape",
+            "Fill colour\u2026",
+            "Stroke colour\u2026",
+            "Line width\u2026",
+            "Delete style"
+        )
+        AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
+            val path = NativeEngine.vectorSelectedPath()
+            when (which) {
+                0 -> {
+                    if (path < 0) { toast("Select a shape first"); return@setItems }
+                    NativeEngine.pushUndo()
+                    NativeEngine.setPathStyle(path, index)
+                    canvas.invalidate()
+                }
+                1 -> {
+                    if (path < 0) { toast("Select a shape first"); return@setItems }
+                    NativeEngine.pushUndo()
+                    NativeEngine.setPathStyle(path, -1)
+                    canvas.invalidate()
+                }
+                2 -> colorDialog("Fill colour") { picked ->
+                    NativeEngine.pushUndo()
+                    NativeEngine.setStyle(index, picked,
+                        info.getOrNull(2)?.toIntOrNull() ?: Color.BLACK,
+                        info.getOrNull(3)?.toFloatOrNull() ?: 0.002f,
+                        true, (info.getOrNull(5) ?: "1") == "1")
+                    canvas.invalidate()
+                }
+                3 -> colorDialog("Stroke colour") { picked ->
+                    NativeEngine.pushUndo()
+                    NativeEngine.setStyle(index,
+                        info.getOrNull(1)?.toIntOrNull() ?: Color.BLACK, picked,
+                        info.getOrNull(3)?.toFloatOrNull() ?: 0.002f,
+                        (info.getOrNull(4) ?: "0") == "1", true)
+                    canvas.invalidate()
+                }
+                4 -> seekDialog("Line width", 1, 40,
+                    ((info.getOrNull(3)?.toFloatOrNull() ?: 0.002f) * 1000).toInt()) {
+                    NativeEngine.pushUndo()
+                    NativeEngine.setStyle(index,
+                        info.getOrNull(1)?.toIntOrNull() ?: Color.BLACK,
+                        info.getOrNull(2)?.toIntOrNull() ?: Color.BLACK,
+                        it / 1000f,
+                        (info.getOrNull(4) ?: "0") == "1",
+                        (info.getOrNull(5) ?: "1") == "1")
+                    canvas.invalidate()
+                }
+                5 -> {
+                    NativeEngine.pushUndo()
+                    NativeEngine.removeStyle(index)
+                    canvas.invalidate()
+                }
+            }
+        }.show()
+    }
 
     private fun showBlendPicker(index: Int) {
         val info = NativeEngine.layerInfo(index).split("|")
