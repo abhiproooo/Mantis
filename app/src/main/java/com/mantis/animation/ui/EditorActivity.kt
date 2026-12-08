@@ -3798,6 +3798,11 @@ class EditorActivity : Activity() {
         limits.addView(minEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         limits.addView(maxEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         box.addView(limits)
+        val labelBox = CheckBox(this).apply {
+            text = "Show bone name in overlay"
+            isChecked = (info.getOrNull(18) ?: "0") == "1"
+        }
+        box.addView(labelBox)
         val constraintsBox = CheckBox(this).apply {
             text = "Angle constraints enabled"
             isChecked = (info.getOrNull(17) ?: "1") == "1"
@@ -3926,6 +3931,7 @@ class EditorActivity : Activity() {
                     maxEdit.text.toString().toFloatOrNull()?.toDouble() ?: 180.0).toFloat()
                 NativeEngine.setBoneLimits(layer, bone, minA, maxA)
                 NativeEngine.setBoneConstraints(layer, bone, constraintsBox.isChecked)
+                NativeEngine.setBoneShowLabel(layer, bone, labelBox.isChecked)
                 NativeEngine.setBoneLocked(layer, bone, lockBox.isChecked)
                 NativeEngine.setBoneHidden(layer, bone, hiddenBox.isChecked)
                 NativeEngine.setBoneShy(layer, bone, shyBox.isChecked)

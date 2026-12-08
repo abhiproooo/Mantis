@@ -422,7 +422,8 @@ class MantisTools(private val context: Context) {
                         .put("angleControlParent", info.getOrNull(14)?.toIntOrNull() ?: -1)
                         .put("angleControlScale", info.getOrNull(15)?.toFloatOrNull() ?: 1f)
                         .put("angleControlDelay", info.getOrNull(16)?.toIntOrNull() ?: 0)
-                        .put("constraints", (info.getOrNull(17) ?: "1") == "1"))
+                        .put("constraints", (info.getOrNull(17) ?: "1") == "1")
+                        .put("showLabel", (info.getOrNull(18) ?: "0") == "1"))
                 }
                 JSONObject().put("layer", id)
                     .put("keys", NativeEngine.boneKeyString(id))
@@ -660,7 +661,8 @@ class MantisTools(private val context: Context) {
                 "angleControlParent" to prop("integer", "Bone whose angle this follows, -1 none"),
                 "angleControlScale" to prop("number", "Angle control scale, default 1"),
                 "angleControlDelay" to prop("integer", "Angle control delay in frames, default 0"),
-                "constraints" to prop("boolean", "Enable the angle limits")
+                "constraints" to prop("boolean", "Enable the angle limits"),
+                "showLabel" to prop("boolean", "Show the bone name in the overlay")
             ), listOf("layer", "bone"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -683,6 +685,8 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setBoneLocked(id, bone, args.getBoolean("locked"))
                 if (args.has("parent"))
                     NativeEngine.setBoneParent(id, bone, args.getInt("parent"))
+                if (args.has("showLabel"))
+                    NativeEngine.setBoneShowLabel(id, bone, args.getBoolean("showLabel"))
                 if (args.has("constraints"))
                     NativeEngine.setBoneConstraints(id, bone, args.getBoolean("constraints"))
                 if (args.has("ignoredByIk"))

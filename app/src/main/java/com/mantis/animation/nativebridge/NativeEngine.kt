@@ -362,6 +362,7 @@ object NativeEngine {
     external fun setBoneIgnoredByIk(id: Int, bone: Int, value: Boolean)
     /** Fixed-angle bones keep their rest world direction. */
     external fun setBoneConstraints(id: Int, bone: Int, value: Boolean)
+    external fun setBoneShowLabel(id: Int, bone: Int, value: Boolean)
     external fun setBoneFixedAngle(id: Int, bone: Int, value: Boolean)
     /** This bone's angle follows another bone's angle change scaled/delayed. */
     external fun setBoneAngleControl(

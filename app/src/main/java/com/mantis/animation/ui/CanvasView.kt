@@ -685,11 +685,14 @@ class CanvasView @JvmOverloads constructor(
                 }
                 canvas.drawPath(tri, boneFillPaint)
             }
-            if (active) {
-                // Name the selected bone so a dense rig stays readable.
-                boneLabelPaint.color = Color.parseColor("#FFFFB74D")
+            // Label bones flagged to show their name, plus the selected one.
+            if (active || (boneInfo.getOrNull(18) ?: "0") == "1") {
+                boneLabelPaint.color = Color.parseColor(
+                    if (active) "#FFFFB74D" else "#E0FFFFFF")
                 canvas.drawText(boneInfo.getOrNull(0) ?: "",
                     poseH.x + 6f * density, poseH.y - 6f * density, boneLabelPaint)
+            }
+            if (active) {
                 // Influence radius: points inside it follow this bone.
                 bonePaint.color = Color.parseColor("#33FF6D00")
                 bonePaint.strokeWidth = 1f * density
