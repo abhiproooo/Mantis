@@ -1750,10 +1750,53 @@ class EditorActivity : Activity() {
                         Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
                     layoutParams = LinearLayout.LayoutParams(cell, Ui.dp(this@EditorActivity, 14))
                     setOnClickListener { goToFrame(fi) }
+                    // Long-press the ruler to drop a named marker, as Moho's
+                    // timeline markers do.
+                    setOnLongClickListener { markerDialog(fi); true }
                     playheadCells.add(Triple(fi, this, true))
                 })
             }
         })
+
+        // Timeline markers: one row of flags shared by the whole document.
+        val markers = HashMap<Int, Pair<Int, String>>()
+        for (mi in 0 until NativeEngine.markerCount()) {
+            val parts = NativeEngine.markerInfo(mi).split("|")
+            val fr = parts.getOrNull(0)?.toIntOrNull() ?: continue
+            markers[fr] = Pair(mi, parts.getOrNull(1) ?: "Marker")
+        }
+        if (markers.isNotEmpty()) {
+            frameRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@EditorActivity).apply {
+                    text = "\u2691 marks"
+                    textSize = 9f
+                    maxLines = 1
+                    setTextColor(Color.parseColor("#FFCE93D8"))
+                    layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 18))
+                })
+                for (fi in 0 until displayCount) {
+                    val mark = markers[fi]
+                    addView(TextView(this@EditorActivity).apply {
+                        text = if (mark != null) "\u2691" else ""
+                        textSize = 8f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.parseColor("#FFCE93D8"))
+                        setBackgroundColor(if (fi == canvas.frameIndex)
+                            Color.parseColor("#33FF6D00") else Color.TRANSPARENT)
+                        layoutParams = LinearLayout.LayoutParams(
+                            cell, Ui.dp(this@EditorActivity, 18))
+                        playheadCells.add(Triple(fi, this, false))
+                        setOnClickListener { goToFrame(fi) }
+                        if (mark != null) setOnLongClickListener {
+                            markerDialog(fi)
+                            true
+                        }
+                    })
+                }
+            })
+        }
         if (timelineMode == 1) {
             renderGraphRows()
             return
@@ -2589,6 +2632,45 @@ class EditorActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this@EditorActivity, 20))
             setOnClickListener { onClick() }
         }
+
+    /**
+     * Adds a marker on [frame], or edits the one already there: rename, delete
+     * or seek to it.
+     */
+    private fun markerDialog(frame: Int) {
+        var index = -1
+        var current = ""
+        for (mi in 0 until NativeEngine.markerCount()) {
+            val parts = NativeEngine.markerInfo(mi).split("|")
+            if (parts.getOrNull(0)?.toIntOrNull() == frame) {
+                index = mi
+                current = parts.getOrNull(1) ?: ""
+                break
+            }
+        }
+        val input = EditText(this).apply {
+            hint = "Marker name"
+            setText(current)
+            setSelection(text.length)
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Marker at frame $frame")
+            .setView(ScrollView(this).apply { addView(input) })
+            .setPositiveButton(if (index < 0) "Add" else "Rename") { _, _ ->
+                val name = input.text.toString().ifBlank { "Marker" }
+                NativeEngine.pushUndo()
+                if (index < 0) NativeEngine.addMarker(frame, name)
+                else NativeEngine.setMarkerName(index, name)
+                renderTimeline()
+            }
+            .setNegativeButton("Cancel", null)
+        if (index >= 0) builder.setNeutralButton("Delete") { _, _ ->
+            NativeEngine.pushUndo()
+            NativeEngine.removeMarker(index)
+            renderTimeline()
+        }
+        builder.show()
+    }
 
     private fun goToFrame(index: Int) {
         // Scrubbing past the end grows the timeline (the last pose repeats).

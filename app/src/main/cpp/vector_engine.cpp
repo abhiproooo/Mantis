@@ -243,6 +243,10 @@ struct Project {
     std::string audioEnvelope;
     // Background picture file name, drawn behind every layer.
     std::string bgImage;
+    // Named timeline markers (Moho's timeline markers): document level, so a
+    // note like "contact" or "lip sync start" is shared by every layer.
+    struct Marker { int frame = 0; std::string name = "Marker"; };
+    std::vector<Marker> markers;
     bool onionSkin = false; // editor aid only; never exported
     bool editRestPose = false; // ignore bone deformation while editing points
 };
@@ -2380,6 +2384,8 @@ std::string serialize() {
         o << "X" << sanitize(g.audioName) << "|" << g.audioDurationMs
           << "|" << g.audioEnvelope << ";";
     if (!g.bgImage.empty()) o << "I" << sanitize(g.bgImage) << ";";
+    for (const Project::Marker& m : g.markers)
+        o << "V" << m.frame << "," << sanitize(m.name) << ";";
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -2660,8 +2666,14 @@ void load(const std::string& data) {
     }
     // Audio and background references, in whichever order they were written.
     while (index < t.size() && !t[index].empty() &&
-           (t[index][0] == 'X' || t[index][0] == 'I')) {
-        if (t[index][0] == 'X') {
+           (t[index][0] == 'X' || t[index][0] == 'I' || t[index][0] == 'V')) {
+        if (t[index][0] == 'V') {
+            std::vector<std::string> mp = split(t[index].substr(1), ',');
+            Project::Marker m;
+            if (mp.size() > 0) m.frame = std::atoi(mp[0].c_str());
+            if (mp.size() > 1) m.name = mp[1];
+            next.markers.push_back(m);
+        } else if (t[index][0] == 'X') {
             std::vector<std::string> xp = split(t[index].substr(1), '|');
             if (xp.size() > 0) next.audioName = xp[0];
             if (xp.size() > 1) next.audioDurationMs = std::atoi(xp[1].c_str());
@@ -3015,6 +3027,70 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setProjectName(
     const char* chars = env->GetStringUTFChars(name, nullptr);
     g.name = chars ? chars : "Untitled";
     if (chars) env->ReleaseStringUTFChars(name, chars);
+}
+
+// Timeline markers: "frame|name" per entry, in frame order.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_markerCount(JNIEnv*, jclass) {
+    return static_cast<jint>(g.markers.size());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_markerInfo(
+        JNIEnv* env, jclass, jint index) {
+    if (index < 0 || index >= static_cast<int>(g.markers.size()))
+        return env->NewStringUTF("");
+    std::ostringstream o;
+    o << g.markers[index].frame << "|" << g.markers[index].name;
+    return env->NewStringUTF(o.str().c_str());
+}
+
+// Adding at a frame that already has a marker renames it instead of stacking.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_addMarker(
+        JNIEnv* env, jclass, jint frame, jstring name) {
+    std::string text = "Marker";
+    if (name != nullptr) {
+        const char* chars = env->GetStringUTFChars(name, nullptr);
+        if (chars) {
+            text = chars;
+            env->ReleaseStringUTFChars(name, chars);
+        }
+    }
+    int fr = std::max(0, static_cast<int>(frame));
+    for (size_t i = 0; i < g.markers.size(); ++i) {
+        if (g.markers[i].frame != fr) continue;
+        g.markers[i].name = text;
+        return static_cast<jint>(i);
+    }
+    Project::Marker m;
+    m.frame = fr;
+    m.name = text;
+    g.markers.push_back(m);
+    std::sort(g.markers.begin(), g.markers.end(),
+        [](const Project::Marker& a, const Project::Marker& b) {
+            return a.frame < b.frame;
+        });
+    for (size_t i = 0; i < g.markers.size(); ++i)
+        if (g.markers[i].frame == fr) return static_cast<jint>(i);
+    return static_cast<jint>(g.markers.size()) - 1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setMarkerName(
+        JNIEnv* env, jclass, jint index, jstring name) {
+    if (index < 0 || index >= static_cast<int>(g.markers.size()) || name == nullptr) return;
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    if (chars) {
+        g.markers[index].name = chars;
+        env->ReleaseStringUTFChars(name, chars);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeMarker(JNIEnv*, jclass, jint index) {
+    if (index < 0 || index >= static_cast<int>(g.markers.size())) return;
+    g.markers.erase(g.markers.begin() + index);
 }
 
 JNIEXPORT jint JNICALL

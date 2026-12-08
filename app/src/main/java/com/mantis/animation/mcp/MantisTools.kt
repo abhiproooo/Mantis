@@ -304,6 +304,40 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("currentFrame", NativeEngine.currentFrame())
             }
         },
+        Tool("marker.list", "Timeline markers of the document.", schema(emptyMap())) {
+            onUi {
+                val arr = JSONArray()
+                for (i in 0 until NativeEngine.markerCount()) {
+                    val parts = NativeEngine.markerInfo(i).split("|")
+                    arr.put(JSONObject()
+                        .put("index", i)
+                        .put("frame", parts.getOrNull(0)?.toIntOrNull() ?: 0)
+                        .put("name", parts.getOrNull(1) ?: "Marker"))
+                }
+                JSONObject().put("markers", arr)
+            }
+        },
+        Tool("marker.add", "Add a named marker, or rename the one on that frame.",
+            schema(mapOf(
+                "frame" to prop("integer", "Frame number"),
+                "name" to prop("string", "Marker name")
+            ), listOf("frame"))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                val frame = args.getInt("frame")
+                    .coerceIn(0, NativeEngine.frameCount() - 1)
+                val index = NativeEngine.addMarker(frame, args.optString("name", "Marker"))
+                JSONObject().put("index", index).put("frame", frame)
+            }
+        },
+        Tool("marker.remove", "Delete a timeline marker by index.",
+            schema(mapOf("index" to prop("integer", "Marker index")), listOf("index"))) { args ->
+            onUi {
+                NativeEngine.pushUndo()
+                NativeEngine.removeMarker(args.getInt("index"))
+                JSONObject().put("markers", NativeEngine.markerCount())
+            }
+        },
         Tool("bone.list", "Bones of a layer with rest and posed positions.",
             schema(mapOf("layer" to prop("integer", "Layer id")), listOf("layer"))) { args ->
             onUi {

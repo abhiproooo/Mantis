@@ -14,6 +14,13 @@ object NativeEngine {
     external fun setProjectName(name: String)
 
     external fun frameCount(): Int
+    /** Timeline markers; each entry is "frame|name". */
+    external fun markerCount(): Int
+    external fun markerInfo(index: Int): String
+    /** Adds a marker, or renames the one already on that frame. */
+    external fun addMarker(frame: Int, name: String): Int
+    external fun setMarkerName(index: Int, name: String)
+    external fun removeMarker(index: Int)
     external fun currentFrame(): Int
     external fun selectFrame(index: Int)
     external fun addFrame()
