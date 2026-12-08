@@ -2486,15 +2486,17 @@ void load(const std::string& data) {
                 [](const Key& a, const Key& b) { return a.frame < b.frame; });
         }
     }
-    if (index < t.size() && !t[index].empty() && t[index][0] == 'I') {
-        next.bgImage = t[index].substr(1);
-        ++index;
-    }
-    if (index < t.size() && !t[index].empty() && t[index][0] == 'X') {
-        std::vector<std::string> xp = split(t[index].substr(1), '|');
-        if (xp.size() > 0) next.audioName = xp[0];
-        if (xp.size() > 1) next.audioDurationMs = std::atoi(xp[1].c_str());
-        if (xp.size() > 2) next.audioEnvelope = xp[2];
+    // Audio and background references, in whichever order they were written.
+    while (index < t.size() && !t[index].empty() &&
+           (t[index][0] == 'X' || t[index][0] == 'I')) {
+        if (t[index][0] == 'X') {
+            std::vector<std::string> xp = split(t[index].substr(1), '|');
+            if (xp.size() > 0) next.audioName = xp[0];
+            if (xp.size() > 1) next.audioDurationMs = std::atoi(xp[1].c_str());
+            if (xp.size() > 2) next.audioEnvelope = xp[2];
+        } else {
+            next.bgImage = t[index].substr(1);
+        }
         ++index;
     }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
