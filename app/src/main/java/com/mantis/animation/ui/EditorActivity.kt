@@ -2770,7 +2770,7 @@ class EditorActivity : Activity() {
         box.addView(strengthLabel)
         val strengthSeek = SeekBar(this).apply {
             max = 100
-            progress = (strength * 100).toInt().coerceIn(1, 100)
+            progress = (strength * 100).toInt().coerceIn(0, 100)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
                     strengthLabel.text = "Influence $value"
@@ -2780,6 +2780,11 @@ class EditorActivity : Activity() {
             })
         }
         box.addView(strengthSeek)
+        val controlBox = CheckBox(this).apply {
+            text = "Control bone (no deformation)"
+            isChecked = strength <= 0.001f
+        }
+        box.addView(controlBox)
 
         box.addView(TextView(this).apply { text = "Target bone (aim constraint)" })
         val targetNames = ArrayList<String>()
@@ -2838,7 +2843,8 @@ class EditorActivity : Activity() {
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Apply") { _, _ ->
                 NativeEngine.pushUndo()
-                NativeEngine.setBoneStrength(layer, bone, strengthSeek.progress / 100f)
+                NativeEngine.setBoneStrength(layer, bone,
+                    if (controlBox.isChecked) 0f else strengthSeek.progress / 100f)
                 NativeEngine.setBoneTarget(layer, bone,
                     targetIds[targetSpinner.selectedItemPosition])
                 val minA = Math.toRadians(
@@ -2869,7 +2875,7 @@ class EditorActivity : Activity() {
         if (bone < 0) { toast("Select a bone first"); return }
         val strength = NativeEngine.boneInfo(layer, bone).split("|")
             .getOrNull(2)?.toFloatOrNull() ?: 0.2f
-        seekDialog("Bone influence", 1, 100, (strength * 100).toInt()) {
+        seekDialog("Bone influence", 0, 100, (strength * 100).toInt()) {
             NativeEngine.pushUndo()
             NativeEngine.setBoneStrength(layer, bone, it / 100f)
             canvas.invalidate()

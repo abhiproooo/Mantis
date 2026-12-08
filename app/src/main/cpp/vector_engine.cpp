@@ -4867,7 +4867,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneStrength(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    g.layers[id].bones[bone].strength = std::max(0.01f, strength);
+    // Zero is allowed: a control bone drives actions without deforming art.
+    g.layers[id].bones[bone].strength = std::max(0.0f, strength);
 }
 
 JNIEXPORT void JNICALL

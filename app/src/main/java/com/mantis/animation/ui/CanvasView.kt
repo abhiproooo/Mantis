@@ -164,6 +164,9 @@ class CanvasView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
     }
     private val boneFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val boneLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 9f * resources.displayMetrics.density
+    }
 
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -613,8 +616,8 @@ class CanvasView @JvmOverloads constructor(
             val restT = toView(data[o + 3], data[o + 4])
             val active = i == selected
             val isPin = data[o + 11] < 1e-5f
-            val boneSet = NativeEngine.boneInfo(layer, i).split("|")
-                .getOrNull(8)?.toIntOrNull() ?: 0
+            val boneInfo = NativeEngine.boneInfo(layer, i).split("|")
+            val boneSet = boneInfo.getOrNull(8)?.toIntOrNull() ?: 0
             val inSet = boneSet == activeSet
             // Rest pose stays faint so a pose reads against it.
             bonePaint.color = Color.parseColor("#55FFFFFF")
@@ -652,6 +655,10 @@ class CanvasView @JvmOverloads constructor(
                 canvas.drawPath(tri, boneFillPaint)
             }
             if (active) {
+                // Name the selected bone so a dense rig stays readable.
+                boneLabelPaint.color = Color.parseColor("#FFFFB74D")
+                canvas.drawText(boneInfo.getOrNull(0) ?: "",
+                    poseH.x + 6f * density, poseH.y - 6f * density, boneLabelPaint)
                 // Influence radius: points inside it follow this bone.
                 bonePaint.color = Color.parseColor("#33FF6D00")
                 bonePaint.strokeWidth = 1f * density
