@@ -2926,6 +2926,7 @@ class EditorActivity : Activity() {
         val flipV = flips.getOrNull(1) == "1"
         val blendMode = info.getOrNull(15)?.toIntOrNull() ?: 0
         val dofImmune = (info.getOrNull(17) ?: "0") == "1"
+        val frameByFrame = (info.getOrNull(18) ?: "0") == "1"
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -2943,6 +2944,7 @@ class EditorActivity : Activity() {
             if (flipV) "Flip vertical: on" else "Flip vertical: off",
             "Blend mode: ${blendNames[blendMode.coerceIn(0, blendNames.size - 1)]}\u2026",
             if (dofImmune) "Depth-of-field immune: on" else "Depth-of-field immune: off",
+            if (frameByFrame) "Frame by frame: on" else "Frame by frame: off",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -2965,7 +2967,11 @@ class EditorActivity : Activity() {
                     NativeEngine.pushUndo()
                     NativeEngine.setLayerDofImmune(index, !dofImmune)
                 }
-                12 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                12 -> {
+                    NativeEngine.pushUndo()
+                    NativeEngine.setLayerFrameByFrame(index, !frameByFrame)
+                }
+                13 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()

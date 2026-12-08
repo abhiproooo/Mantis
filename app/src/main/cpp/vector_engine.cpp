@@ -188,6 +188,9 @@ struct Layer {
     int smearFrames = 0;
     // Depth-of-field immunity: this layer stays sharp when document DOF is on.
     bool dofImmune = false;
+    // Frame-by-frame drawing (Moho's switch-layer flag): a newly added frame
+    // starts blank on this layer instead of holding the previous drawing.
+    bool frameByFrame = false;
     // Layer blend mode, as in Moho: 0 normal, 1 multiply, 2 screen, 3 add,
     // 4 overlay, 5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge,
     // 10 color burn, 11 hard light, 12 soft light.
@@ -2506,6 +2509,7 @@ std::string serialize() {
         if (l.smearFrames > 0) o << "|H" << l.smearFrames;
         if (l.blend != 0) o << "|F" << l.blend;
         if (l.dofImmune) o << "|D1";
+        if (l.frameByFrame) o << "|Y1";
         if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f)
             o << "|G" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
         for (const PointTrack& tr : l.pointTracks) {
@@ -2690,6 +2694,10 @@ void load(const std::string& data) {
                 }
                 if (kv.size() > 1 && kv[0] == 'D') {
                     l.dofImmune = std::atoi(kv.substr(1).c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'Y') {
+                    l.frameByFrame = std::atoi(kv.substr(1).c_str()) != 0;
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'E') {
@@ -3349,13 +3357,33 @@ Java_com_mantis_animation_nativebridge_NativeEngine_selectFrame(JNIEnv*, jclass,
 }
 
 JNIEXPORT void JNICALL
+// Removes one layer's drawings (shapes and paths) from a frame copy.
+static void blankFrameByFrameLayers(Frame& f) {
+    std::vector<char> fbf(g.layers.size(), 0);
+    bool any = false;
+    for (size_t i = 0; i < g.layers.size(); ++i) {
+        fbf[i] = g.layers[i].frameByFrame ? 1 : 0;
+        any = any || fbf[i] != 0;
+    }
+    if (!any) return;
+    auto owned = [&](int layerId) {
+        return layerId >= 0 && layerId < static_cast<int>(fbf.size()) && fbf[layerId];
+    };
+    f.shapes.erase(std::remove_if(f.shapes.begin(), f.shapes.end(),
+        [&](const Shape& sh) { return owned(sh.layerId); }), f.shapes.end());
+    f.paths.erase(std::remove_if(f.paths.begin(), f.paths.end(),
+        [&](const Path& pt) { return owned(pt.layerId); }), f.paths.end());
+}
+
+JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_addFrame(JNIEnv*, jclass) {
     // Keyframe workflow: a new frame holds the current pose, so layer channels
-    // can animate it. (Frame-by-frame blank frames are the exception, not the
-    // default; Clear Frame still empties one.)
+    // can animate it. Frame-by-frame layers are the exception: they start
+    // blank, ready for the next hand drawing (Clear Frame still empties any).
     shiftAllKeysAfter(g.current, 1);
     g.frames.insert(g.frames.begin() + g.current + 1, g.frames[g.current]);
     ++g.current;
+    blankFrameByFrameLayers(g.frames[g.current]);
 }
 
 // Sets the timeline length directly: extends by repeating the last pose (the
@@ -3364,7 +3392,10 @@ JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setFrameCount(JNIEnv*, jclass, jint count) {
     if (g.frames.empty()) g.frames.push_back(Frame());
     int target = std::max(1, static_cast<int>(count));
-    while (static_cast<int>(g.frames.size()) < target) g.frames.push_back(g.frames.back());
+    while (static_cast<int>(g.frames.size()) < target) {
+        g.frames.push_back(g.frames.back());
+        blankFrameByFrameLayers(g.frames.back());
+    }
     if (static_cast<int>(g.frames.size()) > target) g.frames.resize(target);
     if (g.current >= static_cast<int>(g.frames.size()))
         g.current = static_cast<int>(g.frames.size()) - 1;
@@ -6547,7 +6578,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << l.smearFrames
       << "|" << l.blend
       << "|" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity
-      << "|" << (l.dofImmune ? 1 : 0);
+      << "|" << (l.dofImmune ? 1 : 0)
+      << "|" << (l.frameByFrame ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6574,6 +6606,14 @@ Java_com_mantis_animation_nativebridge_NativeEngine_depthOfFieldInfo(JNIEnv* env
     o << (g.dofEnabled ? 1 : 0) << "|" << g.focusDepth << "|" << g.focusRange
       << "|" << g.focusBlur;
     return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFrameByFrame(
+        JNIEnv*, jclass, jint id, jboolean value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].frameByFrame = value == JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL

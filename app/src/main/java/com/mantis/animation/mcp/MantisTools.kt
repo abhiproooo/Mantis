@@ -89,6 +89,7 @@ class MantisTools(private val context: Context) {
             .put("bones", info.getOrNull(11)?.toIntOrNull() ?: 0)
             .put("blend", info.getOrNull(15)?.toIntOrNull() ?: 0)
             .put("dofImmune", (info.getOrNull(17) ?: "0") == "1")
+            .put("frameByFrame", (info.getOrNull(18) ?: "0") == "1")
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -190,6 +191,8 @@ class MantisTools(private val context: Context) {
                 "shadowY" to prop("number", "Shadow y offset in paper units"),
                 "shadowOpacity" to prop("number", "Shadow opacity 0..1"),
                 "dofImmune" to prop("boolean", "Stay sharp when depth of field is on"),
+                "frameByFrame" to prop("boolean",
+                    "New frames start blank on this layer"),
                 "blend" to prop("integer",
                     "Blend mode 0 normal, 1 multiply, 2 screen, 3 add, 4 overlay, " +
                         "5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge, " +
@@ -211,6 +214,8 @@ class MantisTools(private val context: Context) {
                 if (args.has("blend")) NativeEngine.setLayerBlend(id, args.getInt("blend"))
                 if (args.has("dofImmune"))
                     NativeEngine.setLayerDofImmune(id, args.getBoolean("dofImmune"))
+                if (args.has("frameByFrame"))
+                    NativeEngine.setLayerFrameByFrame(id, args.getBoolean("frameByFrame"))
                 if (args.has("shadowX") || args.has("shadowY") || args.has("shadowOpacity")) {
                     val cur = (NativeEngine.layerInfo(id).split("|").getOrNull(16)
                         ?: "0,0,0").split(",")
