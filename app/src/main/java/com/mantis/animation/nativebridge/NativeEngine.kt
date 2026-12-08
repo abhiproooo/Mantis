@@ -292,6 +292,12 @@ object NativeEngine {
     external fun setLayerDofImmune(id: Int, value: Boolean)
     /** New frames start blank on a frame-by-frame layer. */
     external fun setLayerFrameByFrame(id: Int, value: Boolean)
+    /** Turns a layer into a deterministic particle emitter. */
+    external fun setParticleLayer(id: Int, enabled: Boolean)
+    external fun setParticleSettings(
+        id: Int, rate: Float, lifetime: Float, speed: Float, angle: Float,
+        spread: Float, gravity: Float, size: Float, color: Int
+    )
     /** "enabled|focusDepth|focusRange|focusBlur" for the document. */
     external fun depthOfFieldInfo(): String
     external fun setDepthOfField(enabled: Boolean, depth: Float, range: Float, blur: Float)

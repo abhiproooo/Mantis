@@ -90,6 +90,8 @@ class MantisTools(private val context: Context) {
             .put("blend", info.getOrNull(15)?.toIntOrNull() ?: 0)
             .put("dofImmune", (info.getOrNull(17) ?: "0") == "1")
             .put("frameByFrame", (info.getOrNull(18) ?: "0") == "1")
+            .put("particles", (info.getOrNull(19) ?: "0") == "1")
+            .put("particleSettings", info.getOrNull(20) ?: "")
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -624,6 +626,46 @@ class MantisTools(private val context: Context) {
                 NativeEngine.setBoneStrength(id, args.getInt("bone"),
                     args.getDouble("strength").toFloat())
                 JSONObject().put("layer", id).put("bone", args.getInt("bone"))
+            }
+        },
+        Tool("particle.configure", "Turn a layer into a particle emitter or change its settings.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "enabled" to prop("boolean", "Emit particles"),
+                "rate" to prop("number", "Particles per second"),
+                "lifetime" to prop("number", "Seconds alive"),
+                "speed" to prop("number", "Paper units per second"),
+                "angle" to prop("number", "Emission angle in radians"),
+                "spread" to prop("number", "Cone spread in radians"),
+                "gravity" to prop("number", "Paper units/s^2 downward"),
+                "size" to prop("number", "Particle radius in paper units"),
+                "color" to prop("integer", "Particle ARGB colour")
+            ), listOf("layer"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val cur = (NativeEngine.layerInfo(id).split("|").getOrNull(20)
+                    ?: "20,2,0.2,-1.5708,0.6,0.2,0.01,-4378654,1").split(",")
+                    .mapNotNull { it.toFloatOrNull() }
+                fun curAt(i: Int, fallback: Float): Float = cur.getOrNull(i) ?: fallback
+                NativeEngine.pushUndo()
+                if (args.has("enabled"))
+                    NativeEngine.setParticleLayer(id, args.getBoolean("enabled"))
+                if (args.has("rate") || args.has("lifetime") || args.has("speed") ||
+                    args.has("angle") || args.has("spread") || args.has("gravity") ||
+                    args.has("size") || args.has("color")) {
+                    NativeEngine.setParticleSettings(id,
+                        args.optDouble("rate", curAt(0, 20f).toDouble()).toFloat(),
+                        args.optDouble("lifetime", curAt(1, 2f).toDouble()).toFloat(),
+                        args.optDouble("speed", curAt(2, 0.2f).toDouble()).toFloat(),
+                        args.optDouble("angle", curAt(3, -1.5708f).toDouble()).toFloat(),
+                        args.optDouble("spread", curAt(4, 0.6f).toDouble()).toFloat(),
+                        args.optDouble("gravity", curAt(5, 0.2f).toDouble()).toFloat(),
+                        args.optDouble("size", curAt(6, 0.01f).toDouble()).toFloat(),
+                        args.optInt("color", curAt(7, 0xFF424242.toFloat()).toInt()))
+                }
+                JSONObject().put("layer", id)
+                    .put("particles", (NativeEngine.layerInfo(id).split("|")
+                        .getOrNull(19) ?: "0") == "1")
             }
         },
         Tool("layercomp.list", "Layer comps (visibility/opacity snapshots).",

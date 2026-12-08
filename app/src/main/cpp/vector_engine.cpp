@@ -191,6 +191,20 @@ struct Layer {
     // Frame-by-frame drawing (Moho's switch-layer flag): a newly added frame
     // starts blank on this layer instead of holding the previous drawing.
     bool frameByFrame = false;
+    // Particle emitter (Moho's particle layer). Particles are a pure
+    // function of frame time — spawn k at k/rate seconds, ballistic flight,
+    // deterministic per-particle jitter from the seed — so playback,
+    // onion skin and export all agree without any simulation state.
+    bool isParticle = false;
+    float pRate = 20.0f;       // particles per second
+    float pLifetime = 2.0f;    // seconds alive
+    float pSpeed = 0.2f;       // paper units per second
+    float pAngle = -1.5707963f; // emission direction, radians (up)
+    float pSpread = 0.6f;      // radians of cone spread
+    float pGravity = 0.2f;     // paper units / s^2, +y (down)
+    float pSize = 0.01f;       // radius in paper units
+    int pColor = 0xFF424242;
+    int pSeed = 1234567;
     // Layer blend mode, as in Moho: 0 normal, 1 multiply, 2 screen, 3 add,
     // 4 overlay, 5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge,
     // 10 color burn, 11 hard light, 12 soft light.
@@ -2191,6 +2205,59 @@ void boxBlurArgb(std::vector<uint32_t>& buf, int w, int h, int radius) {
     }
 }
 
+float particleRand(int seed, int k, int salt) {
+    uint32_t h = static_cast<uint32_t>(seed) * 2654435761u +
+                 static_cast<uint32_t>(k + 1) * 40503u +
+                 static_cast<uint32_t>(salt + 1) * 0x85ebca6bu;
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    return static_cast<float>(h & 0xFFFFFFu) / 16777216.0f;
+}
+
+// Draws a particle layer's alive particles for one frame. Emission is
+// continuous from the layer origin; each particle's jitter comes from a
+// hash of (seed, spawn index), so scrubbing, onion skin and export all
+// produce identical frames with no stored simulation state.
+void drawParticles(uint32_t* px, int w, int h, const Layer& layer, const ViewMap& m,
+                   const Aff& xf, int frameIndex, float opacity) {
+    if (!layer.isParticle || layer.pRate <= 0.0f) return;
+    float t = static_cast<float>(frameIndex) /
+              static_cast<float>(std::max(1, g.fps));
+    float rate = std::max(0.1f, layer.pRate);
+    float life = std::max(0.05f, layer.pLifetime);
+    float ox = layerChannel(layer, CH_ORIGIN_X, frameIndex);
+    float oy = layerChannel(layer, CH_ORIGIN_Y, frameIndex);
+    float scale = std::sqrt(std::abs(xf.a * xf.d - xf.b * xf.c));
+    if (!(scale > 1e-4f)) scale = 1.0f;
+    int k0 = std::max(0, static_cast<int>(std::ceil((t - life) * rate)));
+    int k1 = static_cast<int>(std::floor(t * rate));
+    if (k1 - k0 > 2048) k0 = k1 - 2048;
+    for (int k = k0; k <= k1; ++k) {
+        float age = t - static_cast<float>(k) / rate;
+        if (age < 0.0f || age > life) continue;
+        float r1 = particleRand(layer.pSeed, k, 1);
+        float r2 = particleRand(layer.pSeed, k, 2);
+        float angle = layer.pAngle + (r1 - 0.5f) * layer.pSpread;
+        float speed = layer.pSpeed * (0.4f + 0.9f * r2);
+        V2 local{ox + std::cos(angle) * speed * age,
+                 oy + std::sin(angle) * speed * age +
+                     0.5f * layer.pGravity * age * age};
+        V2 world = xf.apply(local);
+        float nx = (m.a * world.x + m.c * world.y + m.e) / static_cast<float>(m.bw);
+        float ny = (m.b * world.x + m.d * world.y + m.f) / static_cast<float>(m.bh);
+        float fade = (1.0f - age / life) * opacity;
+        if (fade <= 0.01f) continue;
+        int alpha = static_cast<int>(((layer.pColor >> 24) & 0xFF) * fade + 0.5f);
+        uint32_t color = (static_cast<uint32_t>(alpha) << 24) |
+                         static_cast<uint32_t>(layer.pColor & 0x00FFFFFF);
+        float radius = std::max(0.5f, layer.pSize * m.stroke * scale *
+                                          static_cast<float>(w));
+        drawDisc(px, w, h, nx * static_cast<float>(w), ny * static_cast<float>(h),
+                 radius, color);
+    }
+}
+
 // Draws one layer's own artwork into a buffer.
 void drawLayerInto(uint32_t* px, int w, int h, const Frame& frame, const ViewMap& m,
                    const Aff& xf, float op, int li, int frameIndex,
@@ -2284,13 +2351,18 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                 float smooth = t * t * (3.0f - 2.0f * t);
                 effBlur = std::max(effBlur, g.focusBlur * smooth);
             }
+            auto drawArt = [&](uint32_t* target) {
+                drawLayerInto(target, w, h, fr, m, lxf, opacity, li, fi, &sk,
+                    tintOf, tintAlpha);
+                if (layer.isParticle)
+                    drawParticles(target, w, h, layer, m, lxf, fi, opacity);
+            };
             if (!mask && effBlur <= 1e-4f && blendMode == 0) {
-                drawLayerInto(px, w, h, fr, m, lxf, opacity, li, fi, &sk, tintOf, tintAlpha);
+                drawArt(px);
                 return;
             }
             layerBuf.assign(static_cast<size_t>(w) * h, 0u);
-            drawLayerInto(layerBuf.data(), w, h, fr, m, lxf, opacity, li, fi, &sk,
-                tintOf, tintAlpha);
+            drawArt(layerBuf.data());
             if (effBlur > 1e-4f) {
                 int radius = static_cast<int>(std::lround(
                     effBlur * static_cast<float>(w)));
@@ -2530,6 +2602,10 @@ std::string serialize() {
         if (l.blend != 0) o << "|F" << l.blend;
         if (l.dofImmune) o << "|D1";
         if (l.frameByFrame) o << "|Y1";
+        if (l.isParticle)
+            o << "|P" << l.pRate << "," << l.pLifetime << "," << l.pSpeed
+              << "," << l.pAngle << "," << l.pSpread << "," << l.pGravity
+              << "," << l.pSize << "," << l.pColor << "," << l.pSeed;
         if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f)
             o << "|G" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
         for (const PointTrack& tr : l.pointTracks) {
@@ -2727,6 +2803,20 @@ void load(const std::string& data) {
                 }
                 if (kv.size() > 1 && kv[0] == 'Y') {
                     l.frameByFrame = std::atoi(kv.substr(1).c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'P') {
+                    std::vector<std::string> pp = split(kv.substr(1), ',');
+                    l.isParticle = true;
+                    if (pp.size() > 0) l.pRate = static_cast<float>(std::atof(pp[0].c_str()));
+                    if (pp.size() > 1) l.pLifetime = static_cast<float>(std::atof(pp[1].c_str()));
+                    if (pp.size() > 2) l.pSpeed = static_cast<float>(std::atof(pp[2].c_str()));
+                    if (pp.size() > 3) l.pAngle = static_cast<float>(std::atof(pp[3].c_str()));
+                    if (pp.size() > 4) l.pSpread = static_cast<float>(std::atof(pp[4].c_str()));
+                    if (pp.size() > 5) l.pGravity = static_cast<float>(std::atof(pp[5].c_str()));
+                    if (pp.size() > 6) l.pSize = static_cast<float>(std::atof(pp[6].c_str()));
+                    if (pp.size() > 7) l.pColor = std::atoi(pp[7].c_str());
+                    if (pp.size() > 8) l.pSeed = std::atoi(pp[8].c_str());
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'E') {
@@ -6648,7 +6738,11 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << l.blend
       << "|" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity
       << "|" << (l.dofImmune ? 1 : 0)
-      << "|" << (l.frameByFrame ? 1 : 0);
+      << "|" << (l.frameByFrame ? 1 : 0)
+      << "|" << (l.isParticle ? 1 : 0)
+      << "|" << l.pRate << "," << l.pLifetime << "," << l.pSpeed << "," << l.pAngle
+      << "," << l.pSpread << "," << l.pGravity << "," << l.pSize << ","
+      << l.pColor << "," << l.pSeed;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6683,6 +6777,35 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFrameByFrame(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].frameByFrame = value == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setParticleLayer(
+        JNIEnv*, jclass, jint id, jboolean enabled) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Layer& l = g.layers[id];
+    l.isParticle = enabled == JNI_TRUE;
+    if (l.isParticle)
+        l.pSeed = static_cast<int>(2654435761u *
+            static_cast<uint32_t>(id + 1) + 1234567u);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setParticleSettings(
+        JNIEnv*, jclass, jint id, jfloat rate, jfloat lifetime, jfloat speed,
+        jfloat angle, jfloat spread, jfloat gravity, jfloat size, jint color) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Layer& l = g.layers[id];
+    l.pRate = std::max(0.1f, std::min(500.0f, rate));
+    l.pLifetime = std::max(0.05f, std::min(60.0f, lifetime));
+    l.pSpeed = std::max(0.0f, std::min(5.0f, speed));
+    l.pAngle = angle;
+    l.pSpread = std::max(0.0f, std::min(6.2831853f, spread));
+    l.pGravity = std::max(-5.0f, std::min(5.0f, gravity));
+    l.pSize = std::max(0.0005f, std::min(0.25f, size));
+    l.pColor = color;
 }
 
 JNIEXPORT void JNICALL

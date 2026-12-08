@@ -3018,6 +3018,7 @@ class EditorActivity : Activity() {
         val blendMode = info.getOrNull(15)?.toIntOrNull() ?: 0
         val dofImmune = (info.getOrNull(17) ?: "0") == "1"
         val frameByFrame = (info.getOrNull(18) ?: "0") == "1"
+        val isParticle = (info.getOrNull(19) ?: "0") == "1"
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -3036,6 +3037,7 @@ class EditorActivity : Activity() {
             "Blend mode: ${blendNames[blendMode.coerceIn(0, blendNames.size - 1)]}\u2026",
             if (dofImmune) "Depth-of-field immune: on" else "Depth-of-field immune: off",
             if (frameByFrame) "Frame by frame: on" else "Frame by frame: off",
+            if (isParticle) "Particles… (emitting)" else "Particles… (off)",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -3062,11 +3064,99 @@ class EditorActivity : Activity() {
                     NativeEngine.pushUndo()
                     NativeEngine.setLayerFrameByFrame(index, !frameByFrame)
                 }
-                13 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                13 -> showParticleDialog(index)
+                14 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
         }.show()
+    }
+
+    /**
+     * Particle emitter settings. Particles are a deterministic function of
+     * frame time (spawn index hashed against the layer seed), so the same
+     * frames render in the editor, onion skin and export with no simulation.
+     */
+    private fun showParticleDialog(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val vals = (info.getOrNull(20) ?: "20,2,0.2,-1.5708,0.6,0.2,0.01,-4378654,1234567")
+            .split(",").mapNotNull { it.toFloatOrNull() }
+        fun valueAt(i: Int, fallback: Float): Float =
+            vals.getOrNull(i) ?: fallback
+        var color = valueAt(7, 0xFF424242.toFloat()).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), Ui.dp(this@EditorActivity, 8))
+        }
+        val enabledBox = CheckBox(this).apply {
+            text = "Emit particles"
+            isChecked = (info.getOrNull(19) ?: "0") == "1"
+        }
+        box.addView(enabledBox)
+        val seeks = ArrayList<Pair<SeekBar, (Int) -> Float>>()
+        fun slider(label: String, min: Int, max: Int, initial: Int,
+                   convert: (Int) -> Float, fmt: (Float) -> String) {
+            val text = TextView(this).apply {
+                this.text = "$label ${fmt(convert(initial))}"
+            }
+            val seek = SeekBar(this).apply {
+                this.max = max - min
+                progress = (initial - min).coerceIn(0, max - min)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+                        text.text = "$label ${fmt(convert(min + v))}"
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) {}
+                })
+            }
+            seeks.add(Pair(seek) { convert(min + it) })
+            box.addView(text); box.addView(seek)
+        }
+        // rate, lifetime, speed, angle(deg), spread(deg), gravity, size
+        slider("Rate /s", 1, 200, valueAt(0, 20f).toInt().coerceIn(1, 200),
+            { it.toFloat() }) { "${it.toInt()}" }
+        slider("Lifetime s", 1, 100, (valueAt(1, 2f) * 10).toInt().coerceIn(1, 100),
+            { it / 10f }) { "%.1f".format(it) }
+        slider("Speed", 0, 100, (valueAt(2, 0.2f) * 50).toInt().coerceIn(0, 100),
+            { it / 50f }) { "%.2f".format(it) }
+        slider("Angle°", -180, 180,
+            Math.toDegrees(valueAt(3, -1.5708f).toDouble()).toInt().coerceIn(-180, 180),
+            { Math.toRadians(it.toDouble()).toFloat() }) {
+            "${Math.toDegrees(it.toDouble()).toInt()}"
+        }
+        slider("Spread°", 0, 360,
+            Math.toDegrees(valueAt(4, 0.6f).toDouble()).toInt().coerceIn(0, 360),
+            { Math.toRadians(it.toDouble()).toFloat() }) {
+            "${Math.toDegrees(it.toDouble()).toInt()}"
+        }
+        slider("Gravity", -100, 100, (valueAt(5, 0.2f) * 50).toInt().coerceIn(-100, 100),
+            { it / 50f }) { "%.2f".format(it) }
+        slider("Size", 1, 100, (valueAt(6, 0.01f) * 1000).toInt().coerceIn(1, 100),
+            { it / 1000f }) { "%.3f".format(it) }
+        val colorButton = Button(this).apply {
+            text = "Particle colour"
+            setOnClickListener {
+                colorDialog("Particle colour") { picked -> color = picked }
+            }
+        }
+        box.addView(colorButton)
+        AlertDialog.Builder(this).setTitle("Particles")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Apply") { _, _ ->
+                NativeEngine.pushUndo()
+                NativeEngine.setParticleLayer(index, enabledBox.isChecked)
+                val v = seeks.map { it.second(it.first.progress) }
+                NativeEngine.setParticleSettings(index,
+                    v.getOrElse(0) { 20f }, v.getOrElse(1) { 2f },
+                    v.getOrElse(2) { 0.2f }, v.getOrElse(3) { -1.5708f },
+                    v.getOrElse(4) { 0.6f }, v.getOrElse(5) { 0.2f },
+                    v.getOrElse(6) { 0.01f }, color)
+                canvas.invalidate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     // Same order as the engine's blend modes.
@@ -4286,7 +4376,8 @@ class EditorActivity : Activity() {
      * flag), so this menu sets up the intended kind instead of hiding it.
      */
     private fun showAddLayerMenu() {
-        val items = arrayOf("Vector layer", "Group", "Switch layer", "Bone layer")
+        val items = arrayOf("Vector layer", "Group", "Switch layer", "Bone layer",
+            "Particle layer")
         AlertDialog.Builder(this).setTitle("New layer").setItems(items) { _, which ->
             NativeEngine.pushUndo()
             val id = NativeEngine.addLayer()
@@ -4301,6 +4392,10 @@ class EditorActivity : Activity() {
                     // A bone layer is useful only with bones, so go straight to
                     // the Add Bone tool.
                     selectTool(CanvasView.Tool.BONE_ADD)
+                }
+                4 -> {
+                    NativeEngine.renameLayer(id, "Particles ${id + 1}")
+                    NativeEngine.setParticleLayer(id, true)
                 }
                 else -> NativeEngine.renameLayer(id, "Layer ${id + 1}")
             }
