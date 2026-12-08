@@ -233,6 +233,15 @@ struct Project {
 
 Project g;
 
+// Decoded images by file name. Runtime only: the project stores the name, so
+// undo/redo never copies pixel data and the file on disk is the source of truth.
+struct ImageAsset {
+    int w = 0;
+    int h = 0;
+    std::vector<uint32_t> pixels; // ARGB, row-major
+};
+std::map<std::string, ImageAsset> g_images;
+
 // Anchor ids only have to be unique inside a document, so a process-wide
 // counter is enough; loading a project bumps it past the largest stored id.
 int nextAnchorUid = 1;
@@ -884,6 +893,9 @@ void drawShape(uint32_t* px, int w, int h, const Shape& s) {
             break;
         case 5:
             for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) blend(&px[y * w + x], s.color);
+            break;
+        case 6:
+            drawImage(px, w, h, s);
             break;
         default:
             break; // text is stored but not rasterized yet
@@ -2135,7 +2147,7 @@ std::string serialize() {
             o << "Y" << s.type << "," << s.color << "," << s.width << "," << (s.fill ? 1 : 0)
               << "," << s.pts.size();
             for (const Pt& p : s.pts) o << "," << p.x << "," << p.y;
-            if (s.type == 4) o << "," << sanitize(s.text) << "," << s.size;
+            if (s.type == 4 || s.type == 6) o << "," << sanitize(s.text) << "," << s.size;
             o << ";";
         }
         o << "P" << f.paths.size() << ";";
@@ -2427,7 +2439,7 @@ void load(const std::string& data) {
                 s.pts.push_back({static_cast<float>(std::atof(p[5 + k * 2].c_str())),
                                  static_cast<float>(std::atof(p[5 + k * 2 + 1].c_str()))});
             }
-            if (s.type == 4 && p.size() > 5 + static_cast<size_t>(n) * 2) {
+            if ((s.type == 4 || s.type == 6) && p.size() > 5 + static_cast<size_t>(n) * 2) {
                 s.text = p[5 + n * 2];
                 if (p.size() > 6 + static_cast<size_t>(n) * 2)
                     s.size = static_cast<float>(std::atof(p[6 + n * 2].c_str()));
@@ -2808,6 +2820,72 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addText(
     s.pts = {{x, y}};
     addShape(currentFrame(), s);
     if (chars) env->ReleaseStringUTFChars(text, chars);
+}
+
+// Uploads a decoded ARGB bitmap into the runtime image cache under a file
+// name. Called on project open and import; the project itself only stores the
+// name, so undo snapshots stay small.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_uploadImage(
+        JNIEnv* env, jclass, jstring name, jobject bitmap) {
+    if (!name || !bitmap) return;
+    AndroidBitmapInfo info;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) < 0) return;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return;
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) < 0) return;
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    std::string key = chars ? chars : "";
+    if (chars) env->ReleaseStringUTFChars(name, chars);
+    if (!key.empty()) {
+        ImageAsset& img = g_images[key];
+        img.w = static_cast<int>(info.width);
+        img.h = static_cast<int>(info.height);
+        img.pixels.assign(static_cast<size_t>(img.w) * img.h, 0u);
+        const uint32_t* src = static_cast<const uint32_t*>(pixels);
+        int stride = static_cast<int>(info.stride) / 4;
+        for (int y = 0; y < img.h; ++y)
+            for (int x = 0; x < img.w; ++x)
+                img.pixels[static_cast<size_t>(y) * img.w + x] = src[y * stride + x];
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_clearImages(JNIEnv*, jclass) {
+    g_images.clear();
+}
+
+// Adds an image shape (the picture is drawn from the cache by name).
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_addImage(
+        JNIEnv* env, jclass, jstring name, jfloat x, jfloat y, jfloat w, jfloat h) {
+    const char* chars = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    Shape s;
+    s.type = 6;
+    s.text = chars ? chars : "";
+    s.color = 0xFFFFFFFF;
+    // Four corners so rotation, shear and perspective map the picture.
+    s.pts = {Pt{x, y}, Pt{x + w, y}, Pt{x + w, y + h}, Pt{x, y + h}};
+    addShape(currentFrame(), s);
+    if (chars) env->ReleaseStringUTFChars(name, chars);
+    return static_cast<jint>(currentFrame().shapes.size()) - 1;
+}
+
+// Names referenced by the document, so a project reopen can re-upload them.
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_imageNames(JNIEnv* env, jclass) {
+    std::vector<std::string> names;
+    for (const Frame& f : g.frames) {
+        for (const Shape& s : f.shapes) {
+            if (s.type != 6 || s.text.empty()) continue;
+            if (std::find(names.begin(), names.end(), s.text) == names.end())
+                names.push_back(s.text);
+        }
+    }
+    std::ostringstream o;
+    for (size_t i = 0; i < names.size(); ++i) o << (i ? ";" : "") << names[i];
+    return env->NewStringUTF(o.str().c_str());
 }
 
 JNIEXPORT void JNICALL

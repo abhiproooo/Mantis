@@ -64,6 +64,14 @@ object NativeEngine {
     external fun audioName(): String
     external fun audioDurationMs(): Int
     external fun audioEnvelope(): String
+
+    // Images: the document stores file names; the pixels live in a runtime
+    // cache that is re-uploaded from disk when a project opens.
+    external fun uploadImage(name: String, bitmap: Bitmap)
+    external fun clearImages()
+    external fun addImage(name: String, x: Float, y: Float, w: Float, h: Float): Int
+    /** Names referenced by the document, separated by ';'. */
+    external fun imageNames(): String
     /** Editor aid: ghost the previous (red) and next (green) frames. */
     external fun setOnionSkin(enabled: Boolean)
 

@@ -51,6 +51,7 @@ class EditorActivity : Activity() {
     private companion object {
         const val REQ_CHARACTER = 41
         const val REQ_AUDIO = 42
+        const val REQ_IMAGE = 43
     }
 
     private lateinit var canvas: CanvasView
@@ -235,6 +236,7 @@ class EditorActivity : Activity() {
         selectTool(CanvasView.Tool.SELECT_POINT)
         renderTimeline(); renderTracks(); updateTime()
         prepareAudio()
+        reloadImages()
         handleDeepLink()
     }
 
@@ -1363,24 +1365,29 @@ class EditorActivity : Activity() {
     private fun showMoreMenu() {
         val items = arrayListOf("Save project", "Addons & agents", "Export", "Style…",
             "Fit view", "Duplicate frame", "Delete frame", "Project settings",
-            "Import character…", "Actions…", "Repair project…", "Import audio…")
+            "Import character…", "Actions…", "Repair project…", "Import audio…",
+            "Import image…")
         if (NativeEngine.audioName().isNotBlank()) items.add("Remove audio")
         AlertDialog.Builder(this).setTitle("Studio")
             .setItems(items.toTypedArray()) { _, which ->
-                when (which) {
-                    0 -> toast("Saved ${saveProject().name}")
-                    1 -> { saveProject(); startActivity(Intent(this, AddonsActivity::class.java)) }
-                    2 -> showExportMenu()
-                    3 -> showStylePanel()
-                    4 -> canvas.fitView()
-                    5 -> duplicateFrame()
-                    6 -> deleteFrame()
-                    7 -> showProjectSettings()
-                    8 -> pickCharacterFolder()
-                    9 -> showActionsDialog()
-                    10 -> repairProject()
-                    11 -> pickAudio()
-                    12 -> removeAudio()
+                when (items[which]) {
+                    "Save project" -> toast("Saved ${saveProject().name}")
+                    "Addons & agents" -> {
+                        saveProject()
+                        startActivity(Intent(this, AddonsActivity::class.java))
+                    }
+                    "Export" -> showExportMenu()
+                    "Style…" -> showStylePanel()
+                    "Fit view" -> canvas.fitView()
+                    "Duplicate frame" -> duplicateFrame()
+                    "Delete frame" -> deleteFrame()
+                    "Project settings" -> showProjectSettings()
+                    "Import character…" -> pickCharacterFolder()
+                    "Actions…" -> showActionsDialog()
+                    "Repair project…" -> repairProject()
+                    "Import audio…" -> pickAudio()
+                    "Import image…" -> pickImage()
+                    "Remove audio" -> removeAudio()
                 }
             }.show()
     }
@@ -1468,6 +1475,10 @@ class EditorActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode == RESULT_OK && requestCode == REQ_AUDIO) {
             data?.data?.let { importAudio(it) }
+            return
+        }
+        if (resultCode == RESULT_OK && requestCode == REQ_IMAGE) {
+            data?.data?.let { importImage(it) }
             return
         }
         if (requestCode != REQ_CHARACTER || resultCode != RESULT_OK) return
@@ -2806,6 +2817,67 @@ class EditorActivity : Activity() {
     private fun seekAudio() {
         val player = audioPlayer ?: return
         runCatching { if (player.isPlaying) player.seekTo(audioTimeMs()) }
+    }
+
+    /**
+     * Uploads every image the document references from the projects folder.
+     * The pixel cache is runtime-only, so this runs once per project open;
+     * undo snapshots only carry the names.
+     */
+    private fun reloadImages() {
+        NativeEngine.clearImages()
+        for (name in NativeEngine.imageNames().split(";")) {
+            if (name.isBlank()) continue
+            val file = File(Paths.projects(this), name)
+            if (!file.exists()) continue
+            val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: continue
+            val argb = if (bmp.config == Bitmap.Config.ARGB_8888) bmp
+            else bmp.copy(Bitmap.Config.ARGB_8888, false)
+            if (argb != null) NativeEngine.uploadImage(name, argb)
+            if (argb !== bmp) argb?.recycle()
+            bmp.recycle()
+        }
+    }
+
+    private fun pickImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, REQ_IMAGE)
+    }
+
+    /** Copies the picture next to the projects, caches it and places it centred. */
+    private fun importImage(uri: Uri) {
+        Thread {
+            try {
+                val display = queryDisplayName(uri) ?: "image.png"
+                val ext = display.substringAfterLast('.', "png").take(6)
+                val dest = File(Paths.projects(this), "img_${System.currentTimeMillis()}.$ext")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("cannot read the image")
+                val bmp = android.graphics.BitmapFactory.decodeFile(dest.absolutePath)
+                    ?: throw IllegalStateException("cannot decode the image")
+                val argb = if (bmp.config == Bitmap.Config.ARGB_8888) bmp
+                else bmp.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: throw IllegalStateException("cannot convert the image")
+                runOnUiThread {
+                    NativeEngine.pushUndo()
+                    NativeEngine.uploadImage(dest.name, argb)
+                    // Keep the aspect: half the canvas tall, centred.
+                    val h = 0.5f
+                    val w = h * bmp.width / bmp.height.coerceAtLeast(1)
+                    NativeEngine.addImage(dest.name, 0.5f - w / 2f, 0.5f - h / 2f, w, h)
+                    if (argb !== bmp) argb.recycle()
+                    bmp.recycle()
+                    canvas.invalidate(); renderLayers(); renderTimeline()
+                    toast("Imported $display")
+                }
+            } catch (t: Throwable) {
+                runOnUiThread { toast("Image import failed: ${t.message}") }
+            }
+        }.start()
     }
 
     private fun pickAudio() {
