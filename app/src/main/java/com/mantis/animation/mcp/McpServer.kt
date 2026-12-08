@@ -237,4 +237,6 @@ class McpServer(
 /** Keeps one server alive across activity recreations. */
 object McpHost {
     var server: McpServer? = null
+    /** Set by the editor while it is visible, so MCP edits show up live. */
+    var editorRefresh: (() -> Unit)? = null
 }

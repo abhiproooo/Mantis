@@ -287,6 +287,8 @@ object NativeEngine {
     external fun setBoneLocked(id: Int, bone: Int, locked: Boolean)
     /** Which Vitruvian set a bone belongs to. */
     external fun setBoneSet(id: Int, bone: Int, set: Int)
+    /** Nests a bone under another without moving it; -1 makes it a root. */
+    external fun setBoneParent(id: Int, bone: Int, parent: Int)
     /** CCD solves the chain ending at this bone towards its target; returns keyed bones. */
     external fun solveIK(id: Int, bone: Int, chainLength: Int, frame: Int): Int
     /** Bakes a damped spring over the bone angle; returns the baked frame count. */

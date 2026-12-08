@@ -39,6 +39,7 @@ import androidx.core.content.FileProvider
 import com.mantis.animation.Paths
 import com.mantis.animation.audio.AudioEnvelope
 import com.mantis.animation.image.ImageCache
+import com.mantis.animation.mcp.McpHost
 import com.mantis.animation.character.CharacterLibrary
 import com.mantis.animation.VideoExporter
 import com.mantis.animation.nativebridge.NativeEngine
@@ -112,6 +113,9 @@ class EditorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Tablets get Moho's wide arrangement: tools on the left, canvas and
+        // timeline in the middle, layers on the right. Phones stay stacked.
+        val isTablet = resources.configuration.smallestScreenWidthDp >= 600
         val path = intent.getStringExtra("projectPath")
         if (path != null) {
             val data = ProjectStore.read(File(path))
@@ -145,8 +149,11 @@ class EditorActivity : Activity() {
             onToolSelected = { selectTool(it) }
             onAction = { handleToolAction(it) }
         }
-        root.addView(toolsPanel)
-        chromeViews.add(toolsPanel)
+        if (isTablet) toolsPanel.columns = 4
+        if (!isTablet) {
+            root.addView(toolsPanel)
+            chromeViews.add(toolsPanel)
+        }
         refreshStyleBar()
 
         val stage = FrameLayout(this).apply {
@@ -154,7 +161,7 @@ class EditorActivity : Activity() {
             setBackgroundColor(Color.parseColor("#FF212121"))
         }
         stage.addView(canvas)
-        root.addView(stage)
+        if (!isTablet) root.addView(stage)
 
         val playback = Ui.row(this).apply {
             background = Ui.rounded(this@EditorActivity, Color.parseColor("#FF2C2C2C"), 22)
@@ -172,7 +179,7 @@ class EditorActivity : Activity() {
             setOnClickListener { seekFrameDialog() }
         }
         playback.addView(timeView)
-        root.addView(playback)
+        if (!isTablet) root.addView(playback)
 
         // Lower area: Timeline on the left, Layers dock on the right (Moho).
         val lower = LinearLayout(this).apply {
@@ -219,10 +226,41 @@ class EditorActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             addView(frameRow)
         })
-        lower.addView(timelineBox)
-        lower.addView(layersBox)
-        root.addView(lower)
-        chromeViews.add(lower)
+        if (!isTablet) {
+            lower.addView(timelineBox)
+            lower.addView(layersBox)
+            root.addView(lower)
+            chromeViews.add(lower)
+        } else {
+            // Wide layout: the tools become a left column (scrollable), the
+            // timeline sits under the canvas, and the Layers dock keeps the
+            // right edge, as in Moho on a big display.
+            val mainRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            mainRow.addView(ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@EditorActivity, 300), ViewGroup.LayoutParams.MATCH_PARENT)
+                isVerticalScrollBarEnabled = false
+                addView(toolsPanel)
+            })
+            val center = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            }
+            center.addView(stage)
+            center.addView(playback)
+            center.addView(timelineBox, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 220)))
+            mainRow.addView(center)
+            mainRow.addView(layersBox, LinearLayout.LayoutParams(
+                Ui.dp(this@EditorActivity, 260), ViewGroup.LayoutParams.MATCH_PARENT))
+            root.addView(mainRow)
+            chromeViews.add(mainRow)
+        }
 
         val actions = Ui.row(this).apply {
             setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 6), 0, 0)
@@ -3180,6 +3218,24 @@ class EditorActivity : Activity() {
         val lockBox = CheckBox(this).apply { text = "Lock bone"; isChecked = locked }
         box.addView(lockBox)
 
+        box.addView(TextView(this).apply { text = "Parent bone" })
+        val parentBoneNames = ArrayList<String>()
+        val parentBoneIds = ArrayList<Int>()
+        parentBoneNames.add("None (root)"); parentBoneIds.add(-1)
+        for (i in 0 until NativeEngine.boneCount(layer)) {
+            if (i == bone) continue
+            parentBoneNames.add(NativeEngine.boneInfo(layer, i).split("|")
+                .getOrNull(0) ?: "Bone ${i + 1}")
+            parentBoneIds.add(i)
+        }
+        val currentParentBone = info.getOrNull(1)?.toIntOrNull() ?: -1
+        val parentBoneSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, parentBoneNames)
+            setSelection(parentBoneIds.indexOf(currentParentBone).coerceAtLeast(0))
+        }
+        box.addView(parentBoneSpinner)
+
         box.addView(TextView(this).apply { text = "Vitruvian set of this bone" })
         val setNames = (0 until 8).map { "Set $it" }.toTypedArray()
         val setSpinner = Spinner(this).apply {
@@ -3211,6 +3267,8 @@ class EditorActivity : Activity() {
                 NativeEngine.setBoneLimits(layer, bone, minA, maxA)
                 NativeEngine.setBoneLocked(layer, bone, lockBox.isChecked)
                 NativeEngine.setBoneSet(layer, bone, setSpinner.selectedItemPosition)
+                NativeEngine.setBoneParent(layer, bone,
+                    parentBoneIds[parentBoneSpinner.selectedItemPosition])
                 val setValue = activeSpinner.selectedItemPosition.toFloat()
                 if (canvas.autoKey ||
                     NativeEngine.layerChannelHasKeys(layer, NativeEngine.CH_BONE_SET)
@@ -3960,6 +4018,29 @@ class EditorActivity : Activity() {
         while (NativeEngine.frameCount() < target) NativeEngine.addFrame()
         renderTimeline(); renderTracks()
         startActivity(Intent(this, AddonsActivity::class.java).putExtra("prompt", prompt))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::canvas.isInitialized) return
+        // MCP clients can edit the document while the editor is in the back
+        // stack, and the engine is the truth: re-read the playhead and views.
+        McpHost.editorRefresh = { syncFromEngine() }
+        syncFromEngine()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        McpHost.editorRefresh = null
+    }
+
+    /** Pulls the playhead back from the engine and repaints every panel. */
+    private fun syncFromEngine() {
+        val count = NativeEngine.frameCount().coerceAtLeast(1)
+        canvas.frameIndex = NativeEngine.currentFrame().coerceIn(0, count - 1)
+        NativeEngine.selectFrame(canvas.frameIndex)
+        canvas.invalidate()
+        renderLayers(); renderTimeline(); renderTracks(); updateTime()
     }
 
     override fun onDestroy() {

@@ -43,6 +43,23 @@ class ToolsPanel @JvmOverloads constructor(
     var onCollapsedChanged: ((Boolean) -> Unit)? = null
 
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
+    // Layer/bone/camera entries that select a canvas tool also need the
+    // selected highlight, so they are tracked by the tool they stand for.
+    private val actionButtons = mutableMapOf<Action, IconButton>()
+    private val actionTool = mapOf(
+        Action.TRANSFORM_LAYER to CanvasView.Tool.LAYER_TRANSFORM,
+        Action.SET_ORIGIN to CanvasView.Tool.LAYER_ORIGIN,
+        Action.ROTATE_LAYER to CanvasView.Tool.LAYER_ROTATE,
+        Action.SHEAR_LAYER to CanvasView.Tool.LAYER_SHEAR,
+        Action.TRANSLATE_Z to CanvasView.Tool.LAYER_Z,
+        Action.ADD_BONE to CanvasView.Tool.BONE_ADD,
+        Action.ROTATE_BONE to CanvasView.Tool.BONE_ROTATE,
+        Action.SCALE_BONE to CanvasView.Tool.BONE_SCALE,
+        Action.MOVE_BONE to CanvasView.Tool.BONE_MOVE,
+        Action.CAMERA_TRACK to CanvasView.Tool.CAMERA_TRACK,
+        Action.CAMERA_ZOOM to CanvasView.Tool.CAMERA_ZOOM,
+        Action.CAMERA_ROTATE to CanvasView.Tool.CAMERA_ROTATE
+    )
     private val tabRow: LinearLayout
     private val bodyColumn: LinearLayout
     private val styleSlot: LinearLayout
@@ -53,6 +70,8 @@ class ToolsPanel @JvmOverloads constructor(
     private val cameraTab: TextView
     private val chevron: TextView
     private var page = Page.DRAW
+    // Icons per row: six on a phone bar, fewer in a narrow tablet side column.
+    var columns: Int = 6
     private var collapsed = false
     private var styleBar: View? = null
 
@@ -189,6 +208,7 @@ class ToolsPanel @JvmOverloads constructor(
         cameraTab.setBackgroundColor(
             if (page == Page.CAMERA) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
         bodyColumn.removeAllViews()
+        actionButtons.clear()
         grid(when (page) {
             Page.DRAW -> drawItems
             Page.LAYER -> layerItems
@@ -201,7 +221,7 @@ class ToolsPanel @JvmOverloads constructor(
     }
 
     private fun grid(items: List<Item>) {
-        items.chunked(6).forEach { rowItems ->
+        items.chunked(columns.coerceAtLeast(1)).forEach { rowItems ->
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -214,7 +234,7 @@ class ToolsPanel @JvmOverloads constructor(
                 }
                 row.addView(cell, LayoutParams(0, dp(28), 1f))
             }
-            repeat(6 - rowItems.size) {
+            repeat(columns - rowItems.size) {
                 row.addView(View(context), LayoutParams(0, 1, 1f))
             }
             bodyColumn.addView(row)
@@ -241,6 +261,10 @@ class ToolsPanel @JvmOverloads constructor(
     fun setSelected(tool: CanvasView.Tool) {
         toolButtons.forEach { (t, button) ->
             button.active = t == tool
+            button.invalidate()
+        }
+        actionButtons.forEach { (action, button) ->
+            button.active = actionTool[action] == tool
             button.invalidate()
         }
     }
@@ -278,7 +302,7 @@ class ToolsPanel @JvmOverloads constructor(
             icon = item.icon
             compact = true
             onClick = { onAction?.invoke(item.action) }
-        }
+        }.also { actionButtons[item.action] = it }
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()

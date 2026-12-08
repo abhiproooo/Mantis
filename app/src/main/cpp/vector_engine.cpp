@@ -526,6 +526,18 @@ float evalKeyTrack(const std::vector<Key>& keys, float base, int frame,
     return keys.back().value;
 }
 
+// Sorts a key list and keeps one key per frame (the later one wins).
+void normalizeKeys(std::vector<Key>& keys) {
+    std::stable_sort(keys.begin(), keys.end(),
+        [](const Key& a, const Key& b) { return a.frame < b.frame; });
+    std::vector<Key> merged;
+    for (const Key& k : keys) {
+        if (!merged.empty() && merged.back().frame == k.frame) merged.back() = k;
+        else merged.push_back(k);
+    }
+    keys.swap(merged);
+}
+
 float layerChannel(const Layer& l, int ch, int frame) {
     if (ch < 0 || ch > CH_BONE_SET) return 0.0f;
     return evalKeyTrack(channelKeys(l, ch), channelBase(l, ch), frame,
@@ -2844,11 +2856,48 @@ Java_com_mantis_animation_nativebridge_NativeEngine_selectFrame(JNIEnv*, jclass,
     syncPointTracks(g.current);
 }
 
+// Runs [fn] over every key list in the document: layer channels (including
+// switch and bone set), bones, point tracks and the camera.
+template <typename Fn>
+void forEachKeyList(Fn fn) {
+    for (Layer& l : g.layers) {
+        for (int ch = 0; ch <= CH_BONE_SET; ++ch) fn(channelKeys(l, ch));
+        for (Bone& b : l.bones)
+            for (int ch = 0; ch < 4; ++ch) fn(b.keys[ch]);
+        for (PointTrack& tr : l.pointTracks)
+            for (int ch = 0; ch < 2; ++ch) fn(tr.keys[ch]);
+    }
+    for (int ch = 0; ch < 4; ++ch) fn(g.camera.keys[ch]);
+}
+
+// Inserting or removing time has to move the keys after it, or the animation
+// stops lining up with the frames.
+void shiftAllKeysAfter(int frame, int delta) {
+    if (delta == 0) return;
+    forEachKeyList([&](std::vector<Key>& keys) {
+        bool touched = false;
+        for (Key& k : keys) {
+            if (k.frame <= frame) continue;
+            k.frame = std::max(0, k.frame + delta);
+            touched = true;
+        }
+        if (touched) normalizeKeys(keys);
+    });
+}
+
+void removeAllKeysAt(int frame) {
+    forEachKeyList([&](std::vector<Key>& keys) {
+        keys.erase(std::remove_if(keys.begin(), keys.end(),
+            [frame](const Key& k) { return k.frame == frame; }), keys.end());
+    });
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_addFrame(JNIEnv*, jclass) {
     // Keyframe workflow: a new frame holds the current pose, so layer channels
     // can animate it. (Frame-by-frame blank frames are the exception, not the
     // default; Clear Frame still empties one.)
+    shiftAllKeysAfter(g.current, 1);
     g.frames.insert(g.frames.begin() + g.current + 1, g.frames[g.current]);
     ++g.current;
 }
@@ -2867,6 +2916,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setFrameCount(JNIEnv*, jclas
 
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_duplicateFrame(JNIEnv*, jclass) {
+    shiftAllKeysAfter(g.current, 1);
     g.frames.insert(g.frames.begin() + g.current + 1, g.frames[g.current]);
     ++g.current;
 }
@@ -2874,6 +2924,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_duplicateFrame(JNIEnv*, jcla
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_deleteFrame(JNIEnv*, jclass) {
     if (g.frames.size() <= 1) return;
+    // Drop that frame's keys, then close the gap in the timeline.
+    removeAllKeysAt(g.current);
+    shiftAllKeysAfter(g.current, -1);
     g.frames.erase(g.frames.begin() + g.current);
     g.current = std::max(0, g.current - 1);
 }
@@ -5119,6 +5172,35 @@ Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
     return keyed;
 }
 
+// Reparents a bone without moving it: its head and rest angle are converted
+// into the new parent's space, and cycles are refused.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneParent(
+        JNIEnv*, jclass, jint id, jint bone, jint parent) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    std::vector<Bone>& bones = g.layers[id].bones;
+    if (bone < 0 || bone >= static_cast<int>(bones.size())) return;
+    if (parent == bone) return;
+    if (parent < -1 || parent >= static_cast<int>(bones.size())) parent = -1;
+    int cur = parent;
+    int guard = 0;
+    while (cur >= 0 && cur < static_cast<int>(bones.size()) &&
+           guard++ <= static_cast<int>(bones.size())) {
+        if (cur == bone) return; // would be a cycle
+        cur = bones[cur].parent;
+    }
+    Aff world = boneRestWorld(bones, bone);
+    V2 worldHead{world.e, world.f};
+    float worldAngle = std::atan2(world.b, world.a);
+    Aff target;
+    if (parent >= 0) target = boneRestWorld(bones, parent);
+    Aff inv = affInverse(target);
+    bones[bone].head = inv.apply(worldHead);
+    bones[bone].restAngle = worldAngle - std::atan2(target.b, target.a);
+    bones[bone].parent = parent;
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setBoneSet(
         JNIEnv*, jclass, jint id, jint bone, jint set) {
@@ -5587,18 +5669,6 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerChannelKey(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     removeLayerKey(g.layers[id], channel, frame);
-}
-
-// Sorts a key list and keeps one key per frame (the later one wins).
-void normalizeKeys(std::vector<Key>& keys) {
-    std::stable_sort(keys.begin(), keys.end(),
-        [](const Key& a, const Key& b) { return a.frame < b.frame; });
-    std::vector<Key> merged;
-    for (const Key& k : keys) {
-        if (!merged.empty() && merged.back().frame == k.frame) merged.back() = k;
-        else merged.push_back(k);
-    }
-    keys.swap(merged);
 }
 
 // Moves every key of a layer (channels, bones and points) by [delta] frames,

@@ -455,7 +455,8 @@ class MantisTools(private val context: Context) {
                 "target" to prop("integer", "Target bone index, -1 to clear"),
                 "minAngle" to prop("number", "Minimum angle in radians"),
                 "maxAngle" to prop("number", "Maximum angle in radians"),
-                "locked" to prop("boolean", "Refuse edits to this bone")
+                "locked" to prop("boolean", "Refuse edits to this bone"),
+                "parent" to prop("integer", "Parent bone index, -1 for root")
             ), listOf("layer", "bone"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -476,6 +477,8 @@ class MantisTools(private val context: Context) {
                 }
                 if (args.has("locked"))
                     NativeEngine.setBoneLocked(id, bone, args.getBoolean("locked"))
+                if (args.has("parent"))
+                    NativeEngine.setBoneParent(id, bone, args.getInt("parent"))
                 JSONObject().put("layer", id).put("bone", bone)
             }
         },
@@ -860,6 +863,9 @@ class MantisTools(private val context: Context) {
         val tool = toolList.firstOrNull { it.name == name }
             ?: throw IllegalArgumentException("unknown tool '$name'")
         val value = tool.run(args)
+        // The call runs on the server thread; the editor refresh must run on
+        // the UI thread, and only if an editor is visible.
+        main.post { McpHost.editorRefresh?.invoke() }
         return if (value is String) value else value.toString()
     }
 }
