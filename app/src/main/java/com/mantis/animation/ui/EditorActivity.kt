@@ -2925,6 +2925,7 @@ class EditorActivity : Activity() {
         val flipH = flips.getOrNull(0) == "1"
         val flipV = flips.getOrNull(1) == "1"
         val blendMode = info.getOrNull(15)?.toIntOrNull() ?: 0
+        val dofImmune = (info.getOrNull(17) ?: "0") == "1"
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -2941,6 +2942,7 @@ class EditorActivity : Activity() {
             if (flipH) "Flip horizontal: on" else "Flip horizontal: off",
             if (flipV) "Flip vertical: on" else "Flip vertical: off",
             "Blend mode: ${blendNames[blendMode.coerceIn(0, blendNames.size - 1)]}\u2026",
+            if (dofImmune) "Depth-of-field immune: on" else "Depth-of-field immune: off",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -2959,7 +2961,11 @@ class EditorActivity : Activity() {
                 8 -> { NativeEngine.pushUndo(); NativeEngine.setLayerFlip(index, !flipH, flipV) }
                 9 -> { NativeEngine.pushUndo(); NativeEngine.setLayerFlip(index, flipH, !flipV) }
                 10 -> showBlendPicker(index)
-                11 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                11 -> {
+                    NativeEngine.pushUndo()
+                    NativeEngine.setLayerDofImmune(index, !dofImmune)
+                }
+                12 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
@@ -3171,6 +3177,26 @@ class EditorActivity : Activity() {
         }
         box.addView(name)
         box.addView(frames)
+        // Depth of field: one document setting, per-layer immunity.
+        val dof = NativeEngine.depthOfFieldInfo().split("|")
+        val dofBox = CheckBox(this).apply {
+            text = "Depth of field"
+            isChecked = (dof.getOrNull(0) ?: "0") == "1"
+        }
+        box.addView(dofBox)
+        fun decimal(hint: String, value: String): EditText = EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val focusDepth = decimal("Focus depth (layer Z)",
+            dof.getOrNull(1) ?: "0")
+        val focusRange = decimal("Focus range", dof.getOrNull(2) ?: "1")
+        val focusBlur = decimal("Focus blur (paper units)",
+            dof.getOrNull(3) ?: "0.03")
+        box.addView(focusDepth); box.addView(focusRange); box.addView(focusBlur)
         box.addView(TextView(this).apply {
             text = "Canvas ${NativeEngine.projectWidth()}\u00D7${NativeEngine.projectHeight()}" +
                 " \u00B7 ${NativeEngine.projectFps()} FPS"
@@ -3185,6 +3211,10 @@ class EditorActivity : Activity() {
                 frames.text.toString().toIntOrNull()?.let {
                     NativeEngine.setFrameCount(it.coerceIn(1, 2000))
                 }
+                NativeEngine.setDepthOfField(dofBox.isChecked,
+                    focusDepth.text.toString().toFloatOrNull() ?: 0f,
+                    focusRange.text.toString().toFloatOrNull() ?: 1f,
+                    focusBlur.text.toString().toFloatOrNull() ?: 0.03f)
                 canvas.frameIndex = NativeEngine.currentFrame()
                 canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
             }

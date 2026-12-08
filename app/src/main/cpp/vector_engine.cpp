@@ -186,6 +186,8 @@ struct Layer {
     float blur = 0.0f;
     // Trailing motion smear: how many previous frames to ghost (0 = off).
     int smearFrames = 0;
+    // Depth-of-field immunity: this layer stays sharp when document DOF is on.
+    bool dofImmune = false;
     // Layer blend mode, as in Moho: 0 normal, 1 multiply, 2 screen, 3 add,
     // 4 overlay, 5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge,
     // 10 color burn, 11 hard light, 12 soft light.
@@ -282,6 +284,12 @@ struct Project {
     struct Marker { int frame = 0; std::string name = "Marker"; };
     std::vector<Marker> markers;
     std::vector<Style> styles;
+    // Depth of field (Moho project settings): layers whose total Z sits
+    // outside focusDepth +/- focusRange blur up to focusBlur paper units.
+    bool dofEnabled = false;
+    float focusDepth = 0.0f;
+    float focusRange = 1.0f;
+    float focusBlur = 0.03f;
     bool onionSkin = false; // editor aid only; never exported
     bool editRestPose = false; // ignore bone deformation while editing points
 };
@@ -2241,16 +2249,28 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                            const Skin& sk, float opacity, uint32_t colour) {
             uint32_t tintOf = colour != 0 ? colour : tint;
             int blendMode = (colour == 0 && tint == 0) ? layer.blend : 0;
-            if (!mask && layer.blur <= 1e-4f && blendMode == 0) {
+            // Depth of field: blur grows smoothly from the edge of the focus
+            // range to the full focus blur two ranges out. Onion ghosts
+            // (tint) stay crisp so editing guides remain readable.
+            float effBlur = layer.blur;
+            if (g.dofEnabled && !layer.dofImmune && tint == 0) {
+                float range = std::max(0.001f, g.focusRange);
+                float excess = std::max(0.0f,
+                    std::abs(layerDepthZ(li, fi) - g.focusDepth) - range);
+                float t = std::max(0.0f, std::min(1.0f, excess / range));
+                float smooth = t * t * (3.0f - 2.0f * t);
+                effBlur = std::max(effBlur, g.focusBlur * smooth);
+            }
+            if (!mask && effBlur <= 1e-4f && blendMode == 0) {
                 drawLayerInto(px, w, h, fr, m, lxf, opacity, li, fi, &sk, tintOf, tintAlpha);
                 return;
             }
             layerBuf.assign(static_cast<size_t>(w) * h, 0u);
             drawLayerInto(layerBuf.data(), w, h, fr, m, lxf, opacity, li, fi, &sk,
                 tintOf, tintAlpha);
-            if (layer.blur > 1e-4f) {
+            if (effBlur > 1e-4f) {
                 int radius = static_cast<int>(std::lround(
-                    layer.blur * static_cast<float>(w)));
+                    effBlur * static_cast<float>(w)));
                 boxBlurArgb(layerBuf, w, h, std::max(1, std::min(80, radius)));
             }
             for (size_t k = 0; k < layerBuf.size(); ++k) {
@@ -2485,6 +2505,7 @@ std::string serialize() {
         if (l.blur > 0.0f) o << "|E" << l.blur;
         if (l.smearFrames > 0) o << "|H" << l.smearFrames;
         if (l.blend != 0) o << "|F" << l.blend;
+        if (l.dofImmune) o << "|D1";
         if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f)
             o << "|G" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
         for (const PointTrack& tr : l.pointTracks) {
@@ -2561,6 +2582,8 @@ std::string serialize() {
               << "," << (st.defineFill ? 1 : 0) << "," << (st.defineStroke ? 1 : 0)
               << "," << (st.defineWidth ? 1 : 0) << ";";
     }
+    if (g.dofEnabled)
+        o << "W" << g.focusDepth << "," << g.focusRange << "," << g.focusBlur << ";";
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -2663,6 +2686,10 @@ void load(const std::string& data) {
                 }
                 if (kv.size() > 1 && kv[0] == 'F') {
                     l.blend = std::atoi(kv.substr(1).c_str());
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'D') {
+                    l.dofImmune = std::atoi(kv.substr(1).c_str()) != 0;
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'E') {
@@ -2885,6 +2912,14 @@ void load(const std::string& data) {
             if (sp.size() > 8) st.defineWidth = std::atoi(sp[8].c_str()) != 0;
             next.styles.push_back(st);
         }
+    }
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'W') {
+        std::vector<std::string> wp = split(t[index].substr(1), ',');
+        next.dofEnabled = true;
+        if (wp.size() > 0) next.focusDepth = static_cast<float>(std::atof(wp[0].c_str()));
+        if (wp.size() > 1) next.focusRange = static_cast<float>(std::atof(wp[1].c_str()));
+        if (wp.size() > 2) next.focusBlur = static_cast<float>(std::atof(wp[2].c_str()));
+        ++index;
     }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
         Frame f;
@@ -6511,7 +6546,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << l.blur
       << "|" << l.smearFrames
       << "|" << l.blend
-      << "|" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
+      << "|" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity
+      << "|" << (l.dofImmune ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6521,6 +6557,32 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBlend(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].blend = std::max(0, std::min(12, static_cast<int>(mode)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerDofImmune(
+        JNIEnv*, jclass, jint id, jboolean value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].dofImmune = value == JNI_TRUE;
+}
+
+// "enabled|focusDepth|focusRange|focusBlur"
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_depthOfFieldInfo(JNIEnv* env, jclass) {
+    std::ostringstream o;
+    o << (g.dofEnabled ? 1 : 0) << "|" << g.focusDepth << "|" << g.focusRange
+      << "|" << g.focusBlur;
+    return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setDepthOfField(
+        JNIEnv*, jclass, jboolean enabled, jfloat depth, jfloat range, jfloat blur) {
+    g.dofEnabled = enabled == JNI_TRUE;
+    g.focusDepth = depth;
+    g.focusRange = std::max(0.001f, range);
+    g.focusBlur = std::max(0.0f, std::min(0.25f, blur));
 }
 
 JNIEXPORT void JNICALL

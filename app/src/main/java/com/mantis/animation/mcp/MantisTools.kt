@@ -88,6 +88,7 @@ class MantisTools(private val context: Context) {
             .put("switch", (info.getOrNull(10) ?: "0") == "1")
             .put("bones", info.getOrNull(11)?.toIntOrNull() ?: 0)
             .put("blend", info.getOrNull(15)?.toIntOrNull() ?: 0)
+            .put("dofImmune", (info.getOrNull(17) ?: "0") == "1")
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -134,6 +135,9 @@ class MantisTools(private val context: Context) {
                     .put("frames", NativeEngine.frameCount())
                     .put("currentFrame", NativeEngine.currentFrame())
                     .put("layers", NativeEngine.layerCount())
+                    .put("depthOfField",
+                        NativeEngine.depthOfFieldInfo().split("|")
+                            .getOrNull(0) == "1")
             }
         },
         Tool("layer.list", "All layers with parent, visibility, opacity, switch and bone count.",
@@ -185,6 +189,7 @@ class MantisTools(private val context: Context) {
                 "shadowX" to prop("number", "Shadow x offset in paper units"),
                 "shadowY" to prop("number", "Shadow y offset in paper units"),
                 "shadowOpacity" to prop("number", "Shadow opacity 0..1"),
+                "dofImmune" to prop("boolean", "Stay sharp when depth of field is on"),
                 "blend" to prop("integer",
                     "Blend mode 0 normal, 1 multiply, 2 screen, 3 add, 4 overlay, " +
                         "5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge, " +
@@ -204,6 +209,8 @@ class MantisTools(private val context: Context) {
                 if (args.has("smear"))
                     NativeEngine.setLayerSmear(id, args.getInt("smear"))
                 if (args.has("blend")) NativeEngine.setLayerBlend(id, args.getInt("blend"))
+                if (args.has("dofImmune"))
+                    NativeEngine.setLayerDofImmune(id, args.getBoolean("dofImmune"))
                 if (args.has("shadowX") || args.has("shadowY") || args.has("shadowOpacity")) {
                     val cur = (NativeEngine.layerInfo(id).split("|").getOrNull(16)
                         ?: "0,0,0").split(",")

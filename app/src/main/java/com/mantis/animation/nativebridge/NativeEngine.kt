@@ -285,6 +285,11 @@ object NativeEngine {
     external fun setLayerBlur(id: Int, value: Float)
     /** Layer blend mode 0..12 (normal, multiply, screen, add, overlay, ...). */
     external fun setLayerBlend(id: Int, mode: Int)
+    /** DOF immunity: this layer stays sharp when depth of field is on. */
+    external fun setLayerDofImmune(id: Int, value: Boolean)
+    /** "enabled|focusDepth|focusRange|focusBlur" for the document. */
+    external fun depthOfFieldInfo(): String
+    external fun setDepthOfField(enabled: Boolean, depth: Float, range: Float, blur: Float)
     /** Trailing motion smear length in frames (0..12); 0 turns it off. */
     external fun setLayerSmear(id: Int, frames: Int)
     /** World matrix [a,b,c,d,e,f] of the layer at a frame, parents composed. */
