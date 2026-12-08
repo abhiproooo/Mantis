@@ -18,6 +18,7 @@ import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -1633,6 +1634,24 @@ class EditorActivity : Activity() {
         frameRow.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(View(this@EditorActivity), LinearLayout.LayoutParams(nameW, 1))
+            // The ruler scrubs by dragging, like Moho or CapCut: the touch is
+            // owned here so the horizontal scroll does not fight the playhead.
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        val fr = ((event.x - nameW) / cell).toInt()
+                            .coerceIn(0, displayCount - 1)
+                        if (fr != canvas.frameIndex) goToFrame(fr)
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        true
+                    }
+                    else -> false
+                }
+            }
             for (fi in 0 until displayCount) {
                 addView(TextView(this@EditorActivity).apply {
                     text = if (fi % 5 == 0) "$fi" else ""
