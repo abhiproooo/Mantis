@@ -4194,6 +4194,86 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorWeldSelected(
 }
 
 // ---------------------------------------------------------------------------
+// Shape repair. Follows the auto-repair list from the workflow: weld tiny
+// gaps, close shapes, drop duplicate/zero-length points, clamp bad handles.
+// Every change is counted and reported, never applied silently.
+// ---------------------------------------------------------------------------
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_repairProject(JNIEnv* env, jclass) {
+    int removedPoints = 0;
+    int closedPaths = 0;
+    int clampedHandles = 0;
+    int removedPaths = 0;
+
+    for (Frame& f : g.frames) {
+        std::vector<Path> keepPaths;
+        for (Path& p : f.paths) {
+            // Duplicate and zero-length consecutive points.
+            std::vector<Anchor> kept;
+            for (const Anchor& a : p.anchors) {
+                if (!kept.empty()) {
+                    float dx = a.pos.x - kept.back().pos.x;
+                    float dy = a.pos.y - kept.back().pos.y;
+                    if (std::sqrt(dx * dx + dy * dy) < 1e-4f) { ++removedPoints; continue; }
+                }
+                kept.push_back(a);
+            }
+            p.anchors.swap(kept);
+
+            // A nearly closed shape is welded shut: the ends are merged and
+            // the incoming handle is preserved.
+            if (!p.closed && p.anchors.size() >= 3) {
+                Anchor& first = p.anchors.front();
+                Anchor& last = p.anchors.back();
+                float dx = last.pos.x - first.pos.x;
+                float dy = last.pos.y - first.pos.y;
+                if (std::sqrt(dx * dx + dy * dy) < 0.004f) {
+                    first.inHandle = last.inHandle;
+                    p.anchors.pop_back();
+                    p.closed = true;
+                    ++closedPaths;
+                }
+            }
+
+            // Invalid or huge handles: NaN, infinity or far longer than the
+            // shape itself would drag the stroke across the canvas.
+            float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+            for (const Anchor& a : p.anchors) {
+                minX = std::min(minX, a.pos.x); minY = std::min(minY, a.pos.y);
+                maxX = std::max(maxX, a.pos.x); maxY = std::max(maxY, a.pos.y);
+            }
+            float diagonal = std::hypot(maxX - minX, maxY - minY);
+            float maxLen = std::max(0.02f, diagonal * 2.0f);
+            for (Anchor& a : p.anchors) {
+                auto fix = [&](V2& v) {
+                    float len = std::sqrt(v.x * v.x + v.y * v.y);
+                    if (!std::isfinite(v.x) || !std::isfinite(v.y)) {
+                        v = V2{}; ++clampedHandles;
+                    } else if (len > maxLen) {
+                        v = v * (maxLen / len); ++clampedHandles;
+                    }
+                };
+                fix(a.inHandle);
+                fix(a.outHandle);
+            }
+
+            if (p.anchors.size() < 2) { ++removedPaths; continue; }
+            rebuildSegments(p);
+            keepPaths.push_back(p);
+        }
+        f.paths.swap(keepPaths);
+    }
+
+    std::ostringstream o;
+    o << "Points removed: " << removedPoints
+      << "\nPaths closed: " << closedPaths
+      << "\nHandles clamped: " << clampedHandles
+      << "\nEmpty paths removed: " << removedPaths;
+    return env->NewStringUTF(o.str().c_str());
+}
+
+// ---------------------------------------------------------------------------
 // Layers
 // ---------------------------------------------------------------------------
 

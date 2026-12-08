@@ -706,6 +706,13 @@ class MantisTools(private val context: Context) {
             JSONObject().put("path", out.absolutePath).put("frames", frames)
                 .put("fps", rate).put("width", w).put("height", h)
         },
+        Tool("project.repair", "Weld, close and clean up shapes; returns what changed.",
+            schema(emptyMap())) {
+            onUi {
+                NativeEngine.pushUndo()
+                JSONObject().put("report", NativeEngine.repairProject())
+            }
+        },
         Tool("project.save", "Save the project and return the file path.",
             schema(mapOf("name" to prop("string", "Project name")))) { args ->
             onUi {

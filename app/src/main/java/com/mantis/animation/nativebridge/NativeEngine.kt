@@ -68,6 +68,8 @@ object NativeEngine {
     external fun projectWidth(): Int
     external fun projectHeight(): Int
     external fun projectName(): String
+    /** Welds, closes and cleans up shapes; returns a human-readable report. */
+    external fun repairProject(): String
     external fun projectFps(): Int
     /** Paper background colour (ARGB); saved with the project. */
     external fun setBackground(color: Int)

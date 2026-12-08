@@ -1344,7 +1344,7 @@ class EditorActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Studio")
             .setItems(arrayOf("Save project", "Addons & agents", "Export", "Style…",
                 "Fit view", "Duplicate frame", "Delete frame", "Project settings",
-                "Import character…", "Actions…")) { _, which ->
+                "Import character…", "Actions…", "Repair project…")) { _, which ->
                 when (which) {
                     0 -> toast("Saved ${saveProject().name}")
                     1 -> { saveProject(); startActivity(Intent(this, AddonsActivity::class.java)) }
@@ -1356,6 +1356,7 @@ class EditorActivity : Activity() {
                     7 -> showProjectSettings()
                     8 -> pickCharacterFolder()
                     9 -> showActionsDialog()
+                    10 -> repairProject()
                 }
             }.show()
     }
@@ -2470,6 +2471,22 @@ class EditorActivity : Activity() {
                 if (ids[which] >= 0 && NativeEngine.actionBoneKeyCount(ids[which], layer, bone) == 0)
                     toast("This action has no angle keys for the bone")
             }.show()
+    }
+
+    /**
+     * Runs the shape repair pass and shows exactly what changed, so a repaired
+     * project is reviewed rather than silently rewritten.
+     */
+    private fun repairProject() {
+        NativeEngine.pushUndo()
+        val report = NativeEngine.repairProject()
+        canvas.frameIndex = NativeEngine.currentFrame()
+        canvas.invalidate(); renderTimeline(); renderTracks()
+        AlertDialog.Builder(this)
+            .setTitle("Repair project")
+            .setMessage(report)
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     /**
