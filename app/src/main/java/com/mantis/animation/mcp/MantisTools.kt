@@ -87,6 +87,7 @@ class MantisTools(private val context: Context) {
             .put("locked", (info.getOrNull(4) ?: "0") == "1")
             .put("switch", (info.getOrNull(10) ?: "0") == "1")
             .put("bones", info.getOrNull(11)?.toIntOrNull() ?: 0)
+            .put("blend", info.getOrNull(15)?.toIntOrNull() ?: 0)
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -183,7 +184,11 @@ class MantisTools(private val context: Context) {
                 "smear" to prop("integer", "Motion smear length in frames, 0 to 12"),
                 "shadowX" to prop("number", "Shadow x offset in paper units"),
                 "shadowY" to prop("number", "Shadow y offset in paper units"),
-                "shadowOpacity" to prop("number", "Shadow opacity 0..1")
+                "shadowOpacity" to prop("number", "Shadow opacity 0..1"),
+                "blend" to prop("integer",
+                    "Blend mode 0 normal, 1 multiply, 2 screen, 3 add, 4 overlay, " +
+                        "5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge, " +
+                        "10 color burn, 11 hard light, 12 soft light")
             ), listOf("layer"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -198,6 +203,7 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setLayerBlur(id, args.getDouble("blur").toFloat())
                 if (args.has("smear"))
                     NativeEngine.setLayerSmear(id, args.getInt("smear"))
+                if (args.has("blend")) NativeEngine.setLayerBlend(id, args.getInt("blend"))
                 if (args.has("shadowX") || args.has("shadowY") || args.has("shadowOpacity")) {
                     val cur = (NativeEngine.layerInfo(id).split("|").getOrNull(16)
                         ?: "0,0,0").split(",")

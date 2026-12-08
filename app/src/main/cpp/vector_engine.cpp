@@ -174,6 +174,10 @@ struct Layer {
     float blur = 0.0f;
     // Trailing motion smear: how many previous frames to ghost (0 = off).
     int smearFrames = 0;
+    // Layer blend mode, as in Moho: 0 normal, 1 multiply, 2 screen, 3 add,
+    // 4 overlay, 5 darken, 6 lighten, 7 difference, 8 exclusion, 9 color dodge,
+    // 10 color burn, 11 hard light, 12 soft light.
+    int blend = 0;
     // Drop shadow in paper units; opacity 0 turns it off.
     float shadowX = 0.0f;
     float shadowY = 0.0f;
@@ -846,6 +850,61 @@ void blend(uint32_t* px, uint32_t color) {
           (static_cast<uint8_t>(sr * f + dr * (1 - f)) << 16) |
           (static_cast<uint8_t>(sg * f + dg * (1 - f)) << 8) |
           static_cast<uint8_t>(sb * f + db * (1 - f));
+}
+
+// Per-channel blend formula for a layer mode. Inputs and output are 0..1.
+float blendChannel(int mode, float s, float d) {
+    switch (mode) {
+        case 1: return s * d;                                   // multiply
+        case 2: return s + d - s * d;                           // screen
+        case 3: return std::min(1.0f, s + d);                   // add
+        case 4: return d < 0.5f ? 2.0f * s * d                 // overlay
+                    : 1.0f - 2.0f * (1.0f - s) * (1.0f - d);
+        case 5: return std::min(s, d);                          // darken
+        case 6: return std::max(s, d);                          // lighten
+        case 7: return std::fabs(s - d);                        // difference
+        case 8: return s + d - 2.0f * s * d;                    // exclusion
+        case 9:                                                 // color dodge
+            if (d <= 0.0f) return 0.0f;
+            if (s >= 1.0f) return 1.0f;
+            return std::min(1.0f, d / (1.0f - s));
+        case 10:                                                // color burn
+            if (d >= 1.0f) return 1.0f;
+            if (s <= 0.0f) return 0.0f;
+            return 1.0f - std::min(1.0f, (1.0f - d) / s);
+        case 11: return s < 0.5f ? 2.0f * s * d                 // hard light
+                    : 1.0f - 2.0f * (1.0f - s) * (1.0f - d);
+        case 12: {                                              // soft light
+            float v = d <= 0.5f
+                ? d - (1.0f - 2.0f * s) * d * (1.0f - d)
+                : d + (2.0f * s - 1.0f) * (std::sqrt(d) - d);
+            return v;
+        }
+        default: return s;
+    }
+}
+
+// Composites one straight-alpha source pixel onto an opaque destination using
+// a layer blend mode; the alpha edge stays an ordinary source-over mix.
+void blendWithMode(uint32_t* px, uint32_t color, int mode) {
+    uint8_t a = static_cast<uint8_t>(color >> 24);
+    if (a == 0) return;
+    if (mode <= 0) { blend(px, color); return; }
+    uint32_t dst = *px;
+    float sa = a / 255.0f;
+    float sr = ((color >> 16) & 0xFF) / 255.0f;
+    float sg = ((color >> 8) & 0xFF) / 255.0f;
+    float sb = (color & 0xFF) / 255.0f;
+    float dr = ((dst >> 16) & 0xFF) / 255.0f;
+    float dg = ((dst >> 8) & 0xFF) / 255.0f;
+    float db = (dst & 0xFF) / 255.0f;
+    float rr = dr + (blendChannel(mode, sr, dr) - dr) * sa;
+    float rg = dg + (blendChannel(mode, sg, dg) - dg) * sa;
+    float rb = db + (blendChannel(mode, sb, db) - db) * sa;
+    *px = 0xFF000000 |
+        (static_cast<uint32_t>(rr * 255.0f + 0.5f) << 16) |
+        (static_cast<uint32_t>(rg * 255.0f + 0.5f) << 8) |
+        static_cast<uint32_t>(rb * 255.0f + 0.5f);
 }
 
 void putPixel(uint32_t* px, int w, int h, int x, int y, uint32_t color) {
@@ -2090,7 +2149,8 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         auto compose = [&](const Frame& fr, int fi, const Aff& lxf,
                            const Skin& sk, float opacity, uint32_t colour) {
             uint32_t tintOf = colour != 0 ? colour : tint;
-            if (!mask && layer.blur <= 1e-4f) {
+            int blendMode = (colour == 0 && tint == 0) ? layer.blend : 0;
+            if (!mask && layer.blur <= 1e-4f && blendMode == 0) {
                 drawLayerInto(px, w, h, fr, m, lxf, opacity, li, fi, &sk, tintOf, tintAlpha);
                 return;
             }
@@ -2105,7 +2165,8 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
             for (size_t k = 0; k < layerBuf.size(); ++k) {
                 if (layerBuf[k] == 0) continue;
                 if (mask && !(*mask)[k]) continue;
-                blend(&px[k], layerBuf[k]);
+                if (blendMode != 0) blendWithMode(&px[k], layerBuf[k], blendMode);
+                else blend(&px[k], layerBuf[k]);
             }
         };
 
@@ -2323,6 +2384,7 @@ std::string serialize() {
             o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
         if (l.blur > 0.0f) o << "|E" << l.blur;
         if (l.smearFrames > 0) o << "|H" << l.smearFrames;
+        if (l.blend != 0) o << "|F" << l.blend;
         if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f)
             o << "|G" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
         for (const PointTrack& tr : l.pointTracks) {
@@ -2484,6 +2546,10 @@ void load(const std::string& data) {
                 }
                 if (kv.size() > 1 && kv[0] == 'H') {
                     l.smearFrames = std::atoi(kv.substr(1).c_str());
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'F') {
+                    l.blend = std::atoi(kv.substr(1).c_str());
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'E') {
@@ -6157,8 +6223,22 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << (l.locked ? 1 : 0) << "|" << l.color
       << "|" << l.maskMode << "|" << (l.maskInvisible ? 1 : 0)
       << "|" << (l.maskExpand ? 1 : 0) << "|" << l.maskBase
-      << "|" << (l.isSwitch ? 1 : 0);
+      << "|" << (l.isSwitch ? 1 : 0)
+      << "|" << l.bones.size()
+      << "|" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0)
+      << "|" << l.blur
+      << "|" << l.smearFrames
+      << "|" << l.blend
+      << "|" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
     return env->NewStringUTF(o.str().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBlend(
+        JNIEnv*, jclass, jint id, jint mode) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].blend = std::max(0, std::min(12, static_cast<int>(mode)));
 }
 
 JNIEXPORT void JNICALL

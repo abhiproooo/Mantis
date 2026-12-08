@@ -2866,6 +2866,7 @@ class EditorActivity : Activity() {
         val flips = (info.getOrNull(12) ?: "0,0").split(",")
         val flipH = flips.getOrNull(0) == "1"
         val flipV = flips.getOrNull(1) == "1"
+        val blendMode = info.getOrNull(15)?.toIntOrNull() ?: 0
         val activeShape = switchChildNames(index)
             .getOrNull(NativeEngine.layerChannelValue(index, NativeEngine.CH_SWITCH,
                 canvas.frameIndex).toInt())
@@ -2881,6 +2882,7 @@ class EditorActivity : Activity() {
             if (isSwitch) "Switch layer: on (shape: $activeShape)" else "Switch layer: off",
             if (flipH) "Flip horizontal: on" else "Flip horizontal: off",
             if (flipV) "Flip vertical: on" else "Flip vertical: off",
+            "Blend mode: ${blendNames[blendMode.coerceIn(0, blendNames.size - 1)]}\u2026",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -2898,11 +2900,33 @@ class EditorActivity : Activity() {
                 7 -> toggleSwitchLayer(index, !isSwitch)
                 8 -> { NativeEngine.pushUndo(); NativeEngine.setLayerFlip(index, !flipH, flipV) }
                 9 -> { NativeEngine.pushUndo(); NativeEngine.setLayerFlip(index, flipH, !flipV) }
-                10 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                10 -> showBlendPicker(index)
+                11 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
         }.show()
+    }
+
+    // Same order as the engine's blend modes.
+    private val blendNames = arrayOf("Normal", "Multiply", "Screen", "Add", "Overlay",
+        "Darken", "Lighten", "Difference", "Exclusion", "Color Dodge", "Color Burn",
+        "Hard Light", "Soft Light")
+
+    private fun showBlendPicker(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val current = info.getOrNull(15)?.toIntOrNull() ?: 0
+        AlertDialog.Builder(this)
+            .setTitle("Blend mode")
+            .setSingleChoiceItems(blendNames, current.coerceIn(0, blendNames.size - 1)) {
+                    dialog, which ->
+                NativeEngine.pushUndo()
+                NativeEngine.setLayerBlend(index, which)
+                dialog.dismiss()
+                canvas.invalidate(); renderLayers()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**
