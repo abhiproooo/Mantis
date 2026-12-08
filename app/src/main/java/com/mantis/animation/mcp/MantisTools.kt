@@ -286,13 +286,17 @@ class MantisTools(private val context: Context) {
                 "bone" to prop("integer", "Bone index"),
                 "angle" to prop("number", "Angle offset in radians"),
                 "scale" to prop("number", "Scale, 1 is the rest size"),
+                "x" to prop("number", "X offset"),
+                "y" to prop("number", "Y offset"),
                 "frame" to prop("integer", "Frame, default the playhead")
             ), listOf("layer", "bone"))) { args ->
             onUi {
                 val id = requireLayer(args)
                 val bone = args.getInt("bone")
                 require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
-                require(args.has("angle") || args.has("scale")) { "pass angle and/or scale" }
+                require(args.has("angle") || args.has("scale") || args.has("x") || args.has("y")) {
+                    "pass angle, scale, x and/or y"
+                }
                 val frame = args.optInt("frame", NativeEngine.currentFrame())
                 NativeEngine.pushUndo()
                 if (args.has("angle"))
@@ -301,6 +305,12 @@ class MantisTools(private val context: Context) {
                 if (args.has("scale"))
                     NativeEngine.setBoneChannelKey(id, bone, 3, frame,
                         args.getDouble("scale").toFloat())
+                if (args.has("x"))
+                    NativeEngine.setBoneChannelKey(id, bone, 1, frame,
+                        args.getDouble("x").toFloat())
+                if (args.has("y"))
+                    NativeEngine.setBoneChannelKey(id, bone, 2, frame,
+                        args.getDouble("y").toFloat())
                 JSONObject().put("layer", id).put("bone", bone).put("frame", frame)
             }
         },

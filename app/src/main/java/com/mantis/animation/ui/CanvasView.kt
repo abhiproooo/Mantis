@@ -33,7 +33,7 @@ class CanvasView @JvmOverloads constructor(
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
-        BONE_ADD, BONE_ROTATE, BONE_SCALE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
+        BONE_ADD, BONE_ROTATE, BONE_SCALE, BONE_MOVE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
     }
 
     var frameIndex: Int = 0
@@ -107,6 +107,8 @@ class CanvasView @JvmOverloads constructor(
     private var boneDragValue = 0f
     private var boneDragStartAngle = 0f
     private var boneScaleStart = 1f
+    private var boneMoveStartX = 0f
+    private var boneMoveStartY = 0f
     private var camDragX = 0f
     private var camDragY = 0f
     private var camDragZoom = 1f
@@ -1061,6 +1063,28 @@ class CanvasView @JvmOverloads constructor(
                         camDragRot = NativeEngine.cameraValue(3, frameIndex)
                         camDragAngle = atan2(y - 0.5f, x - 0.5f)
                     }
+                    Tool.BONE_MOVE -> {
+                        val layer = NativeEngine.activeLayer()
+                        val bone = NativeEngine.selectedBone()
+                        if (bone >= 0) {
+                            val locked = NativeEngine.boneInfo(layer, bone)
+                                .split("|").getOrNull(7) == "1"
+                            if (!locked) {
+                                val nx = boneMoveStartX + (x - start.x)
+                                val ny = boneMoveStartY + (y - start.y)
+                                for (pair in listOf(1 to nx, 2 to ny)) {
+                                    val ch = pair.first
+                                    if (autoKey ||
+                                        NativeEngine.boneChannelHasKeys(layer, bone, ch)
+                                    ) NativeEngine.setBoneChannelKey(
+                                        layer, bone, ch, frameIndex, pair.second)
+                                    else NativeEngine.setBoneBaseValue(
+                                        layer, bone, ch, pair.second)
+                                }
+                            }
+                            invalidate()
+                        }
+                    }
                     Tool.BONE_SCALE -> {
                         val layer = NativeEngine.activeLayer()
                         val bone = NativeEngine.selectedBone()
@@ -1107,6 +1131,16 @@ class CanvasView @JvmOverloads constructor(
                         } else {
                             boneDragIndex = -1
                             NativeEngine.selectBone(layer, -1)
+                        }
+                    }
+                    Tool.BONE_MOVE -> {
+                        val layer = NativeEngine.activeLayer()
+                        var bone = NativeEngine.selectedBone()
+                        if (bone < 0) bone = nearestBone(x, y)
+                        if (bone >= 0) {
+                            NativeEngine.selectBone(layer, bone)
+                            boneMoveStartX = NativeEngine.boneChannelValue(layer, bone, 1, frameIndex)
+                            boneMoveStartY = NativeEngine.boneChannelValue(layer, bone, 2, frameIndex)
                         }
                     }
                     Tool.BONE_SCALE -> {
@@ -1281,6 +1315,28 @@ class CanvasView @JvmOverloads constructor(
                         writeLayerChannel(NativeEngine.CH_Z,
                             (layerDragZ - (y - layerDragStart.y) * 2f)
                                 .coerceIn(-0.9f, 20f))
+                    Tool.BONE_MOVE -> {
+                        val layer = NativeEngine.activeLayer()
+                        val bone = NativeEngine.selectedBone()
+                        if (bone >= 0) {
+                            val locked = NativeEngine.boneInfo(layer, bone)
+                                .split("|").getOrNull(7) == "1"
+                            if (!locked) {
+                                val nx = boneMoveStartX + (x - start.x)
+                                val ny = boneMoveStartY + (y - start.y)
+                                for (pair in listOf(1 to nx, 2 to ny)) {
+                                    val ch = pair.first
+                                    if (autoKey ||
+                                        NativeEngine.boneChannelHasKeys(layer, bone, ch)
+                                    ) NativeEngine.setBoneChannelKey(
+                                        layer, bone, ch, frameIndex, pair.second)
+                                    else NativeEngine.setBoneBaseValue(
+                                        layer, bone, ch, pair.second)
+                                }
+                            }
+                            invalidate()
+                        }
+                    }
                     Tool.BONE_SCALE -> {
                         val layer = NativeEngine.activeLayer()
                         val bone = NativeEngine.selectedBone()
@@ -1435,6 +1491,7 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
                     Tool.BONE_SCALE -> onCommit?.invoke()
+                    Tool.BONE_MOVE -> onCommit?.invoke()
                     Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE ->
                         onCommit?.invoke()
                     Tool.LAYER_TRANSFORM, Tool.LAYER_ROTATE,
