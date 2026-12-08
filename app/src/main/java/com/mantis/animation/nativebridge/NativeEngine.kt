@@ -163,6 +163,10 @@ object NativeEngine {
         index: Int, fillColor: Int, strokeColor: Int, width: Float,
         hasFill: Boolean, hasOutline: Boolean
     )
+    /** Which attributes a style overrides; false leaves the shape's own. */
+    external fun setStyleDefines(
+        index: Int, defineFill: Boolean, defineStroke: Boolean, defineWidth: Boolean
+    )
     external fun removeStyle(index: Int)
     external fun setPathStyle(pathId: Int, styleIndex: Int)
     /** Style of a shape, or -1 when it uses its own colours. */

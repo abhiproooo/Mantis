@@ -229,6 +229,11 @@ struct Style {
     float width = 0.002f;
     bool hasFill = false;
     bool hasOutline = true;
+    // Moho styles may define only some attributes; anything not defined is
+    // left as the shape has it. The rig's brush styles define none of them.
+    bool defineFill = true;
+    bool defineStroke = true;
+    bool defineWidth = true;
 };
 
 struct Project {
@@ -1922,11 +1927,11 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
     }
     if (out.style >= 0 && out.style < static_cast<int>(g.styles.size())) {
         const Style& st = g.styles[out.style];
-        out.fillColor = st.fillColor;
-        out.strokeColor = st.strokeColor;
-        out.strokeWidth = st.width;
-        out.hasFill = st.hasFill;
-        out.hasOutline = st.hasOutline;
+        if (st.defineFill) out.fillColor = st.fillColor;
+        if (st.defineStroke) out.strokeColor = st.strokeColor;
+        if (st.defineWidth) out.strokeWidth = st.width;
+        // Whether a shape is filled or outlined stays a shape property, as in
+        // Moho; a style only replaces the attributes it defines.
     }
     out.strokeWidth = in.strokeWidth * m.stroke * scale;
     return out;
@@ -2268,11 +2273,9 @@ std::string pathSvg(const Path& in, int w, int h) {
     Path p = in;
     if (p.style >= 0 && p.style < static_cast<int>(g.styles.size())) {
         const Style& st = g.styles[p.style];
-        p.fillColor = st.fillColor;
-        p.strokeColor = st.strokeColor;
-        p.strokeWidth = st.width;
-        p.hasFill = st.hasFill;
-        p.hasOutline = st.hasOutline;
+        if (st.defineFill) p.fillColor = st.fillColor;
+        if (st.defineStroke) p.strokeColor = st.strokeColor;
+        if (st.defineWidth) p.strokeWidth = st.width;
     }
     std::ostringstream d;
     bool move = true;
@@ -2487,7 +2490,9 @@ std::string serialize() {
         for (const Style& st : g.styles)
             o << "o" << sanitize(st.name) << "," << st.fillColor << ","
               << st.strokeColor << "," << st.width << ","
-              << (st.hasFill ? 1 : 0) << "," << (st.hasOutline ? 1 : 0) << ";";
+              << (st.hasFill ? 1 : 0) << "," << (st.hasOutline ? 1 : 0)
+              << "," << (st.defineFill ? 1 : 0) << "," << (st.defineStroke ? 1 : 0)
+              << "," << (st.defineWidth ? 1 : 0) << ";";
     }
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
@@ -2803,6 +2808,9 @@ void load(const std::string& data) {
             if (sp.size() > 3) st.width = static_cast<float>(std::atof(sp[3].c_str()));
             if (sp.size() > 4) st.hasFill = std::atoi(sp[4].c_str()) != 0;
             if (sp.size() > 5) st.hasOutline = std::atoi(sp[5].c_str()) != 0;
+            if (sp.size() > 6) st.defineFill = std::atoi(sp[6].c_str()) != 0;
+            if (sp.size() > 7) st.defineStroke = std::atoi(sp[7].c_str()) != 0;
+            if (sp.size() > 8) st.defineWidth = std::atoi(sp[8].c_str()) != 0;
             next.styles.push_back(st);
         }
     }
@@ -4331,7 +4339,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_styleInfo(
     const Style& st = g.styles[index];
     std::ostringstream o;
     o << st.name << "|" << st.fillColor << "|" << st.strokeColor << "|" << st.width
-      << "|" << (st.hasFill ? 1 : 0) << "|" << (st.hasOutline ? 1 : 0);
+      << "|" << (st.hasFill ? 1 : 0) << "|" << (st.hasOutline ? 1 : 0)
+      << "|" << (st.defineFill ? 1 : 0) << "|" << (st.defineStroke ? 1 : 0)
+      << "|" << (st.defineWidth ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -4362,6 +4372,17 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setStyle(
     st.width = width;
     st.hasFill = hasFill == JNI_TRUE;
     st.hasOutline = hasOutline == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setStyleDefines(
+        JNIEnv*, jclass, jint index, jboolean defineFill, jboolean defineStroke,
+        jboolean defineWidth) {
+    if (index < 0 || index >= static_cast<int>(g.styles.size())) return;
+    Style& st = g.styles[index];
+    st.defineFill = defineFill == JNI_TRUE;
+    st.defineStroke = defineStroke == JNI_TRUE;
+    st.defineWidth = defineWidth == JNI_TRUE;
 }
 
 // Removing a style detaches every shape that used it and shifts the links of

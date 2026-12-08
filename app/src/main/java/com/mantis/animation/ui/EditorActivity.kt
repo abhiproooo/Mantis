@@ -2946,6 +2946,7 @@ class EditorActivity : Activity() {
             "Fill colour\u2026",
             "Stroke colour\u2026",
             "Line width\u2026",
+            "What it defines\u2026",
             "Delete style"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -2991,6 +2992,36 @@ class EditorActivity : Activity() {
                     canvas.invalidate()
                 }
                 5 -> {
+                    val fillBox = CheckBox(this).apply {
+                        text = "Fill colour"
+                        isChecked = (info.getOrNull(6) ?: "1") == "1"
+                    }
+                    val strokeBox = CheckBox(this).apply {
+                        text = "Stroke colour"
+                        isChecked = (info.getOrNull(7) ?: "1") == "1"
+                    }
+                    val widthBox = CheckBox(this).apply {
+                        text = "Line width"
+                        isChecked = (info.getOrNull(8) ?: "1") == "1"
+                    }
+                    val box = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                            Ui.dp(this@EditorActivity, 16), 0)
+                        addView(fillBox); addView(strokeBox); addView(widthBox)
+                    }
+                    AlertDialog.Builder(this).setTitle("Style defines")
+                        .setView(box)
+                        .setPositiveButton("Apply") { _, _ ->
+                            NativeEngine.pushUndo()
+                            NativeEngine.setStyleDefines(index, fillBox.isChecked,
+                                strokeBox.isChecked, widthBox.isChecked)
+                            canvas.invalidate()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+                6 -> {
                     NativeEngine.pushUndo()
                     NativeEngine.removeStyle(index)
                     canvas.invalidate()

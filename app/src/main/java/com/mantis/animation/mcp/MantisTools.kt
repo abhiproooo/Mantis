@@ -601,7 +601,10 @@ class MantisTools(private val context: Context) {
                         .put("stroke", info.getOrNull(2)?.toIntOrNull() ?: 0)
                         .put("width", info.getOrNull(3)?.toFloatOrNull() ?: 0f)
                         .put("hasFill", (info.getOrNull(4) ?: "0") == "1")
-                        .put("hasOutline", (info.getOrNull(5) ?: "1") == "1"))
+                        .put("hasOutline", (info.getOrNull(5) ?: "1") == "1")
+                        .put("defineFill", (info.getOrNull(6) ?: "1") == "1")
+                        .put("defineStroke", (info.getOrNull(7) ?: "1") == "1")
+                        .put("defineWidth", (info.getOrNull(8) ?: "1") == "1"))
                 }
                 JSONObject().put("styles", arr)
             }
@@ -639,7 +642,10 @@ class MantisTools(private val context: Context) {
                 "stroke" to prop("integer", "Stroke ARGB colour"),
                 "width" to prop("number", "Stroke width in paper units"),
                 "hasFill" to prop("boolean", "Fill the shape"),
-                "hasOutline" to prop("boolean", "Draw the outline")
+                "hasOutline" to prop("boolean", "Draw the outline"),
+                "defineFill" to prop("boolean", "Style overrides the fill colour"),
+                "defineStroke" to prop("boolean", "Style overrides the stroke colour"),
+                "defineWidth" to prop("boolean", "Style overrides the line width")
             ), listOf("index"))) { args ->
             onUi {
                 val index = args.getInt("index")
@@ -653,6 +659,11 @@ class MantisTools(private val context: Context) {
                         ?: 0.002).toFloat(),
                     args.optBoolean("hasFill", (cur.getOrNull(4) ?: "0") == "1"),
                     args.optBoolean("hasOutline", (cur.getOrNull(5) ?: "1") == "1"))
+                if (args.has("defineFill") || args.has("defineStroke") || args.has("defineWidth"))
+                    NativeEngine.setStyleDefines(index,
+                        args.optBoolean("defineFill", (cur.getOrNull(6) ?: "1") == "1"),
+                        args.optBoolean("defineStroke", (cur.getOrNull(7) ?: "1") == "1"),
+                        args.optBoolean("defineWidth", (cur.getOrNull(8) ?: "1") == "1"))
                 JSONObject().put("index", index)
             }
         },
