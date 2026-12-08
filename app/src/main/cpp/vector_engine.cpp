@@ -3473,6 +3473,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
         static_cast<uint32_t>(g.background));
     ViewMap identity{static_cast<float>(w), 0.0f, 0.0f, static_cast<float>(h),
                      0.0f, 0.0f, 1.0f, w, h};
+    // Export asks for frames other than the playhead, so animated points have
+    // to be evaluated for this frame before it is drawn.
+    syncPointTracks(index);
     drawFrameLayered(tmp.data(), w, h, g.frames[index],
         applyCameraToView(identity, g.camera, index), index);
     for (int y = 0; y < h; ++y)
@@ -3564,12 +3567,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
         static_cast<uint32_t>(g.background));
     ViewMap m{a, b, c, d, e, f, strokeScale, w, h};
     if (g.onionSkin) {
-        if (index > 0)
+        if (index > 0) {
+            syncPointTracks(index - 1);
             drawFrameLayered(tmp.data(), w, h, g.frames[index - 1], m, index - 1,
                 0xFFE53935u, 0.35f);
-        if (index + 1 < static_cast<int>(g.frames.size()))
+        }
+        if (index + 1 < static_cast<int>(g.frames.size())) {
+            syncPointTracks(index + 1);
             drawFrameLayered(tmp.data(), w, h, g.frames[index + 1], m, index + 1,
                 0xFF43A047u, 0.35f);
+        }
     }
     drawFrameLayered(tmp.data(), w, h, g.frames[index], m, index);
     for (int y = 0; y < h; ++y)
