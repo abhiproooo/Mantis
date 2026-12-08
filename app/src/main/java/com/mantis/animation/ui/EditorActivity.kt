@@ -3557,6 +3557,16 @@ class EditorActivity : Activity() {
             }
         }
         box.addView(colorButton)
+        val ignoredBox = CheckBox(this).apply {
+            text = "Ignore in IK (passed through, never keyed by IK)"
+            isChecked = (info.getOrNull(12) ?: "0") == "1"
+        }
+        box.addView(ignoredBox)
+        val fixedBox = CheckBox(this).apply {
+            text = "Fixed angle (keeps rest world direction)"
+            isChecked = (info.getOrNull(13) ?: "0") == "1"
+        }
+        box.addView(fixedBox)
 
         box.addView(TextView(this).apply { text = "Parent bone" })
         val parentBoneNames = ArrayList<String>()
@@ -3575,6 +3585,46 @@ class EditorActivity : Activity() {
             setSelection(parentBoneIds.indexOf(currentParentBone).coerceAtLeast(0))
         }
         box.addView(parentBoneSpinner)
+
+        // Angle control: follow another bone's rotation, as Moho's joint
+        // helper does (half the child angle, through an ignored helper bone).
+        box.addView(TextView(this).apply { text = "Angle control bone" })
+        val controlNames = ArrayList<String>()
+        val controlIds = ArrayList<Int>()
+        controlNames.add("None"); controlIds.add(-1)
+        for (i in 0 until NativeEngine.boneCount(layer)) {
+            if (i == bone) continue
+            controlNames.add(NativeEngine.boneInfo(layer, i).split("|")
+                .getOrNull(0) ?: "Bone ${i + 1}")
+            controlIds.add(i)
+        }
+        val currentControl = info.getOrNull(14)?.toIntOrNull() ?: -1
+        val controlSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, controlNames)
+            setSelection(controlIds.indexOf(currentControl).coerceAtLeast(0))
+        }
+        box.addView(controlSpinner)
+        val controlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val controlScaleEdit = EditText(this).apply {
+            hint = "scale (0.5, -1, ...)"
+            setText("${info.getOrNull(15)?.toFloatOrNull() ?: 1.0f}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val controlDelayEdit = EditText(this).apply {
+            hint = "delay frames"
+            setText("${info.getOrNull(16)?.toIntOrNull() ?: 0}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        controlRow.addView(controlScaleEdit,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        controlRow.addView(controlDelayEdit,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(controlRow)
 
         box.addView(TextView(this).apply { text = "Vitruvian set of this bone" })
         val setNames = (0 until 8).map { "Set $it" }.toTypedArray()
@@ -3609,6 +3659,12 @@ class EditorActivity : Activity() {
                 NativeEngine.setBoneHidden(layer, bone, hiddenBox.isChecked)
                 NativeEngine.setBoneShy(layer, bone, shyBox.isChecked)
                 NativeEngine.setBoneColor(layer, bone, boneColor)
+                NativeEngine.setBoneIgnoredByIk(layer, bone, ignoredBox.isChecked)
+                NativeEngine.setBoneFixedAngle(layer, bone, fixedBox.isChecked)
+                NativeEngine.setBoneAngleControl(layer, bone,
+                    controlIds[controlSpinner.selectedItemPosition],
+                    controlScaleEdit.text.toString().toFloatOrNull() ?: 1.0f,
+                    controlDelayEdit.text.toString().toIntOrNull() ?: 0)
                 NativeEngine.setBoneSet(layer, bone, setSpinner.selectedItemPosition)
                 NativeEngine.setBoneParent(layer, bone,
                     parentBoneIds[parentBoneSpinner.selectedItemPosition])

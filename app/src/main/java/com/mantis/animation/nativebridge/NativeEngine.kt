@@ -329,6 +329,14 @@ object NativeEngine {
     external fun setBoneShy(id: Int, bone: Int, shy: Boolean)
     /** ARGB colour for the bone overlay; 0 keeps the default. */
     external fun setBoneColor(id: Int, bone: Int, color: Int)
+    /** Bones flagged ignored-by-IK are passed through by the IK solver. */
+    external fun setBoneIgnoredByIk(id: Int, bone: Int, value: Boolean)
+    /** Fixed-angle bones keep their rest world direction. */
+    external fun setBoneFixedAngle(id: Int, bone: Int, value: Boolean)
+    /** This bone's angle follows another bone's angle change scaled/delayed. */
+    external fun setBoneAngleControl(
+        id: Int, bone: Int, parent: Int, scale: Float, delay: Int
+    )
     /** Which Vitruvian set a bone belongs to. */
     external fun setBoneSet(id: Int, bone: Int, set: Int)
     /** Nests a bone under another without moving it; -1 makes it a root. */

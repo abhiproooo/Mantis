@@ -363,7 +363,12 @@ class MantisTools(private val context: Context) {
                         .put("angle", data[o + 10])
                         .put("length", data[o + 11])
                         .put("poseHead", JSONArray().put(data[o + 5]).put(data[o + 6]))
-                        .put("poseTail", JSONArray().put(data[o + 7]).put(data[o + 8])))
+                        .put("poseTail", JSONArray().put(data[o + 7]).put(data[o + 8]))
+                        .put("ignoredByIk", (info.getOrNull(12) ?: "0") == "1")
+                        .put("fixedAngle", (info.getOrNull(13) ?: "0") == "1")
+                        .put("angleControlParent", info.getOrNull(14)?.toIntOrNull() ?: -1)
+                        .put("angleControlScale", info.getOrNull(15)?.toFloatOrNull() ?: 1f)
+                        .put("angleControlDelay", info.getOrNull(16)?.toIntOrNull() ?: 0))
                 }
                 JSONObject().put("layer", id)
                     .put("keys", NativeEngine.boneKeyString(id))
@@ -487,7 +492,7 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", bone)
             }
         },
-        Tool("bone.update", "Change a bone's strength, target, angle limits or lock.",
+        Tool("bone.update", "Change a bone's strength, target, limits, lock or rig behaviour.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),
                 "bone" to prop("integer", "Bone index"),
@@ -496,7 +501,12 @@ class MantisTools(private val context: Context) {
                 "minAngle" to prop("number", "Minimum angle in radians"),
                 "maxAngle" to prop("number", "Maximum angle in radians"),
                 "locked" to prop("boolean", "Refuse edits to this bone"),
-                "parent" to prop("integer", "Parent bone index, -1 for root")
+                "parent" to prop("integer", "Parent bone index, -1 for root"),
+                "ignoredByIk" to prop("boolean", "IK solver passes through this bone"),
+                "fixedAngle" to prop("boolean", "Keep rest world direction"),
+                "angleControlParent" to prop("integer", "Bone whose angle this follows, -1 none"),
+                "angleControlScale" to prop("number", "Angle control scale, default 1"),
+                "angleControlDelay" to prop("integer", "Angle control delay in frames, default 0")
             ), listOf("layer", "bone"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -519,6 +529,21 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setBoneLocked(id, bone, args.getBoolean("locked"))
                 if (args.has("parent"))
                     NativeEngine.setBoneParent(id, bone, args.getInt("parent"))
+                if (args.has("ignoredByIk"))
+                    NativeEngine.setBoneIgnoredByIk(id, bone, args.getBoolean("ignoredByIk"))
+                if (args.has("fixedAngle"))
+                    NativeEngine.setBoneFixedAngle(id, bone, args.getBoolean("fixedAngle"))
+                if (args.has("angleControlParent") || args.has("angleControlScale") ||
+                    args.has("angleControlDelay")) {
+                    val info = NativeEngine.boneInfo(id, bone).split("|")
+                    NativeEngine.setBoneAngleControl(id, bone,
+                        args.optInt("angleControlParent",
+                            info.getOrNull(14)?.toIntOrNull() ?: -1),
+                        args.optDouble("angleControlScale",
+                            info.getOrNull(15)?.toFloatOrNull()?.toDouble() ?: 1.0).toFloat(),
+                        args.optInt("angleControlDelay",
+                            info.getOrNull(16)?.toIntOrNull() ?: 0))
+                }
                 JSONObject().put("layer", id).put("bone", bone)
             }
         },

@@ -138,6 +138,14 @@ struct Bone {
     bool hidden = false;
     bool shy = false;
     int color = 0;
+    // Rig-depth behaviour, as in Moho's bone data: a bone may be skipped by
+    // IK, keep its world angle when parents rotate, or follow another bone's
+    // angle (the joint-helper pattern ae_create_joint_helper.lua builds).
+    bool ignoredByIk = false;
+    bool fixedAngle = false;
+    int angleControlParent = -1;
+    float angleControlScale = 1.0f;
+    int angleControlDelay = 0;
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -1615,14 +1623,50 @@ Aff boneRestWorld(const std::vector<Bone>& bones, int index, int guard = 0) {
     return local;
 }
 
+// Rotates the basis of an affine (keeping its translation), used to add the
+// angle-control offset and to cancel a parent's swing for a fixed-angle bone.
+void rotateAffBasis(Aff& m, float angle) {
+    float ca = std::cos(angle);
+    float sa = std::sin(angle);
+    float a = m.a, b = m.b, c = m.c, d = m.d;
+    m.a = ca * a - sa * b;
+    m.b = sa * a + ca * b;
+    m.c = ca * c - sa * d;
+    m.d = sa * c + ca * d;
+}
+
 Aff bonePoseWorld(const std::vector<Bone>& bones, int index, int frame, int guard = 0) {
     if (index < 0 || index >= static_cast<int>(bones.size())) return Aff();
     if (guard > static_cast<int>(bones.size())) return Aff();
     const Bone& b = bones[index];
     Aff local = bonePoseLocal(b, frame);
+    // Angle control parent (ae_utilities.lua GetBoneMatrix): this bone's
+    // angle gains the control bone's angle change since frame 0, scaled and
+    // optionally delayed. The control bone's own effective angle is not used,
+    // only its channel, exactly as the script reads fAnimAngle.
+    if (b.angleControlParent >= 0 && b.angleControlParent < static_cast<int>(bones.size()) &&
+        b.angleControlParent != index) {
+        int sample = std::max(0, frame - b.angleControlDelay);
+        float adj = (boneValue(bones[b.angleControlParent], 0, sample) -
+                     boneValue(bones[b.angleControlParent], 0, 0)) * b.angleControlScale;
+        if (std::abs(adj) > 1e-9f) rotateAffBasis(local, adj);
+    }
     Aff parent;
     if (b.parent >= 0 && b.parent < static_cast<int>(bones.size()) && b.parent != index)
         parent = bonePoseWorld(bones, b.parent, frame, guard + 1);
+
+    // Fixed angle (ae_utilities.lua GetGlobalBonePRS): subtract how far the
+    // parent chain has rotated away from rest, so this bone keeps its rest
+    // world direction while still honouring its own keyed angle.
+    if (b.fixedAngle && b.parent >= 0 && b.parent < static_cast<int>(bones.size()) &&
+        b.parent != index) {
+        Aff restParent = boneRestWorld(bones, b.parent, guard + 1);
+        float adj = std::atan2(parent.b, parent.a) - std::atan2(restParent.b, restParent.a);
+        const float pi = 3.14159265f;
+        while (adj > pi) adj -= 2.0f * pi;
+        while (adj < -pi) adj += 2.0f * pi;
+        if (std::abs(adj) > 1e-9f) rotateAffBasis(local, -adj);
+    }
 
     // Target bone: point at the target's posed head, overriding the keyed
     // angle. Animation then lives on the target, as in Moho's aim constraint.
@@ -2446,7 +2490,10 @@ std::string serialize() {
               << "," << b.targetBone << "," << b.minAngle << "," << b.maxAngle
               << "," << (b.locked ? 1 : 0) << "," << b.set
               << "," << (b.hidden ? 1 : 0) << "," << (b.shy ? 1 : 0)
-              << "," << b.color;
+              << "," << b.color
+              << "," << (b.ignoredByIk ? 1 : 0) << "," << (b.fixedAngle ? 1 : 0)
+              << "," << b.angleControlParent << "," << b.angleControlScale
+              << "," << b.angleControlDelay;
             for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
@@ -2631,6 +2678,11 @@ void load(const std::string& data) {
                     if (np.size() > 17) b.hidden = std::atoi(np[17].c_str()) != 0;
                     if (np.size() > 18) b.shy = std::atoi(np[18].c_str()) != 0;
                     if (np.size() > 19) b.color = std::atoi(np[19].c_str());
+                    if (np.size() > 20) b.ignoredByIk = std::atoi(np[20].c_str()) != 0;
+                    if (np.size() > 21) b.fixedAngle = std::atoi(np[21].c_str()) != 0;
+                    if (np.size() > 22) b.angleControlParent = std::atoi(np[22].c_str());
+                    if (np.size() > 23) b.angleControlScale = static_cast<float>(std::atof(np[23].c_str()));
+                    if (np.size() > 24) b.angleControlDelay = std::atoi(np[24].c_str());
                     l.bones.push_back(b);
                     continue;
                 }
@@ -5474,7 +5526,12 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
       << "|" << bones[bone].set
       << "|" << (bones[bone].hidden ? 1 : 0)
       << "|" << (bones[bone].shy ? 1 : 0)
-      << "|" << bones[bone].color;
+      << "|" << bones[bone].color
+      << "|" << (bones[bone].ignoredByIk ? 1 : 0)
+      << "|" << (bones[bone].fixedAngle ? 1 : 0)
+      << "|" << bones[bone].angleControlParent
+      << "|" << bones[bone].angleControlScale
+      << "|" << bones[bone].angleControlDelay;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -5650,14 +5707,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
     if (targetBone < 0 || targetBone >= static_cast<int>(bones.size()) ||
         targetBone == endBone) return 0;
 
-    // Chain: the end bone and its ancestors, nearest first.
+    // Chain: the end bone and its ancestors, nearest first. Bones Moho
+    // excludes from IK (ignored-by-IK or fixed-angle) are passed through:
+    // they still carry the pose, but the solver never rotates or keys them.
     std::vector<int> chain;
     int cur = endBone;
     int guard = 0;
     int want = std::max(1, std::min(8, static_cast<int>(chainLength)));
     while (cur >= 0 && cur < static_cast<int>(bones.size()) &&
            static_cast<int>(chain.size()) < want && guard++ <= static_cast<int>(bones.size())) {
-        chain.push_back(cur);
+        if (!bones[cur].ignoredByIk && !bones[cur].fixedAngle) chain.push_back(cur);
         cur = bones[cur].parent;
     }
     if (chain.empty()) return 0;
@@ -5690,7 +5749,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
         V2 effector = endM.apply(V2{work[endBone].length, 0.0f});
         if (std::hypot(effector.x - target.x, effector.y - target.y) < 0.001f) break;
         for (int bi : chain) {
-            if (work[bi].locked) continue;
+            if (work[bi].locked || work[bi].ignoredByIk || work[bi].fixedAngle) continue;
             Aff jm = bonePoseWorld(work, bi, 0);
             V2 joint{jm.e, jm.f};
             Aff em = bonePoseWorld(work, endBone, 0);
@@ -5709,7 +5768,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
 
     int keyed = 0;
     for (int bi : chain) {
-        if (bones[bi].locked) continue;
+        if (bones[bi].locked || bones[bi].ignoredByIk || bones[bi].fixedAngle) continue;
         float value = work[bi].keys[0][0].value;
         if (std::abs(value - boneValue(bones[bi], 0, frame)) < 1e-5f) continue;
         std::vector<Key>& keys = bones[bi].keys[0];
@@ -5793,6 +5852,37 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneColor(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
     g.layers[id].bones[bone].color = color;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneIgnoredByIk(
+        JNIEnv*, jclass, jint id, jint bone, jboolean value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].ignoredByIk = value == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneFixedAngle(
+        JNIEnv*, jclass, jint id, jint bone, jboolean value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].fixedAngle = value == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneAngleControl(
+        JNIEnv*, jclass, jint id, jint bone, jint parent, jfloat scale, jint delay) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    Bone& b = g.layers[id].bones[bone];
+    if (parent == bone || parent >= static_cast<int>(g.layers[id].bones.size())) parent = -1;
+    b.angleControlParent = parent;
+    b.angleControlScale = scale;
+    b.angleControlDelay = std::max(0, static_cast<int>(delay));
 }
 
 JNIEXPORT void JNICALL
