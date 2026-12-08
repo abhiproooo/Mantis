@@ -149,6 +149,9 @@ object NativeEngine {
     external fun vectorSetPointWidth(pathId: Int, anchorId: Int, width: Float)
     /** Per-point stroke width; 0 means inherit the path width. */
     external fun vectorPointWidth(pathId: Int, anchorId: Int): Float
+    /** Stroke exposure range [start, end] along a path, 0..1. */
+    external fun vectorExposure(pathId: Int): FloatArray
+    external fun setVectorExposure(pathId: Int, start: Float, end: Float)
     external fun vectorSetPointColor(pathId: Int, anchorId: Int, color: Int)
     external fun vectorSelectConnected()
     external fun vectorFloodSelect(x: Float, y: Float, add: Boolean): Int

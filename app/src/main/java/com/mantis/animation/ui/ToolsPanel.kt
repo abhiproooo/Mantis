@@ -101,6 +101,7 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.DELETE_SHAPE, IconButton.Icon.DELETE),
         Item.ToolItem(CanvasView.Tool.LINE_WIDTH, IconButton.Icon.SIZE),
         Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
+        Item.ToolItem(CanvasView.Tool.STROKE_EXPOSURE, IconButton.Icon.CURVE),
         Item.ActionItem(Action.COLOR_POINTS, IconButton.Icon.COLOR)
     )
 

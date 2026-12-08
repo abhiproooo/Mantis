@@ -356,6 +356,7 @@ class EditorActivity : Activity() {
         CanvasView.Tool.BONE_SCALE -> IconButton.Icon.SIZE
         CanvasView.Tool.BONE_MOVE -> IconButton.Icon.MOVE
         CanvasView.Tool.LINE_WIDTH -> IconButton.Icon.SIZE
+        CanvasView.Tool.STROKE_EXPOSURE -> IconButton.Icon.CURVE
         CanvasView.Tool.CAMERA_TRACK -> IconButton.Icon.MOVE
         CanvasView.Tool.CAMERA_ZOOM -> IconButton.Icon.ZOOM_IN
         CanvasView.Tool.CAMERA_ROTATE -> IconButton.Icon.REDO
@@ -735,6 +736,21 @@ class EditorActivity : Activity() {
                     add("Bake bone dynamics\u2026") { boneDynamicsDialog() }
                     add("Delete bone") { deleteSelectedBone() }
                     add("Clear bone keys at frame") { clearSelectedBoneKeys() }
+                }
+            }
+            CanvasView.Tool.STROKE_EXPOSURE -> {
+                chip("Edit start", canvas.exposureEditStart) {
+                    canvas.exposureEditStart = !canvas.exposureEditStart
+                    refresh()
+                }
+                chip("Reset exposure") {
+                    val path = NativeEngine.vectorSelectedPath()
+                    if (path < 0) toast("Select a curve first")
+                    else {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setVectorExposure(path, 0f, 1f)
+                        canvas.invalidate()
+                    }
                 }
             }
             CanvasView.Tool.CAMERA_TRACK, CanvasView.Tool.CAMERA_ZOOM,

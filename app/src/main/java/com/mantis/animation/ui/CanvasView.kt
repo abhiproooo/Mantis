@@ -34,7 +34,7 @@ class CanvasView @JvmOverloads constructor(
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
         BONE_ADD, BONE_ROTATE, BONE_SCALE, BONE_MOVE,
-        LINE_WIDTH, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
+        LINE_WIDTH, STROKE_EXPOSURE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
     }
 
     var frameIndex: Int = 0
@@ -119,6 +119,9 @@ class CanvasView @JvmOverloads constructor(
     private var lineWidthAnchor = -1
     private var lineWidthStart = 0f
     private var lineWidthStartValue = 0f
+    private var exposurePath = -1
+    // Which end of the exposure range a drag edits; toggled in the options.
+    var exposureEditStart: Boolean = false
     // Camera at the current frame, paper -> camera space (identity by default).
     private var cameraVals = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
     private var layerDragOX = 0.5f
@@ -348,7 +351,7 @@ class CanvasView @JvmOverloads constructor(
         Tool.CURVE, Tool.SELECT_POINT, Tool.TRANSFORM_POINTS, Tool.CURVATURE,
         Tool.ERASE_EDGE, Tool.PAINT_BUCKET, Tool.MAGNET, Tool.POINT_REDUCTION,
         Tool.SCATTER_BRUSH, Tool.PERSPECTIVE_POINTS, Tool.SHEAR_POINTS,
-        Tool.BEND_POINTS, Tool.NOISE, Tool.LINE_WIDTH
+        Tool.BEND_POINTS, Tool.NOISE, Tool.LINE_WIDTH, Tool.STROKE_EXPOSURE
     )
 
     override fun onDraw(canvas: Canvas) {
@@ -1093,6 +1096,14 @@ class CanvasView @JvmOverloads constructor(
                         layerDragAngle = kotlin.math.atan2(
                             y - (layerDragOY + layerDragY), x - (layerDragOX + layerDragX))
                     }
+                    Tool.STROKE_EXPOSURE -> {
+                        // Pick the curve under the finger (edge or filled area).
+                        NativeEngine.vectorSelectAt(x, y, tolerance(), false, false)
+                        var path = NativeEngine.vectorSelectedPath()
+                        if (path < 0) path = NativeEngine.vectorFloodSelect(x, y, false)
+                        exposurePath = path
+                        if (path >= 0) applyExposureAt(path, x, y)
+                    }
                     Tool.LINE_WIDTH -> {
                         // Pick the point under the finger, then drag sideways to
                         // taper its stroke width (moho's Line Width tool).
@@ -1152,6 +1163,17 @@ class CanvasView @JvmOverloads constructor(
                             }
                             invalidate()
                         }
+                    }
+                    Tool.STROKE_EXPOSURE -> {
+                        // Pick the curve under the finger (edge or filled area).
+                        NativeEngine.vectorSelectAt(x, y, tolerance(), false, false)
+                        var path = NativeEngine.vectorSelectedPath()
+                        if (path < 0) path = NativeEngine.vectorFloodSelect(x, y, false)
+                        exposurePath = path
+                        if (path >= 0) applyExposureAt(path, x, y)
+                    }
+                    Tool.STROKE_EXPOSURE -> {
+                        if (exposurePath >= 0) applyExposureAt(exposurePath, x, y)
                     }
                     Tool.LINE_WIDTH -> {
                         if (lineWidthPath >= 0 && lineWidthAnchor >= 0) {
@@ -1416,6 +1438,17 @@ class CanvasView @JvmOverloads constructor(
                             invalidate()
                         }
                     }
+                    Tool.STROKE_EXPOSURE -> {
+                        // Pick the curve under the finger (edge or filled area).
+                        NativeEngine.vectorSelectAt(x, y, tolerance(), false, false)
+                        var path = NativeEngine.vectorSelectedPath()
+                        if (path < 0) path = NativeEngine.vectorFloodSelect(x, y, false)
+                        exposurePath = path
+                        if (path >= 0) applyExposureAt(path, x, y)
+                    }
+                    Tool.STROKE_EXPOSURE -> {
+                        if (exposurePath >= 0) applyExposureAt(exposurePath, x, y)
+                    }
                     Tool.LINE_WIDTH -> {
                         if (lineWidthPath >= 0 && lineWidthAnchor >= 0) {
                             // 0 means "inherit": go slightly positive so a
@@ -1561,6 +1594,7 @@ class CanvasView @JvmOverloads constructor(
                     Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
                     Tool.BONE_SCALE -> onCommit?.invoke()
                     Tool.LINE_WIDTH -> onCommit?.invoke()
+                    Tool.STROKE_EXPOSURE -> onCommit?.invoke()
                     Tool.BONE_MOVE -> onCommit?.invoke()
                     Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE ->
                         onCommit?.invoke()
@@ -1810,6 +1844,32 @@ class CanvasView @JvmOverloads constructor(
         val anchor = NativeEngine.vectorSelectedAnchor()
         if (path >= 0 && anchor >= 0) NativeEngine.vectorSetPointColor(path, anchor, inkOf(value))
         invalidate(); onCommit?.invoke()
+    }
+
+    /**
+     * Exposure is a fraction along the path, so the touch is projected onto
+     * the sampled curve and the chosen end is set to that fraction.
+     */
+    private fun applyExposureAt(path: Int, x: Float, y: Float) {
+        val sample = NativeEngine.vectorSamplePath(path)
+        if (sample.size < 4) return
+        var best = 0
+        var bestDist = Float.MAX_VALUE
+        var i = 0
+        var index = 0
+        while (i + 1 < sample.size) {
+            val d = hypot(x - sample[i], y - sample[i + 1])
+            if (d < bestDist) { bestDist = d; best = index }
+            i += 2
+            index++
+        }
+        val fraction = if (index > 1) best.toFloat() / (index - 1) else 0f
+        val range = NativeEngine.vectorExposure(path)
+        val start = range.getOrNull(0) ?: 0f
+        val end = range.getOrNull(1) ?: 1f
+        if (exposureEditStart) NativeEngine.setVectorExposure(path, fraction, end)
+        else NativeEngine.setVectorExposure(path, start, fraction)
+        invalidate()
     }
 
     /** Turns the selected points into a shape with the current fill/stroke. */

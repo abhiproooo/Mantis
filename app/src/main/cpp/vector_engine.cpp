@@ -50,6 +50,9 @@ struct Path {
     float strokeWidth = 0.002f;
     bool selected = false;
     int layerId = 0;
+    // Stroke exposure along the path, 0..1 from its start to its end.
+    float exposureStart = 0.0f;
+    float exposureEnd = 1.0f;
 };
 
 struct Shape {
@@ -1026,16 +1029,64 @@ void drawVectorPath(uint32_t* px, int w, int h, const Path& p) {
     }
     if (!p.hasOutline) return;
     int count = segmentCount(p);
+    // Stroke Exposure (per-curve fStartPercent/fEndPercent in Moho): measure
+    // the path once, then draw only the samples inside the exposed range.
+    float start = std::max(0.0f, std::min(1.0f, p.exposureStart));
+    float end = std::max(0.0f, std::min(1.0f, p.exposureEnd));
+    bool limited = start > 0.001f || end < 0.999f;
+    auto inside = [&](float f) {
+        if (!limited) return true;
+        return start <= end ? (f >= start && f <= end) : (f >= start || f <= end);
+    };
+    std::vector<float> segLen;
+    float totalLen = 0.0f;
+    if (limited) {
+        segLen.assign(count, 0.0f);
+        for (int i = 0; i < count; ++i) {
+            int j = (i + 1) % static_cast<int>(p.anchors.size());
+            const Anchor& a = p.anchors[i];
+            const Anchor& b = p.anchors[j];
+            V2 p0 = a.pos, p1 = segmentStartHandle(a), p2 = segmentEndHandle(b), p3 = b.pos;
+            V2 prev = p0;
+            float len = 0.0f;
+            for (int s = 1; s <= 8; ++s) {
+                V2 cur = cubicPoint(p0, p1, p2, p3, static_cast<float>(s) / 8.0f);
+                len += std::hypot(cur.x - prev.x, cur.y - prev.y);
+                prev = cur;
+            }
+            segLen[i] = len;
+            totalLen += len;
+        }
+        if (totalLen < 1e-6f) limited = false;
+    }
+    float walked = 0.0f;
     for (int i = 0; i < count; ++i) {
-        if (i < static_cast<int>(p.segments.size()) && !p.segments[i].on) continue;
+        if (i < static_cast<int>(p.segments.size()) && !p.segments[i].on) {
+            if (limited) walked += segLen[i];
+            continue;
+        }
         int j = (i + 1) % static_cast<int>(p.anchors.size());
         const Anchor& a = p.anchors[i];
         const Anchor& b = p.anchors[j];
-        if (a.hidden || b.hidden) continue;
+        if (a.hidden || b.hidden) {
+            if (limited) walked += segLen[i];
+            continue;
+        }
+        float f0 = limited ? walked / totalLen : 0.0f;
+        if (limited) walked += segLen[i];
+        float f1 = limited ? walked / totalLen : 1.0f;
+        if (limited && !inside(f0) && !inside(f1) && !(start <= end && f0 < start && f1 > end)) continue;
         V2 p0 = a.pos, p1 = segmentStartHandle(a), p2 = segmentEndHandle(b), p3 = b.pos;
         std::vector<V2> pts;
         pts.reserve(17);
-        for (int s = 0; s <= 16; ++s) pts.push_back(cubicPoint(p0, p1, p2, p3, static_cast<float>(s) / 16.0f));
+        for (int s = 0; s <= 16; ++s) {
+            if (limited) {
+                float f = f0 + (f1 - f0) * static_cast<float>(s) / 16.0f;
+                if (!inside(f)) continue;
+            }
+            pts.push_back(cubicPoint(p0, p1, p2, p3, static_cast<float>(s) / 16.0f));
+        }
+        if (pts.size() < 2) continue;
         uint32_t color = a.color ? static_cast<uint32_t>(a.color) : static_cast<uint32_t>(p.strokeColor);
         float thickness = std::max(1.0f, (a.width > 0.0f ? a.width : p.strokeWidth) * w);
         drawSampledOutline(px, w, h, pts, color, thickness, false);
@@ -2089,7 +2140,8 @@ std::string serializePath(const Path& p) {
     std::ostringstream o;
     o << "V" << (p.closed ? 1 : 0) << "|" << (p.hasFill ? 1 : 0) << "|" << (p.hasOutline ? 1 : 0)
       << "|" << p.fillColor << "|" << p.strokeColor << "|" << p.strokeWidth << "|"
-      << p.anchors.size() << "|" << p.segments.size() << "|" << p.layerId;
+      << p.anchors.size() << "|" << p.segments.size() << "|" << p.layerId
+      << "|" << p.exposureStart << "|" << p.exposureEnd;
     for (const Anchor& a : p.anchors) {
         o << "/A" << a.pos.x << "," << a.pos.y << "," << a.inHandle.x << "," << a.inHandle.y
           << "," << a.outHandle.x << "," << a.outHandle.y << "," << a.curvature << ","
@@ -2116,6 +2168,8 @@ bool parsePathToken(const std::string& token, Path& p) {
     int anchorCount = std::atoi(head[6].c_str());
     int segmentCountValue = std::atoi(head[7].c_str());
     if (head.size() > 8) p.layerId = std::atoi(head[8].c_str());
+    if (head.size() > 9) p.exposureStart = static_cast<float>(std::atof(head[9].c_str()));
+    if (head.size() > 10) p.exposureEnd = static_cast<float>(std::atof(head[10].c_str()));
     for (size_t i = 1; i < pieces.size(); ++i) {
         if (pieces[i].size() < 2 || pieces[i][0] == 'S') {
             if (pieces[i].size() >= 2 && pieces[i][0] == 'S') {
@@ -3962,6 +4016,27 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetStyle(
     p.hasFill = hasFill == JNI_TRUE;
     p.hasOutline = hasOutline == JNI_TRUE;
     for (Anchor& a : p.anchors) a.width = width;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorExposure(
+        JNIEnv* env, jclass, jint pathId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size()))
+        return env->NewFloatArray(0);
+    jfloat vals[2] = {f.paths[pathId].exposureStart, f.paths[pathId].exposureEnd};
+    jfloatArray arr = env->NewFloatArray(2);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 2, vals);
+    return arr;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setVectorExposure(
+        JNIEnv*, jclass, jint pathId, jfloat start, jfloat end) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    f.paths[pathId].exposureStart = std::max(0.0f, std::min(1.0f, start));
+    f.paths[pathId].exposureEnd = std::max(0.0f, std::min(1.0f, end));
 }
 
 JNIEXPORT jfloat JNICALL
