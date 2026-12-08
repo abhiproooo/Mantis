@@ -2820,6 +2820,7 @@ class EditorActivity : Activity() {
         val boneCount = info.getOrNull(11)?.toIntOrNull() ?: 0
         val flips = (info.getOrNull(12) ?: "0,0").split(",")
         val blur = ((info.getOrNull(13)?.toFloatOrNull() ?: 0f) * 1000).toInt()
+        val smear = info.getOrNull(14)?.toIntOrNull() ?: 0
         val children = switchChildNames(index)
 
         val box = LinearLayout(this).apply {
@@ -2904,6 +2905,20 @@ class EditorActivity : Activity() {
             })
         }
         box.addView(blurSeek)
+        val smearLabel = TextView(this).apply { text = "Motion smear: $smear frame(s)" }
+        box.addView(smearLabel)
+        val smearSeek = SeekBar(this).apply {
+            max = 12
+            progress = smear.coerceIn(0, 12)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
+                    smearLabel.text = "Motion smear: $value frame(s)"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        box.addView(smearSeek)
 
         header("Masking")
         box.addView(TextView(this).apply { text = "Use this layer as a mask" })
@@ -2958,6 +2973,7 @@ class EditorActivity : Activity() {
                 NativeEngine.setLayerParent(index, parentIds[parentSpinner.selectedItemPosition])
                 NativeEngine.setLayerFlip(index, flipHBox.isChecked, flipVBox.isChecked)
                 NativeEngine.setLayerBlur(index, blurSeek.progress / 1000f)
+                NativeEngine.setLayerSmear(index, smearSeek.progress)
                 NativeEngine.setLayerMask(index, maskSpinner.selectedItemPosition)
                 NativeEngine.setLayerMaskOptions(index, maskInvisibleBox.isChecked,
                     maskExpandBox.isChecked)

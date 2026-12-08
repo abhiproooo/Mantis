@@ -155,6 +155,8 @@ class MantisTools(private val context: Context) {
                 if (args.has("parent")) NativeEngine.setLayerParent(id, args.optInt("parent", -1))
                 if (args.has("blur"))
                     NativeEngine.setLayerBlur(id, args.getDouble("blur").toFloat())
+                if (args.has("smear"))
+                    NativeEngine.setLayerSmear(id, args.getInt("smear"))
                 layerJson(id)
             }
         },
@@ -166,7 +168,8 @@ class MantisTools(private val context: Context) {
                 "opacity" to prop("number", "0..1"),
                 "locked" to prop("boolean", "Lock editing"),
                 "parent" to prop("integer", "Parent layer id, -1 for none"),
-                "blur" to prop("number", "Blur radius in paper units, 0 to 0.1")
+                "blur" to prop("number", "Blur radius in paper units, 0 to 0.1"),
+                "smear" to prop("integer", "Motion smear length in frames, 0 to 12")
             ), listOf("layer"))) { args ->
             onUi {
                 val id = requireLayer(args)
@@ -179,6 +182,8 @@ class MantisTools(private val context: Context) {
                 if (args.has("parent")) NativeEngine.setLayerParent(id, args.optInt("parent", -1))
                 if (args.has("blur"))
                     NativeEngine.setLayerBlur(id, args.getDouble("blur").toFloat())
+                if (args.has("smear"))
+                    NativeEngine.setLayerSmear(id, args.getInt("smear"))
                 layerJson(id)
             }
         },

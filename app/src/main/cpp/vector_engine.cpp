@@ -155,6 +155,8 @@ struct Layer {
     bool flipV = false;
     // Soft-focus radius in paper units (0 = off).
     float blur = 0.0f;
+    // Trailing motion smear: how many previous frames to ghost (0 = off).
+    int smearFrames = 0;
 };
 
 struct Frame {
@@ -1786,26 +1788,61 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
         if (layer.maskMode != 0 && layer.maskInvisible) continue;
         float op = layerOpacityAt(li, frameIndex);
         Aff xf = layerWorldAff(li, frameIndex);
-        float det = xf.a * xf.d - xf.b * xf.c;
-        if (std::abs(det) < 1e-8f) continue;
+        if (std::abs(xf.a * xf.d - xf.b * xf.c) < 1e-8f) continue;
         Skin skin = makeSkin(li, frameIndex);
         int grp = maskGroupOf(li);
-        if (grp < 0) {
-            drawLayerInto(px, w, h, frame, m, xf, op, li, frameIndex, &skin, tint, tintAlpha);
-            continue;
+        const std::vector<uint8_t>* mask = nullptr;
+        if (grp >= 0) {
+            auto it = masks.find(grp);
+            if (it == masks.end()) {
+                std::vector<uint8_t> built;
+                buildGroupMask(built, w, h, frame, m, frameIndex, grp);
+                it = masks.emplace(grp, std::move(built)).first;
+            }
+            mask = &it->second;
         }
-        auto it = masks.find(grp);
-        if (it == masks.end()) {
-            std::vector<uint8_t> built;
-            buildGroupMask(built, w, h, frame, m, frameIndex, grp);
-            it = masks.emplace(grp, std::move(built)).first;
+
+        // Draws one pose of this layer and composites it (mask and blur
+        // included), so smears go through exactly the same path as the layer.
+        auto compose = [&](const Frame& fr, int fi, const Aff& lxf,
+                           const Skin& sk, float opacity) {
+            if (!mask && layer.blur <= 1e-4f) {
+                drawLayerInto(px, w, h, fr, m, lxf, opacity, li, fi, &sk, tint, tintAlpha);
+                return;
+            }
+            layerBuf.assign(static_cast<size_t>(w) * h, 0u);
+            drawLayerInto(layerBuf.data(), w, h, fr, m, lxf, opacity, li, fi, &sk,
+                tint, tintAlpha);
+            if (layer.blur > 1e-4f) {
+                int radius = static_cast<int>(std::lround(
+                    layer.blur * static_cast<float>(w)));
+                boxBlurArgb(layerBuf, w, h, std::max(1, std::min(80, radius)));
+            }
+            for (size_t k = 0; k < layerBuf.size(); ++k) {
+                if (layerBuf[k] == 0) continue;
+                if (mask && !(*mask)[k]) continue;
+                blend(&px[k], layerBuf[k]);
+            }
+        };
+
+        // Trailing ghosts, oldest first, fading towards the oldest frame.
+        // The current frame's mask is reused: over a few frames the shape of
+        // a mask barely changes and rebuilding it per ghost would multiply
+        // the cost of every smeared layer.
+        int smear = std::max(0, std::min(12, layer.smearFrames));
+        for (int k = smear; k >= 1; --k) {
+            int gi = frameIndex - k;
+            if (gi < 0) continue;
+            if (!layerVisibleAt(li, gi)) continue;
+            float gop = layerOpacityAt(li, gi) * 0.55f *
+                (1.0f - static_cast<float>(k) / static_cast<float>(smear + 1));
+            if (gop <= 0.01f) continue;
+            Aff gxf = layerWorldAff(li, gi);
+            if (std::abs(gxf.a * gxf.d - gxf.b * gxf.c) < 1e-8f) continue;
+            Skin gskin = makeSkin(li, gi);
+            compose(g.frames[gi], gi, gxf, gskin, gop);
         }
-        const std::vector<uint8_t>& mask = it->second;
-        layerBuf.assign(static_cast<size_t>(w) * h, 0u);
-        drawLayerInto(layerBuf.data(), w, h, frame, m, xf, op, li, frameIndex, &skin, tint, tintAlpha);
-        for (size_t i = 0; i < layerBuf.size(); ++i) {
-            if (layerBuf[i] != 0 && mask[i]) blend(&px[i], layerBuf[i]);
-        }
+        compose(frame, frameIndex, xf, skin, op);
     }
 }
 
@@ -1988,6 +2025,7 @@ std::string serialize() {
         if (l.flipH || l.flipV)
             o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
         if (l.blur > 0.0f) o << "|E" << l.blur;
+        if (l.smearFrames > 0) o << "|H" << l.smearFrames;
         for (const PointTrack& tr : l.pointTracks) {
             if (tr.boundBone >= 0)
                 o << "|B" << tr.anchorUid << "," << tr.boundBone << "," << tr.boundWeight;
@@ -2122,6 +2160,10 @@ void load(const std::string& data) {
                             }
                         }
                     }
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'H') {
+                    l.smearFrames = std::atoi(kv.substr(1).c_str());
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'E') {
@@ -4968,6 +5010,15 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBlur(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].blur = std::max(0.0f, std::min(0.1f, value));
+}
+
+// Motion smear length in frames (0..12); 0 turns it off.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerSmear(
+        JNIEnv*, jclass, jint id, jint frames) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].smearFrames = std::max(0, std::min(12, static_cast<int>(frames)));
 }
 
 // Makes a layer a switch: its children become alternatives and the switch

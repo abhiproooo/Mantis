@@ -223,6 +223,8 @@ object NativeEngine {
     external fun setLayerFlip(id: Int, flipH: Boolean, flipV: Boolean)
     /** Soft-focus radius in paper units (0..0.1); 0 turns it off. */
     external fun setLayerBlur(id: Int, value: Float)
+    /** Trailing motion smear length in frames (0..12); 0 turns it off. */
+    external fun setLayerSmear(id: Int, frames: Int)
     /** World matrix [a,b,c,d,e,f] of the layer at a frame, parents composed. */
     external fun layerWorldMatrix(id: Int, frame: Int): FloatArray
 
