@@ -4101,36 +4101,53 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorWeldSelected(
             if (p.anchors[i].selected) sel.push_back(i);
         }
         if (sel.size() < 2) continue;
-        int merged = static_cast<int>(sel.size()) - 1;
-        if (!p.closed && sel.front() == 0 &&
-            sel.back() == static_cast<int>(p.anchors.size()) - 1) {
-            V2 mid = (p.anchors.front().pos + p.anchors.back().pos) * 0.5f;
-            p.anchors.front().pos = mid;
-            p.anchors.pop_back();
-            p.closed = true;
-        } else {
-            V2 avg{0.0f, 0.0f};
-            for (int i : sel) avg = avg + p.anchors[i].pos;
-            avg = avg * (1.0f / static_cast<float>(sel.size()));
-            p.anchors[sel.front()].pos = avg;
-            for (int k = merged; k >= 1; --k)
+        int n = static_cast<int>(p.anchors.size());
+
+        // Welding both ends of an open path closes it. The first point stays
+        // where it is and inherits the last point's incoming handle, so the
+        // closing segment continues the drawn curve instead of snapping both
+        // endpoints to their average and leaving a kink.
+        if (!p.closed && sel.front() == 0 && sel.back() == n - 1 && n >= 3) {
+            p.anchors.front().inHandle = p.anchors.back().inHandle;
+            for (int k = static_cast<int>(sel.size()) - 1; k >= 1; --k)
                 p.anchors.erase(p.anchors.begin() + sel[k]);
+            p.closed = true;
+            rebuildSegments(p);
+            int merged = static_cast<int>(sel.size()) - 1;
+            clearVectorSelection(f);
+            p.selected = true;
+            p.anchors.front().selected = true;
+            g.selectedPath = pi;
+            g.selectedAnchor = 0;
+            g.selectedSegment = -1;
+            return merged;
         }
+
+        // Otherwise the selected points become one: position averaged, the
+        // incoming handle from the last and the outgoing from the first.
+        V2 avg{0.0f, 0.0f};
+        for (int i : sel) avg = avg + p.anchors[i].pos;
+        avg = avg * (1.0f / static_cast<float>(sel.size()));
+        p.anchors[sel.front()].pos = avg;
+        p.anchors[sel.front()].inHandle = p.anchors[sel.back()].inHandle;
+        for (int k = static_cast<int>(sel.size()) - 1; k >= 1; --k)
+            p.anchors.erase(p.anchors.begin() + sel[k]);
         rebuildSegments(p);
+        int merged = static_cast<int>(sel.size()) - 1;
         clearVectorSelection(f);
         p.selected = true;
+        p.anchors[sel.front()].selected = true;
         g.selectedPath = pi;
-        g.selectedAnchor = -1;
+        g.selectedAnchor = sel.front();
         g.selectedSegment = -1;
         return merged;
     }
-    // No point selection: weld the ends of the selected open path.
+    // No point selection: close the ends of the selected open path.
     int pi = g.selectedPath;
     if (pi >= 0 && pi < static_cast<int>(f.paths.size())) {
         Path& p = f.paths[pi];
         if (!p.closed && p.anchors.size() >= 3) {
-            V2 mid = (p.anchors.front().pos + p.anchors.back().pos) * 0.5f;
-            p.anchors.front().pos = mid;
+            p.anchors.front().inHandle = p.anchors.back().inHandle;
             p.anchors.pop_back();
             p.closed = true;
             rebuildSegments(p);
