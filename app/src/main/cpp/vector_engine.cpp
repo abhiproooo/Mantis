@@ -114,6 +114,12 @@ struct Bone {
     std::vector<Key> keys[4];
     // Action driven by this bone's angle (Moho smart bone); -1 is off.
     int smartAction = -1;
+    // Constraints: the animated angle is clamped to these limits, a target
+    // bone aims this one at its head, and a locked bone refuses edits.
+    float minAngle = -3.14159265f;
+    float maxAngle = 3.14159265f;
+    int targetBone = -1;
+    bool locked = false;
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -1295,7 +1301,9 @@ Aff boneRestLocal(const Bone& b) {
 }
 
 Aff bonePoseLocal(const Bone& b, int frame) {
-    float angle = b.restAngle + boneValue(b, 0, frame);
+    float delta = boneValue(b, 0, frame);
+    delta = std::max(b.minAngle, std::min(b.maxAngle, delta));
+    float angle = b.restAngle + delta;
     float scale = std::max(0.01f, boneValue(b, 3, frame));
     Aff m;
     float c = std::cos(angle) * scale, s = std::sin(angle) * scale;
@@ -1320,9 +1328,29 @@ Aff bonePoseWorld(const std::vector<Bone>& bones, int index, int frame, int guar
     if (guard > static_cast<int>(bones.size())) return Aff();
     const Bone& b = bones[index];
     Aff local = bonePoseLocal(b, frame);
+    Aff parent;
     if (b.parent >= 0 && b.parent < static_cast<int>(bones.size()) && b.parent != index)
-        return affCompose(bonePoseWorld(bones, b.parent, frame, guard + 1), local);
-    return local;
+        parent = bonePoseWorld(bones, b.parent, frame, guard + 1);
+
+    // Target bone: point at the target's posed head, overriding the keyed
+    // angle. Animation then lives on the target, as in Moho's aim constraint.
+    if (b.targetBone >= 0 && b.targetBone < static_cast<int>(bones.size()) &&
+        b.targetBone != index && guard < static_cast<int>(bones.size())) {
+        Aff target = bonePoseWorld(bones, b.targetBone, frame, guard + 1);
+        V2 head = parent.apply(V2{local.e, local.f});
+        V2 targetHead{target.e, target.f};
+        float dx = targetHead.x - head.x, dy = targetHead.y - head.y;
+        if (std::hypot(dx, dy) > 1e-6f) {
+            float worldAngle = std::atan2(dy, dx);
+            float parentAngle = std::atan2(parent.b, parent.a);
+            float scale = std::sqrt(std::abs(local.a * local.d - local.b * local.c));
+            if (!(scale > 1e-6f)) scale = 1.0f;
+            float c = std::cos(worldAngle - parentAngle) * scale;
+            float sn = std::sin(worldAngle - parentAngle) * scale;
+            local.a = c; local.b = sn; local.c = -sn; local.d = c;
+        }
+    }
+    return affCompose(parent, local);
 }
 
 float distanceToSegmentV2(V2 p, V2 a, V2 b) {
@@ -1903,7 +1931,9 @@ std::string serialize() {
               << "," << b.head.x << "," << b.head.y << "," << b.restAngle
               << "," << b.length << "," << b.strength
               << "," << b.baseAngle << "," << b.baseX << "," << b.baseY
-              << "," << b.smartAction << "," << b.baseScale;
+              << "," << b.smartAction << "," << b.baseScale
+              << "," << b.targetBone << "," << b.minAngle << "," << b.maxAngle
+              << "," << (b.locked ? 1 : 0);
             for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
@@ -2043,6 +2073,10 @@ void load(const std::string& data) {
                     if (np.size() > 9) b.baseY = static_cast<float>(std::atof(np[9].c_str()));
                     if (np.size() > 10) b.smartAction = std::atoi(np[10].c_str());
                     if (np.size() > 11) b.baseScale = static_cast<float>(std::atof(np[11].c_str()));
+                    if (np.size() > 12) b.targetBone = std::atoi(np[12].c_str());
+                    if (np.size() > 13) b.minAngle = static_cast<float>(std::atof(np[13].c_str()));
+                    if (np.size() > 14) b.maxAngle = static_cast<float>(std::atof(np[14].c_str()));
+                    if (np.size() > 15) b.locked = std::atoi(np[15].c_str()) != 0;
                     l.bones.push_back(b);
                     continue;
                 }
@@ -4349,7 +4383,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
     if (bone < 0 || bone >= static_cast<int>(bones.size())) return env->NewStringUTF("");
     std::ostringstream o;
     o << bones[bone].name << "|" << bones[bone].parent << "|" << bones[bone].strength
-      << "|" << bones[bone].smartAction;
+      << "|" << bones[bone].smartAction
+      << "|" << bones[bone].targetBone
+      << "|" << bones[bone].minAngle << "|" << bones[bone].maxAngle
+      << "|" << (bones[bone].locked ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -4435,6 +4472,37 @@ Java_com_mantis_animation_nativebridge_NativeEngine_actionBoneKeyCount(
     for (const ActionKey& k : g.actions[action].keys)
         if (k.layer == layerId && k.bone == boneIndex && k.channel == 0) ++count;
     return count;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneTarget(
+        JNIEnv*, jclass, jint id, jint bone, jint target) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    if (target == bone) return;
+    if (target >= static_cast<int>(g.layers[id].bones.size())) target = -1;
+    g.layers[id].bones[bone].targetBone = target;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneLimits(
+        JNIEnv*, jclass, jint id, jint bone, jfloat minAngle, jfloat maxAngle) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    if (minAngle > maxAngle) std::swap(minAngle, maxAngle);
+    g.layers[id].bones[bone].minAngle = minAngle;
+    g.layers[id].bones[bone].maxAngle = maxAngle;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneLocked(
+        JNIEnv*, jclass, jint id, jint bone, jboolean locked) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].locked = locked != JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

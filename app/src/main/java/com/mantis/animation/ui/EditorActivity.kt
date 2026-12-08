@@ -509,6 +509,7 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.CLEAR_BONE_KEYS -> clearSelectedBoneKeys()
             ToolsPanel.Action.BIND_POINTS -> bindSelectedPoints()
             ToolsPanel.Action.UNBIND_POINTS -> unbindSelectedPoints()
+            ToolsPanel.Action.BONE_SETTINGS -> showBoneSettings()
             ToolsPanel.Action.DESELECT_BONE -> {
                 NativeEngine.selectBone(NativeEngine.activeLayer(), -1)
                 canvas.invalidate()
@@ -2546,6 +2547,104 @@ class EditorActivity : Activity() {
         NativeEngine.unbindSelectedPoints()
         canvas.invalidate()
         toast("Automatic weights restored")
+    }
+
+    /**
+     * Bone constraints panel: influence, target bone, angle limits and lock.
+     * These are the parts of Moho's Bone Constraints dialog that work without
+     * an IK solver; IK, stretch and dynamics still need the solver itself.
+     */
+    private fun showBoneSettings() {
+        val layer = NativeEngine.activeLayer()
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0 || bone >= NativeEngine.boneCount(layer)) {
+            toast("Select a bone first")
+            return
+        }
+        val info = NativeEngine.boneInfo(layer, bone).split("|")
+        val name = info.getOrNull(0) ?: "Bone ${bone + 1}"
+        val strength = info.getOrNull(2)?.toFloatOrNull() ?: 0.2f
+        val target = info.getOrNull(4)?.toIntOrNull() ?: -1
+        val minDeg = Math.toDegrees(
+            (info.getOrNull(5)?.toFloatOrNull() ?: -3.14159265f).toDouble()).toInt()
+        val maxDeg = Math.toDegrees(
+            (info.getOrNull(6)?.toFloatOrNull() ?: 3.14159265f).toDouble()).toInt()
+        val locked = (info.getOrNull(7) ?: "0") == "1"
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), Ui.dp(this@EditorActivity, 8))
+        }
+        val strengthLabel = TextView(this).apply { text = "Influence ${(strength * 100).toInt()}" }
+        box.addView(strengthLabel)
+        val strengthSeek = SeekBar(this).apply {
+            max = 100
+            progress = (strength * 100).toInt().coerceIn(1, 100)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
+                    strengthLabel.text = "Influence $value"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        box.addView(strengthSeek)
+
+        box.addView(TextView(this).apply { text = "Target bone (aim constraint)" })
+        val targetNames = ArrayList<String>()
+        val targetIds = ArrayList<Int>()
+        targetNames.add("None"); targetIds.add(-1)
+        for (i in 0 until NativeEngine.boneCount(layer)) {
+            if (i == bone) continue
+            targetNames.add(NativeEngine.boneInfo(layer, i).split("|").getOrNull(0)
+                ?: "Bone ${i + 1}")
+            targetIds.add(i)
+        }
+        val targetSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, targetNames)
+            setSelection(targetIds.indexOf(target).coerceAtLeast(0))
+        }
+        box.addView(targetSpinner)
+
+        box.addView(TextView(this).apply { text = "Angle limits (degrees)" })
+        val limits = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val minEdit = EditText(this).apply {
+            setText("$minDeg")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            hint = "min"
+        }
+        val maxEdit = EditText(this).apply {
+            setText("$maxDeg")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            hint = "max"
+        }
+        limits.addView(minEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        limits.addView(maxEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(limits)
+        val lockBox = CheckBox(this).apply { text = "Lock bone"; isChecked = locked }
+        box.addView(lockBox)
+
+        AlertDialog.Builder(this).setTitle(name)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Apply") { _, _ ->
+                NativeEngine.pushUndo()
+                NativeEngine.setBoneStrength(layer, bone, strengthSeek.progress / 100f)
+                NativeEngine.setBoneTarget(layer, bone,
+                    targetIds[targetSpinner.selectedItemPosition])
+                val minA = Math.toRadians(
+                    minEdit.text.toString().toFloatOrNull()?.toDouble() ?: -180.0).toFloat()
+                val maxA = Math.toRadians(
+                    maxEdit.text.toString().toFloatOrNull()?.toDouble() ?: 180.0).toFloat()
+                NativeEngine.setBoneLimits(layer, bone, minA, maxA)
+                NativeEngine.setBoneLocked(layer, bone, lockBox.isChecked)
+                canvas.invalidate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun boneStrengthDialog() {

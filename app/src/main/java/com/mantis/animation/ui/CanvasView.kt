@@ -1061,12 +1061,19 @@ class CanvasView @JvmOverloads constructor(
                         val layer = NativeEngine.activeLayer()
                         val bone = NativeEngine.selectedBone()
                         if (bone >= 0) {
-                            // Drag up to stretch, down to squash.
-                            val value = (boneScaleStart * kotlin.math.exp(-(y - start.y) * 2f))
-                                .coerceIn(0.05f, 5f)
-                            if (autoKey || NativeEngine.boneChannelHasKeys(layer, bone, 3))
-                                NativeEngine.setBoneChannelKey(layer, bone, 3, frameIndex, value)
-                            else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
+                            val locked = NativeEngine.boneInfo(layer, bone)
+                                .split("|").getOrNull(7) == "1"
+                            if (!locked) {
+                                // Drag up to stretch, down to squash.
+                                val value = (boneScaleStart *
+                                    kotlin.math.exp(-(y - start.y) * 2f))
+                                    .coerceIn(0.05f, 5f)
+                                if (autoKey ||
+                                    NativeEngine.boneChannelHasKeys(layer, bone, 3)
+                                ) NativeEngine.setBoneChannelKey(
+                                    layer, bone, 3, frameIndex, value)
+                                else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
+                            }
                             invalidate()
                         }
                     }
@@ -1274,12 +1281,19 @@ class CanvasView @JvmOverloads constructor(
                         val layer = NativeEngine.activeLayer()
                         val bone = NativeEngine.selectedBone()
                         if (bone >= 0) {
-                            // Drag up to stretch, down to squash.
-                            val value = (boneScaleStart * kotlin.math.exp(-(y - start.y) * 2f))
-                                .coerceIn(0.05f, 5f)
-                            if (autoKey || NativeEngine.boneChannelHasKeys(layer, bone, 3))
-                                NativeEngine.setBoneChannelKey(layer, bone, 3, frameIndex, value)
-                            else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
+                            val locked = NativeEngine.boneInfo(layer, bone)
+                                .split("|").getOrNull(7) == "1"
+                            if (!locked) {
+                                // Drag up to stretch, down to squash.
+                                val value = (boneScaleStart *
+                                    kotlin.math.exp(-(y - start.y) * 2f))
+                                    .coerceIn(0.05f, 5f)
+                                if (autoKey ||
+                                    NativeEngine.boneChannelHasKeys(layer, bone, 3)
+                                ) NativeEngine.setBoneChannelKey(
+                                    layer, bone, 3, frameIndex, value)
+                                else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
+                            }
                             invalidate()
                         }
                     }
@@ -1303,14 +1317,18 @@ class CanvasView @JvmOverloads constructor(
                             val data = NativeEngine.boneData(layer, frameIndex)
                             val o = boneDragIndex * 12
                             if (o + 6 < data.size) {
-                                val a = atan2(y - data[o + 6], x - data[o + 5])
-                                val value = boneDragValue + (a - boneDragStartAngle)
-                                if (autoKey ||
-                                    NativeEngine.boneChannelHasKeys(layer, boneDragIndex, 0)
-                                ) NativeEngine.setBoneChannelKey(
-                                    layer, boneDragIndex, 0, frameIndex, value)
-                                else NativeEngine.setBoneBaseValue(
-                                    layer, boneDragIndex, 0, value)
+                                val locked = NativeEngine.boneInfo(layer, boneDragIndex)
+                                    .split("|").getOrNull(7) == "1"
+                                if (!locked) {
+                                    val a = atan2(y - data[o + 6], x - data[o + 5])
+                                    val value = boneDragValue + (a - boneDragStartAngle)
+                                    if (autoKey ||
+                                        NativeEngine.boneChannelHasKeys(layer, boneDragIndex, 0)
+                                    ) NativeEngine.setBoneChannelKey(
+                                        layer, boneDragIndex, 0, frameIndex, value)
+                                    else NativeEngine.setBoneBaseValue(
+                                        layer, boneDragIndex, 0, value)
+                                }
                             }
                             invalidate()
                         }

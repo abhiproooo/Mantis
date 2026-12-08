@@ -250,6 +250,11 @@ object NativeEngine {
     external fun selectedBone(): Int
     external fun deleteBone(id: Int, bone: Int)
     external fun setBoneStrength(id: Int, bone: Int, strength: Float)
+    /** Aim constraint: this bone points at the target bone's head (-1 off). */
+    external fun setBoneTarget(id: Int, bone: Int, target: Int)
+    /** Limits the animated angle in radians. */
+    external fun setBoneLimits(id: Int, bone: Int, minAngle: Float, maxAngle: Float)
+    external fun setBoneLocked(id: Int, bone: Int, locked: Boolean)
     /** Drives an action from this bone's angle (smart bone); -1 turns it off. */
     external fun setBoneSmartAction(id: Int, bone: Int, action: Int)
     /** The bone's angle keys inside an action; 0 means it cannot drive it. */

@@ -387,6 +387,38 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("bone", bone)
             }
         },
+        Tool("bone.update", "Change a bone's strength, target, angle limits or lock.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index"),
+                "strength" to prop("number", "Influence radius"),
+                "target" to prop("integer", "Target bone index, -1 to clear"),
+                "minAngle" to prop("number", "Minimum angle in radians"),
+                "maxAngle" to prop("number", "Maximum angle in radians"),
+                "locked" to prop("boolean", "Refuse edits to this bone")
+            ), listOf("layer", "bone"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
+                NativeEngine.pushUndo()
+                if (args.has("strength"))
+                    NativeEngine.setBoneStrength(id, bone, args.getDouble("strength").toFloat())
+                if (args.has("target"))
+                    NativeEngine.setBoneTarget(id, bone, args.getInt("target"))
+                if (args.has("minAngle") || args.has("maxAngle")) {
+                    val info = NativeEngine.boneInfo(id, bone).split("|")
+                    val minA = if (args.has("minAngle")) args.getDouble("minAngle").toFloat()
+                    else info.getOrNull(5)?.toFloatOrNull() ?: -3.14159265f
+                    val maxA = if (args.has("maxAngle")) args.getDouble("maxAngle").toFloat()
+                    else info.getOrNull(6)?.toFloatOrNull() ?: 3.14159265f
+                    NativeEngine.setBoneLimits(id, bone, minA, maxA)
+                }
+                if (args.has("locked"))
+                    NativeEngine.setBoneLocked(id, bone, args.getBoolean("locked"))
+                JSONObject().put("layer", id).put("bone", bone)
+            }
+        },
         Tool("bone.delete", "Delete a bone; its children inherit its parent.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),
