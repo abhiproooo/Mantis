@@ -5589,6 +5589,18 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerChannelKey(
     removeLayerKey(g.layers[id], channel, frame);
 }
 
+// Sorts a key list and keeps one key per frame (the later one wins).
+void normalizeKeys(std::vector<Key>& keys) {
+    std::stable_sort(keys.begin(), keys.end(),
+        [](const Key& a, const Key& b) { return a.frame < b.frame; });
+    std::vector<Key> merged;
+    for (const Key& k : keys) {
+        if (!merged.empty() && merged.back().frame == k.frame) merged.back() = k;
+        else merged.push_back(k);
+    }
+    keys.swap(merged);
+}
+
 // Moves every key of a layer (channels, bones and points) by [delta] frames,
 // clamped at frame 0. Used by the Sequencer to retime a whole part.
 JNIEXPORT void JNICALL
@@ -5599,15 +5611,30 @@ Java_com_mantis_animation_nativebridge_NativeEngine_shiftLayerKeys(
     Layer& l = g.layers[id];
     auto shift = [delta](std::vector<Key>& keys) {
         for (Key& k : keys) k.frame = std::max(0, k.frame + static_cast<int>(delta));
-        // A clamped shift can stack keys on frame 0; the later key wins.
-        std::stable_sort(keys.begin(), keys.end(),
-            [](const Key& a, const Key& b) { return a.frame < b.frame; });
-        std::vector<Key> merged;
-        for (const Key& k : keys) {
-            if (!merged.empty() && merged.back().frame == k.frame) merged.back() = k;
-            else merged.push_back(k);
+        normalizeKeys(keys);
+    };
+    for (int ch = 0; ch <= CH_BONE_SET; ++ch) shift(channelKeys(l, ch));
+    for (Bone& b : l.bones)
+        for (int ch = 0; ch < 4; ++ch) shift(b.keys[ch]);
+    for (PointTrack& tr : l.pointTracks)
+        for (int ch = 0; ch < 2; ++ch) shift(tr.keys[ch]);
+}
+
+// Moves only the keys sitting on one frame, for dragging a key in the timeline.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_shiftLayerKeysAt(
+        JNIEnv*, jclass, jint id, jint from, jint delta) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size()) || delta == 0) return;
+    Layer& l = g.layers[id];
+    auto shift = [from, delta](std::vector<Key>& keys) {
+        bool touched = false;
+        for (Key& k : keys) {
+            if (k.frame != from) continue;
+            k.frame = std::max(0, k.frame + static_cast<int>(delta));
+            touched = true;
         }
-        keys.swap(merged);
+        if (touched) normalizeKeys(keys);
     };
     for (int ch = 0; ch <= CH_BONE_SET; ++ch) shift(channelKeys(l, ch));
     for (Bone& b : l.bones)

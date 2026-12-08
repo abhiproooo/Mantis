@@ -330,6 +330,8 @@ object NativeEngine {
     external fun removeLayerKeysAt(id: Int, frame: Int)
     /** Moves every key of a layer (channels, bones, points) by delta frames. */
     external fun shiftLayerKeys(id: Int, delta: Int)
+    /** Moves only the keys on one frame (timeline key retiming). */
+    external fun shiftLayerKeysAt(id: Int, from: Int, delta: Int)
     external fun clearLayerKeys(id: Int)
     external fun layerChannelHasKeys(id: Int, channel: Int): Boolean
     external fun layerChannelValue(id: Int, channel: Int, frame: Int): Float

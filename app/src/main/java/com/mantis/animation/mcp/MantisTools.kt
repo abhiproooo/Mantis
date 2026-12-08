@@ -239,6 +239,21 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", id).put("frame", frame).put("keys", keys.length())
             }
         },
+        Tool("keyframe.shift", "Move every key at one frame by a frame offset.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "from" to prop("integer", "Frame whose keys move"),
+                "delta" to prop("integer", "Frame offset, may be negative")
+            ), listOf("layer", "from", "delta"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val from = args.getInt("from")
+                val delta = args.getInt("delta")
+                NativeEngine.pushUndo()
+                NativeEngine.shiftLayerKeysAt(layer, from, delta)
+                JSONObject().put("layer", layer).put("from", from).put("delta", delta)
+            }
+        },
         Tool("keyframe.list", "Every key on a layer as channel,frame,easing tokens.",
             schema(mapOf("layer" to prop("integer", "Layer id")), listOf("layer"))) { args ->
             onUi {
