@@ -2798,6 +2798,44 @@ std::vector<Path> importSvgSubset(const std::string& svg) {
     return out;
 }
 
+// Runs [fn] over every key list in the document: layer channels (including
+// switch and bone set), bones, point tracks and the camera.
+// Runs [fn] over every key list in the document: layer channels (including
+// switch and bone set), bones, point tracks and the camera.
+template <typename Fn>
+void forEachKeyList(Fn fn) {
+    for (Layer& l : g.layers) {
+        for (int ch = 0; ch <= CH_BONE_SET; ++ch) fn(channelKeys(l, ch));
+        for (Bone& b : l.bones)
+            for (int ch = 0; ch < 4; ++ch) fn(b.keys[ch]);
+        for (PointTrack& tr : l.pointTracks)
+            for (int ch = 0; ch < 2; ++ch) fn(tr.keys[ch]);
+    }
+    for (int ch = 0; ch < 4; ++ch) fn(g.camera.keys[ch]);
+}
+
+// Inserting or removing time has to move the keys after it, or the animation
+// stops lining up with the frames.
+void shiftAllKeysAfter(int frame, int delta) {
+    if (delta == 0) return;
+    forEachKeyList([&](std::vector<Key>& keys) {
+        bool touched = false;
+        for (Key& k : keys) {
+            if (k.frame <= frame) continue;
+            k.frame = std::max(0, k.frame + delta);
+            touched = true;
+        }
+        if (touched) normalizeKeys(keys);
+    });
+}
+
+void removeAllKeysAt(int frame) {
+    forEachKeyList([&](std::vector<Key>& keys) {
+        keys.erase(std::remove_if(keys.begin(), keys.end(),
+            [frame](const Key& k) { return k.frame == frame; }), keys.end());
+    });
+}
+
 }  // namespace
 
 extern "C" {
@@ -2854,42 +2892,6 @@ Java_com_mantis_animation_nativebridge_NativeEngine_selectFrame(JNIEnv*, jclass,
     g.current = std::max(0, std::min(static_cast<int>(index), static_cast<int>(g.frames.size()) - 1));
     g.selected = -1;
     syncPointTracks(g.current);
-}
-
-// Runs [fn] over every key list in the document: layer channels (including
-// switch and bone set), bones, point tracks and the camera.
-template <typename Fn>
-void forEachKeyList(Fn fn) {
-    for (Layer& l : g.layers) {
-        for (int ch = 0; ch <= CH_BONE_SET; ++ch) fn(channelKeys(l, ch));
-        for (Bone& b : l.bones)
-            for (int ch = 0; ch < 4; ++ch) fn(b.keys[ch]);
-        for (PointTrack& tr : l.pointTracks)
-            for (int ch = 0; ch < 2; ++ch) fn(tr.keys[ch]);
-    }
-    for (int ch = 0; ch < 4; ++ch) fn(g.camera.keys[ch]);
-}
-
-// Inserting or removing time has to move the keys after it, or the animation
-// stops lining up with the frames.
-void shiftAllKeysAfter(int frame, int delta) {
-    if (delta == 0) return;
-    forEachKeyList([&](std::vector<Key>& keys) {
-        bool touched = false;
-        for (Key& k : keys) {
-            if (k.frame <= frame) continue;
-            k.frame = std::max(0, k.frame + delta);
-            touched = true;
-        }
-        if (touched) normalizeKeys(keys);
-    });
-}
-
-void removeAllKeysAt(int frame) {
-    forEachKeyList([&](std::vector<Key>& keys) {
-        keys.erase(std::remove_if(keys.begin(), keys.end(),
-            [frame](const Key& k) { return k.frame == frame; }), keys.end());
-    });
 }
 
 JNIEXPORT void JNICALL
