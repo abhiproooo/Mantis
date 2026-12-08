@@ -1361,6 +1361,16 @@ class CanvasView @JvmOverloads constructor(
                                     else NativeEngine.setBoneBaseValue(
                                         layer, bone, ch, pair.second)
                                 }
+                                // Live IK: if this bone is another bone's
+                                // target, re-solve that chain now so the limb
+                                // follows the finger instead of only when the
+                                // IK dialog is run afterwards.
+                                for (i in 0 until NativeEngine.boneCount(layer)) {
+                                    val target = NativeEngine.boneInfo(layer, i)
+                                        .split("|").getOrNull(4)?.toIntOrNull() ?: -1
+                                    if (target == bone)
+                                        NativeEngine.solveIK(layer, i, 4, frameIndex)
+                                }
                             }
                             invalidate()
                         }
