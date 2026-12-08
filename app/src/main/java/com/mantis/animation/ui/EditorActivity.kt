@@ -509,6 +509,7 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.DELETE_BONE -> deleteSelectedBone()
             ToolsPanel.Action.CLEAR_BONE_KEYS -> clearSelectedBoneKeys()
             ToolsPanel.Action.BIND_POINTS -> bindSelectedPoints()
+            ToolsPanel.Action.ADD_WEIGHT -> addSelectedWeight()
             ToolsPanel.Action.UNBIND_POINTS -> unbindSelectedPoints()
             ToolsPanel.Action.BONE_SETTINGS -> showBoneSettings()
             ToolsPanel.Action.DESELECT_BONE -> {
@@ -2716,6 +2717,16 @@ class EditorActivity : Activity() {
         NativeEngine.bindSelectedPoints(bone)
         canvas.invalidate()
         toast("Bound selected points to the bone")
+    }
+
+    /** Flexi-bind: adds a second (or further) bone influence to the points. */
+    private fun addSelectedWeight() {
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0) { toast("Select a bone first"); return }
+        NativeEngine.pushUndo()
+        NativeEngine.addSelectedWeight(bone)
+        canvas.invalidate()
+        toast("Added this bone's weight to the selected points")
     }
 
     private fun unbindSelectedPoints() {

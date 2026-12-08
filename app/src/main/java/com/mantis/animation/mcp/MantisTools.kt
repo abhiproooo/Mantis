@@ -565,6 +565,23 @@ class MantisTools(private val context: Context) {
                     .put("points", uids.length())
             }
         },
+        Tool("point.weight", "Set one bone's weight on an anchor; 0 removes it.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "uid" to prop("integer", "Anchor uid from point.list"),
+                "bone" to prop("integer", "Bone index"),
+                "weight" to prop("number", "Weight; weights are normalised per point")
+            ), listOf("layer", "uid", "bone", "weight"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val uid = args.getInt("uid")
+                NativeEngine.pushUndo()
+                NativeEngine.setPointWeight(layer, uid, args.getInt("bone"),
+                    args.getDouble("weight").toFloat())
+                JSONObject().put("layer", layer).put("uid", uid)
+                    .put("bone", args.getInt("bone"))
+            }
+        },
         Tool("point.clear", "Delete every point key at a frame.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),

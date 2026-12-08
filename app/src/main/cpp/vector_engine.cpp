@@ -91,10 +91,10 @@ struct Key {
 // that anchor because they all carry the same uid.
 struct PointTrack {
     int anchorUid = 0;
-    // Manual bone bind: -1 keeps the automatic distance weights. Shared by
-    // every frame copy because it lives with the uid, not with the anchor.
-    int boundBone = -1;
-    float boundWeight = 1.0f;
+    // Manual weights: bone index -> weight. Empty keeps the automatic
+    // distance weights. Shared by every frame copy because it lives with the
+    // uid, not with the anchor.
+    std::vector<std::pair<int, float>> bindings;
     std::vector<Key> keys[2];
 };
 
@@ -1447,13 +1447,25 @@ struct Skin {
         return it == pointAdd.end() ? 0.0f : it->second;
     }
 
-    std::vector<float> weights(V2 p, int boundBone = -1) const {
+    std::vector<float> weights(V2 p,
+            const std::vector<std::pair<int, float>>* bindings = nullptr) const {
         std::vector<float> w(static_cast<size_t>(rig.count()), 0.0f);
         if (!active || w.empty()) return w;
-        if (boundBone >= 0 && boundBone < static_cast<int>(w.size()) && rig.isActive(boundBone)) {
-            // Rigid bind: this point follows one bone only.
-            w[boundBone] = 1.0f;
-            return w;
+        if (bindings && !bindings->empty()) {
+            // Manual weights override the automatic bind.
+            float total = 0.0f;
+            for (const auto& bind : *bindings) {
+                int bone = bind.first;
+                float weight = bind.second;
+                if (bone < 0 || bone >= static_cast<int>(w.size())) continue;
+                if (!rig.isActive(bone) || weight <= 0.0f) continue;
+                w[bone] += weight;
+                total += weight;
+            }
+            if (total > 0.0f) {
+                for (float& v : w) v /= total;
+                return w;
+            }
         }
         rig.weights(toOwner.apply(p), w.data());
         return w;
@@ -1571,13 +1583,13 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
         // A per-point width is in document units too, so it zooms with the art.
         if (a.width > 0.0f) a.width *= m.stroke * scale;
         V2 p{a.pos.x, a.pos.y};
-        int boundBone = -1;
+        const std::vector<std::pair<int, float>>* bindings = nullptr;
         // Point animation: a tracked anchor takes its value at this frame.
         if (in.layerId >= 0 && in.layerId < static_cast<int>(g.layers.size())) {
             const Layer& owner = g.layers[in.layerId];
             const PointTrack* track = findPointTrack(owner, a.uid);
             if (track) {
-                boundBone = track->boundBone;
+                bindings = &track->bindings;
                 p.x = evalKeyTrack(track->keys[0], p.x, frame);
                 p.y = evalKeyTrack(track->keys[1], p.y, frame);
             }
@@ -1589,7 +1601,7 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
         V2 ih{a.inHandle.x, a.inHandle.y};
         V2 oh{a.outHandle.x, a.outHandle.y};
         if (skin && skin->active) {
-            std::vector<float> w = skin->weights(p, boundBone);
+            std::vector<float> w = skin->weights(p, bindings);
             p = skin->pointWith(p, w);
             ih = skin->vectorWith(ih, w);
             oh = skin->vectorWith(oh, w);
@@ -2056,8 +2068,11 @@ std::string serialize() {
         if (l.blur > 0.0f) o << "|E" << l.blur;
         if (l.smearFrames > 0) o << "|H" << l.smearFrames;
         for (const PointTrack& tr : l.pointTracks) {
-            if (tr.boundBone >= 0)
-                o << "|B" << tr.anchorUid << "," << tr.boundBone << "," << tr.boundWeight;
+            if (!tr.bindings.empty()) {
+                o << "|B" << tr.anchorUid;
+                for (const auto& bind : tr.bindings)
+                    o << "," << bind.first << "," << bind.second;
+            }
             for (int ch = 0; ch < 2; ++ch) {
                 for (const Key& k : tr.keys[ch])
                     o << "|R" << tr.anchorUid << "," << ch << "," << k.frame
@@ -2165,9 +2180,12 @@ void load(const std::string& data) {
                         if (uid > 0) {
                             PointTrack* tr = findPointTrack(l, uid, true);
                             if (tr) {
-                                tr->boundBone = std::atoi(bp[1].c_str());
-                                if (bp.size() > 2)
-                                    tr->boundWeight = static_cast<float>(std::atof(bp[2].c_str()));
+                                tr->bindings.clear();
+                                for (size_t bi = 1; bi + 1 < bp.size(); bi += 2) {
+                                    tr->bindings.emplace_back(
+                                        std::atoi(bp[bi].c_str()),
+                                        static_cast<float>(std::atof(bp[bi + 1].c_str())));
+                                }
                             }
                         }
                     }
@@ -4918,10 +4936,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_bindSelectedPoints(
             if (!a.selected || a.hidden) continue;
             if (a.uid <= 0) a.uid = nextAnchorUid++;
             PointTrack* tr = findPointTrack(g.layers[p.layerId], a.uid, true);
-            if (tr) {
-                tr->boundBone = bone;
-                tr->boundWeight = 1.0f;
-            }
+            if (tr) tr->bindings = {{bone, 1.0f}};
         }
     }
 }
@@ -4932,19 +4947,50 @@ JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_setPointBinding(
         JNIEnv*, jclass, jint id, jint uid, jint bone) {
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    if (bone >= 0) {
-        PointTrack* tr = findPointTrack(g.layers[id], uid, true);
-        if (tr) {
-            tr->boundBone = bone;
-            tr->boundWeight = 1.0f;
-        }
-    } else {
-        PointTrack* tr = findPointTrack(g.layers[id], uid, false);
-        if (tr) {
-            tr->boundBone = -1;
-            tr->boundWeight = 1.0f;
+    PointTrack* tr = findPointTrack(g.layers[id], uid, bone >= 0);
+    if (!tr) return;
+    // point.bind is the rigid bind: one bone at full weight. point.weight is
+    // the tool for mixing several.
+    if (bone >= 0) tr->bindings = {{bone, 1.0f}};
+    else tr->bindings.clear();
+}
+
+// Adds one bone to the selected points' weights; with two bones the weights
+// normalize, so the joint bends smoothly instead of creasing.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_addSelectedWeight(
+        JNIEnv*, jclass, jint bone) {
+    Frame& f = currentFrame();
+    for (Path& p : f.paths) {
+        if (p.layerId < 0 || p.layerId >= static_cast<int>(g.layers.size())) continue;
+        for (Anchor& a : p.anchors) {
+            if (!a.selected || a.hidden) continue;
+            PointTrack* tr = findPointTrack(g.layers[p.layerId], a.uid, true);
+            if (!tr) continue;
+            bool found = false;
+            for (auto& bind : tr->bindings) {
+                if (bind.first == bone) { bind.second += 1.0f; found = true; break; }
+            }
+            if (!found) tr->bindings.emplace_back(bone, 1.0f);
         }
     }
+}
+
+// Sets one bone's weight on an anchor (0 removes it), for weight editing from
+// clients without a canvas selection.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setPointWeight(
+        JNIEnv*, jclass, jint id, jint uid, jint bone, jfloat weight) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    PointTrack* tr = findPointTrack(g.layers[id], uid, weight > 0.0f);
+    if (!tr) return;
+    for (size_t i = 0; i < tr->bindings.size(); ++i) {
+        if (tr->bindings[i].first != bone) continue;
+        if (weight > 0.0f) tr->bindings[i].second = weight;
+        else tr->bindings.erase(tr->bindings.begin() + i);
+        return;
+    }
+    if (weight > 0.0f) tr->bindings.emplace_back(bone, weight);
 }
 
 JNIEXPORT void JNICALL
@@ -4955,10 +5001,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_unbindSelectedPoints(JNIEnv*
         for (Anchor& a : p.anchors) {
             if (!a.selected || a.hidden) continue;
             PointTrack* tr = findPointTrack(g.layers[p.layerId], a.uid, false);
-            if (tr) {
-                tr->boundBone = -1;
-                tr->boundWeight = 1.0f;
-            }
+            if (tr) tr->bindings.clear();
         }
     }
 }

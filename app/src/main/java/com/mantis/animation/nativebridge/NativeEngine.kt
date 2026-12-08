@@ -156,6 +156,10 @@ object NativeEngine {
     /** Rigid-binds selected anchors to a bone; unbind restores automatic weights. */
     external fun bindSelectedPoints(bone: Int)
     external fun unbindSelectedPoints()
+    /** Adds one more bone to the selected points' weights (flexi-bind). */
+    external fun addSelectedWeight(bone: Int)
+    /** Sets one bone's weight on an anchor by uid; 0 removes it. */
+    external fun setPointWeight(layer: Int, uid: Int, bone: Int, weight: Float)
     /** Binds one anchor by uid; -1 unbinds. For clients without a selection. */
     external fun setPointBinding(layer: Int, uid: Int, bone: Int)
     external fun removePointKeysAt(layer: Int, frame: Int)
