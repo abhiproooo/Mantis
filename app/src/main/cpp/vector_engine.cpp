@@ -868,6 +868,68 @@ void drawEllipse(uint32_t* px, int w, int h, float ax, float ay, float bx, float
     }
 }
 
+// Draws an image shape: its four mapped corners define a parallelogram in
+// bitmap space, and each destination pixel is inverse-mapped into the image
+// (bilinear). This keeps the picture correct under layer rotation, scale and
+// shear instead of drawing an axis-aligned box.
+void drawImage(uint32_t* px, int w, int h, const Shape& s) {
+    auto it = g_images.find(s.text);
+    if (it == g_images.end()) return;
+    const ImageAsset& img = it->second;
+    if (img.w <= 0 || img.h <= 0 || s.pts.size() < 4) return;
+    V2 p0{ s.pts[0].x * w, s.pts[0].y * h };
+    V2 p1{ s.pts[1].x * w, s.pts[1].y * h };
+    V2 p3{ s.pts[3].x * w, s.pts[3].y * h };
+    V2 ax{p1.x - p0.x, p1.y - p0.y};
+    V2 ay{p3.x - p0.x, p3.y - p0.y};
+    float det = ax.x * ay.y - ax.y * ay.x;
+    if (std::abs(det) < 1e-6f) return;
+
+    float minX = std::min(std::min(s.pts[0].x, s.pts[1].x), std::min(s.pts[2].x, s.pts[3].x)) * w;
+    float maxX = std::max(std::max(s.pts[0].x, s.pts[1].x), std::max(s.pts[2].x, s.pts[3].x)) * w;
+    float minY = std::min(std::min(s.pts[0].y, s.pts[1].y), std::min(s.pts[2].y, s.pts[3].y)) * h;
+    float maxY = std::max(std::max(s.pts[0].y, s.pts[1].y), std::max(s.pts[2].y, s.pts[3].y)) * h;
+    int x0 = std::max(0, static_cast<int>(std::floor(minX)));
+    int x1 = std::min(w - 1, static_cast<int>(std::ceil(maxX)));
+    int y0 = std::max(0, static_cast<int>(std::floor(minY)));
+    int y1 = std::min(h - 1, static_cast<int>(std::ceil(maxY)));
+
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            float dx = static_cast<float>(x) + 0.5f - p0.x;
+            float dy = static_cast<float>(y) + 0.5f - p0.y;
+            float u = (dx * ay.y - dy * ay.x) / det;
+            float v = (ax.x * dy - ax.y * dx) / det;
+            if (u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f) continue;
+            float sx = u * img.w - 0.5f;
+            float sy = v * img.h - 0.5f;
+            int ix = static_cast<int>(std::floor(sx));
+            int iy = static_cast<int>(std::floor(sy));
+            float fx = sx - ix;
+            float fy = sy - iy;
+            auto texel = [&](int tx, int ty) -> uint32_t {
+                tx = std::max(0, std::min(img.w - 1, tx));
+                ty = std::max(0, std::min(img.h - 1, ty));
+                return img.pixels[static_cast<size_t>(ty) * img.w + tx];
+            };
+            uint32_t c00 = texel(ix, iy), c10 = texel(ix + 1, iy);
+            uint32_t c01 = texel(ix, iy + 1), c11 = texel(ix + 1, iy + 1);
+            auto mix = [](int a, int b, float t) {
+                return static_cast<int>(a + (b - a) * t + 0.5f);
+            };
+            auto channel = [&](int shift) {
+                return mix(mix((c00 >> shift) & 0xFF, (c10 >> shift) & 0xFF, fx),
+                           mix((c01 >> shift) & 0xFF, (c11 >> shift) & 0xFF, fx), fy);
+            };
+            uint32_t color = (static_cast<uint32_t>(channel(24)) << 24) |
+                             (static_cast<uint32_t>(channel(16)) << 16) |
+                             (static_cast<uint32_t>(channel(8)) << 8) |
+                             static_cast<uint32_t>(channel(0));
+            blend(&px[y * w + x], color);
+        }
+    }
+}
+
 void drawShape(uint32_t* px, int w, int h, const Shape& s) {
     float sw = s.width * w;
     switch (s.type) {
