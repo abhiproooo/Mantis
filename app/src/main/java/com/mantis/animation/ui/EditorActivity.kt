@@ -62,6 +62,9 @@ class EditorActivity : Activity() {
     private var name: String = "Untitled"
     private var fps: Int = 12
     private var playing = false
+    private var previewMode = false
+    // Editing chrome hidden while reviewing the animation.
+    private val chromeViews = ArrayList<View>()
     private var audioPlayer: MediaPlayer? = null
     private var audioFile: File? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -137,6 +140,7 @@ class EditorActivity : Activity() {
             onAction = { handleToolAction(it) }
         }
         root.addView(toolsPanel)
+        chromeViews.add(toolsPanel)
         refreshStyleBar()
 
         val stage = FrameLayout(this).apply {
@@ -211,6 +215,7 @@ class EditorActivity : Activity() {
         lower.addView(timelineBox)
         lower.addView(layersBox)
         root.addView(lower)
+        chromeViews.add(lower)
 
         val actions = Ui.row(this).apply {
             setPadding(Ui.dp(this@EditorActivity, 4), Ui.dp(this@EditorActivity, 6), 0, 0)
@@ -230,7 +235,9 @@ class EditorActivity : Activity() {
         actions.addView(icon(IconButton.Icon.FIT_VIEW) { canvas.fitView() })
         actions.addView(icon(IconButton.Icon.FADE) { canvas.toggleOnionSkin() })
         actions.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
-        root.addView(HorizontalScrollView(this).apply { addView(actions) })
+        val actionScroll = HorizontalScrollView(this).apply { addView(actions) }
+        root.addView(actionScroll)
+        chromeViews.add(actionScroll)
 
         setContentView(root)
         selectTool(CanvasView.Tool.SELECT_POINT)
@@ -1366,7 +1373,7 @@ class EditorActivity : Activity() {
         val items = arrayListOf("Save project", "Addons & agents", "Export", "Style…",
             "Fit view", "Duplicate frame", "Delete frame", "Project settings",
             "Import character…", "Actions…", "Repair project…", "Import audio…",
-            "Import image…")
+            "Import image…", if (previewMode) "Exit preview" else "Preview")
         if (NativeEngine.audioName().isNotBlank()) items.add("Remove audio")
         AlertDialog.Builder(this).setTitle("Studio")
             .setItems(items.toTypedArray()) { _, which ->
@@ -1387,6 +1394,7 @@ class EditorActivity : Activity() {
                     "Repair project…" -> repairProject()
                     "Import audio…" -> pickAudio()
                     "Import image…" -> pickImage()
+                    "Preview", "Exit preview" -> togglePreview()
                     "Remove audio" -> removeAudio()
                 }
             }.show()
@@ -2768,6 +2776,19 @@ class EditorActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /**
+     * Review mode: the tools, timeline, layers and actions disappear and the
+     * canvas fills the screen with the transport still available. Nothing is
+     * edited in this mode, so it is safe to leave running while judging a shot.
+     */
+    private fun togglePreview() {
+        previewMode = !previewMode
+        for (view in chromeViews)
+            view.visibility = if (previewMode) View.GONE else View.VISIBLE
+        toast(if (previewMode) "Preview mode: transport below, Studio menu to exit"
+            else "Back to editing")
     }
 
     // --- Soundtrack -------------------------------------------------------
