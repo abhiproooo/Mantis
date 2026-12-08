@@ -149,6 +149,10 @@ object NativeEngine {
         hasFill: Boolean, hasOutline: Boolean
     )
     external fun vectorSetPointWidth(pathId: Int, anchorId: Int, width: Float)
+    /** Keys the anchor's stroke width (point channel 2) at a frame. */
+    external fun vectorSetPointWidthKeyed(
+        pathId: Int, anchorId: Int, frame: Int, width: Float
+    )
     /** Per-point stroke width; 0 means inherit the path width. */
     external fun vectorPointWidth(pathId: Int, anchorId: Int): Float
     /** Stroke exposure range [start, end] along a path, 0..1. */
@@ -180,6 +184,8 @@ object NativeEngine {
     external fun pointKeyString(layer: Int): String
     external fun pointChannelValue(layer: Int, uid: Int, channel: Int, frame: Int): Float
     external fun setPointChannelKey(layer: Int, uid: Int, channel: Int, frame: Int, value: Float)
+    /** True when the anchor's x (0), y (1) or width (2) channel is keyed. */
+    external fun pointChannelHasKeys(layer: Int, uid: Int, channel: Int): Boolean
     /** Rigid-binds selected anchors to a bone; unbind restores automatic weights. */
     external fun bindSelectedPoints(bone: Int)
     external fun unbindSelectedPoints()

@@ -2101,7 +2101,8 @@ class EditorActivity : Activity() {
             pointChans.add(Pair(uid, ch))
         }
         for ((uid, ch) in pointChans)
-            chips.add(GraphSource(2, uid, ch) to "Pt $uid ${if (ch == 0) "X" else "Y"}")
+            chips.add(GraphSource(2, uid, ch) to
+                "Pt $uid ${arrayOf("X", "Y", "Width").getOrNull(ch) ?: ch}")
         return chips.take(40)
     }
 

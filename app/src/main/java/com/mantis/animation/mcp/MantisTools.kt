@@ -561,7 +561,8 @@ class MantisTools(private val context: Context) {
                         val o = i * 8
                         if (o + 1 >= data.size) break
                         anchors.put(JSONObject().put("uid", uids[i])
-                            .put("x", data[o]).put("y", data[o + 1]))
+                            .put("x", data[o]).put("y", data[o + 1])
+                            .put("width", NativeEngine.vectorPointWidth(pi, i)))
                     }
                     paths.put(JSONObject().put("path", pi).put("anchors", anchors))
                 }
@@ -580,7 +581,9 @@ class MantisTools(private val context: Context) {
                         .put("properties", JSONObject()
                             .put("uid", prop("integer", "Anchor uid from point.list"))
                             .put("x", prop("number", "X position"))
-                            .put("y", prop("number", "Y position")))
+                            .put("y", prop("number", "Y position"))
+                            .put("width", prop("number",
+                                "Stroke width; 0 inherits the path width")))
                         .put("required", JSONArray().put("uid")))
             ), listOf("layer", "points"))) { args ->
             onUi {
@@ -600,6 +603,11 @@ class MantisTools(private val context: Context) {
                     if (point.has("y")) {
                         NativeEngine.setPointChannelKey(layer, uid, 1, frame,
                             point.getDouble("y").toFloat())
+                        count++
+                    }
+                    if (point.has("width")) {
+                        NativeEngine.setPointChannelKey(layer, uid, 2, frame,
+                            point.getDouble("width").toFloat())
                         count++
                     }
                 }

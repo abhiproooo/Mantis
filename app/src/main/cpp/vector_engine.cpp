@@ -98,7 +98,8 @@ struct PointTrack {
     // distance weights. Shared by every frame copy because it lives with the
     // uid, not with the anchor.
     std::vector<std::pair<int, float>> bindings;
-    std::vector<Key> keys[2];
+    // 0 x, 1 y, 2 stroke width (Moho animates point width as well).
+    std::vector<Key> keys[3];
 };
 
 // One bone of a layer's skeleton. Bones nest: a child's head and rest angle
@@ -570,7 +571,7 @@ float pointChannel(const Layer& l, int uid, int ch, int frame, float fallback) {
 }
 
 void setPointKey(Layer& l, int uid, int ch, int frame, float value) {
-    if (ch < 0 || ch > 1) return;
+    if (ch < 0 || ch > 2) return;
     PointTrack* t = findPointTrack(l, uid, true);
     if (!t) return;
     for (Key& k : t->keys[ch]) {
@@ -585,7 +586,7 @@ void setPointKey(Layer& l, int uid, int ch, int frame, float value) {
 }
 
 void removePointKey(Layer& l, int uid, int ch, int frame) {
-    if (ch < 0 || ch > 1) return;
+    if (ch < 0 || ch > 2) return;
     PointTrack* t = findPointTrack(l, uid, false);
     if (!t) return;
     t->keys[ch].erase(std::remove_if(t->keys[ch].begin(), t->keys[ch].end(),
@@ -605,6 +606,7 @@ void syncPointTracks(int frame) {
         for (Anchor& a : p.anchors) {
             a.pos.x = pointChannel(l, a.uid, 0, index, a.pos.x);
             a.pos.y = pointChannel(l, a.uid, 1, index, a.pos.y);
+            a.width = pointChannel(l, a.uid, 2, index, a.width);
         }
     }
 }
@@ -720,7 +722,7 @@ int captureAction(const std::string& name, int start, int end) {
             }
         }
         for (const PointTrack& tr : l.pointTracks) {
-            for (int ch = 0; ch < 2; ++ch) {
+            for (int ch = 0; ch < 3; ++ch) {
                 for (const Key& k : tr.keys[ch]) {
                     if (k.frame < start || k.frame > end) continue;
                     ActionKey ak;
@@ -744,7 +746,7 @@ void applyAction(int index, int frame) {
         if (k.pointUid > 0) {
             setPointKey(g.layers[k.layer], k.pointUid, k.channel, target, k.value);
             PointTrack* tr = findPointTrack(g.layers[k.layer], k.pointUid, false);
-            if (tr && k.channel >= 0 && k.channel < 2)
+            if (tr && k.channel >= 0 && k.channel < 3)
                 for (Key& key : tr->keys[k.channel])
                     if (key.frame == target) key.interp = k.interp;
             continue;
@@ -2320,7 +2322,7 @@ std::string serialize() {
                 for (const auto& bind : tr.bindings)
                     o << "," << bind.first << "," << bind.second;
             }
-            for (int ch = 0; ch < 2; ++ch) {
+            for (int ch = 0; ch < 3; ++ch) {
                 for (const Key& k : tr.keys[ch])
                     o << "|R" << tr.anchorUid << "," << ch << "," << k.frame
                       << "," << k.value << "," << k.interp;
@@ -2447,7 +2449,7 @@ void load(const std::string& data) {
                     if (rp.size() >= 4) {
                         int uid = std::atoi(rp[0].c_str());
                         int ch = std::atoi(rp[1].c_str());
-                        if (uid > 0 && ch >= 0 && ch < 2) {
+                        if (uid > 0 && ch >= 0 && ch < 3) {
                             PointTrack* tr = findPointTrack(l, uid, true);
                             if (tr) {
                                 Key k;
@@ -2569,7 +2571,7 @@ void load(const std::string& data) {
                 }
             }
             for (PointTrack& tr : l.pointTracks) {
-                for (int ch = 0; ch < 2; ++ch) {
+                for (int ch = 0; ch < 3; ++ch) {
                     std::sort(tr.keys[ch].begin(), tr.keys[ch].end(),
                         [](const Key& a, const Key& k) { return a.frame < k.frame; });
                 }
@@ -2937,7 +2939,7 @@ void forEachKeyList(Fn fn) {
         for (Bone& b : l.bones)
             for (int ch = 0; ch < 4; ++ch) fn(b.keys[ch]);
         for (PointTrack& tr : l.pointTracks)
-            for (int ch = 0; ch < 2; ++ch) fn(tr.keys[ch]);
+            for (int ch = 0; ch < 3; ++ch) fn(tr.keys[ch]);
     }
     for (int ch = 0; ch < 4; ++ch) fn(g.camera.keys[ch]);
 }
@@ -4137,6 +4139,31 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetPointWidth(
     Path& p = f.paths[pathId];
     if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
     p.anchors[anchorId].width = width;
+}
+
+// Keys the stroke width of one anchor. Width is a point channel like x and y,
+// so it interpolates and can be captured into actions.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetPointWidthKeyed(
+        JNIEnv*, jclass, jint pathId, jint anchorId, jint frame, jfloat width) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return;
+    Anchor& a = p.anchors[anchorId];
+    if (a.uid <= 0) a.uid = nextAnchorUid++;
+    a.width = width;
+    if (p.layerId < 0 || p.layerId >= static_cast<int>(g.layers.size())) return;
+    setPointKey(g.layers[p.layerId], a.uid, 2, frame, width);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_pointChannelHasKeys(
+        JNIEnv*, jclass, jint id, jint uid, jint ch) {
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
+    if (ch < 0 || ch > 2) return JNI_FALSE;
+    const PointTrack* t = findPointTrack(g.layers[id], uid);
+    return t && !t->keys[ch].empty() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
@@ -5611,7 +5638,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_pointKeyString(
     std::ostringstream o;
     bool first = true;
     for (const PointTrack& t : g.layers[id].pointTracks) {
-        for (int ch = 0; ch < 2; ++ch) {
+        for (int ch = 0; ch < 3; ++ch) {
             for (const Key& k : t.keys[ch]) {
                 if (!first) o << ";";
                 first = false;
@@ -5626,7 +5653,7 @@ JNIEXPORT jfloat JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_pointChannelValue(
         JNIEnv*, jclass, jint id, jint uid, jint ch, jint frame) {
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
-    if (ch < 0 || ch > 1) return 0.0f;
+    if (ch < 0 || ch > 2) return 0.0f;
     const PointTrack* t = findPointTrack(g.layers[id], uid);
     if (!t) return 0.0f;
     return evalKeyTrack(t->keys[ch], 0.0f, frame);
@@ -5637,7 +5664,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removePointKeysAt(
         JNIEnv*, jclass, jint id, jint frame) {
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     for (PointTrack& t : g.layers[id].pointTracks) {
-        for (int ch = 0; ch < 2; ++ch) {
+        for (int ch = 0; ch < 3; ++ch) {
             t.keys[ch].erase(std::remove_if(t.keys[ch].begin(), t.keys[ch].end(),
                 [frame](const Key& k) { return k.frame == frame; }), t.keys[ch].end());
         }
@@ -5656,7 +5683,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setPointKeyInterp(
         JNIEnv*, jclass, jint id, jint uid, jint ch, jint frame, jint interp) {
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     PointTrack* t = findPointTrack(g.layers[id], uid, false);
-    if (!t || ch < 0 || ch > 1) return;
+    if (!t || ch < 0 || ch > 2) return;
     for (Key& k : t->keys[ch]) {
         if (k.frame == frame) {
             k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
@@ -5884,7 +5911,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_shiftLayerKeys(
     for (Bone& b : l.bones)
         for (int ch = 0; ch < 4; ++ch) shift(b.keys[ch]);
     for (PointTrack& tr : l.pointTracks)
-        for (int ch = 0; ch < 2; ++ch) shift(tr.keys[ch]);
+        for (int ch = 0; ch < 3; ++ch) shift(tr.keys[ch]);
 }
 
 // Moves only the keys sitting on one frame, for dragging a key in the timeline.
@@ -5907,7 +5934,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_shiftLayerKeysAt(
     for (Bone& b : l.bones)
         for (int ch = 0; ch < 4; ++ch) shift(b.keys[ch]);
     for (PointTrack& tr : l.pointTracks)
-        for (int ch = 0; ch < 2; ++ch) shift(tr.keys[ch]);
+        for (int ch = 0; ch < 3; ++ch) shift(tr.keys[ch]);
 }
 
 JNIEXPORT void JNICALL

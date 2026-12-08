@@ -1376,7 +1376,18 @@ class CanvasView @JvmOverloads constructor(
                             // width is actually visible.
                             val value = (lineWidthStartValue + (x - lineWidthStart) * 0.05f)
                                 .coerceIn(0.0002f, 0.2f)
-                            NativeEngine.vectorSetPointWidth(lineWidthPath,
+                            // Width is an animatable point channel in Moho, so
+                            // an auto-keyed or already animated point gets a
+                            // key; otherwise the stored width is edited.
+                            val layer = NativeEngine.vectorPathLayer(lineWidthPath)
+                            val uid = NativeEngine.vectorAnchorUids(lineWidthPath)
+                                .getOrNull(lineWidthAnchor) ?: -1
+                            val keyed = uid > 0 &&
+                                NativeEngine.pointChannelHasKeys(layer, uid, 2)
+                            if (autoKey || keyed)
+                                NativeEngine.vectorSetPointWidthKeyed(lineWidthPath,
+                                    lineWidthAnchor, frameIndex, value)
+                            else NativeEngine.vectorSetPointWidth(lineWidthPath,
                                 lineWidthAnchor, value)
                             invalidate()
                         }
