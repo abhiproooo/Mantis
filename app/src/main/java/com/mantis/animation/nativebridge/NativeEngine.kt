@@ -276,6 +276,8 @@ object NativeEngine {
     external fun setBoneSet(id: Int, bone: Int, set: Int)
     /** CCD solves the chain ending at this bone towards its target; returns keyed bones. */
     external fun solveIK(id: Int, bone: Int, chainLength: Int, frame: Int): Int
+    /** Bakes a damped spring over the bone angle; returns the baked frame count. */
+    external fun bakeBoneDynamics(id: Int, bone: Int, stiffness: Float, dampingPercent: Int): Int
     /** Drives an action from this bone's angle (smart bone); -1 turns it off. */
     external fun setBoneSmartAction(id: Int, bone: Int, action: Int)
     /** The bone's angle keys inside an action; 0 means it cannot drive it. */

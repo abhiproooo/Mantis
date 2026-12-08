@@ -458,6 +458,24 @@ class MantisTools(private val context: Context) {
                     .put("frame", frame).put("keyed", keyed)
             }
         },
+        Tool("bone.dynamics", "Bake spring dynamics into a bone's angle keys.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index"),
+                "stiffness" to prop("number", "0..1 spring stiffness, default 0.15"),
+                "damping" to prop("integer", "0..100 damping, default 30")
+            ), listOf("layer", "bone"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
+                NativeEngine.pushUndo()
+                val frames = NativeEngine.bakeBoneDynamics(id, bone,
+                    args.optDouble("stiffness", 0.15).toFloat(),
+                    args.optInt("damping", 30))
+                JSONObject().put("layer", id).put("bone", bone).put("frames", frames)
+            }
+        },
         Tool("bone.delete", "Delete a bone; its children inherit its parent.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),

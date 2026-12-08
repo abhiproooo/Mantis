@@ -660,6 +660,7 @@ class EditorActivity : Activity() {
                     val target = NativeEngine.boneInfo(layer, bone).split("|")
                         .getOrNull(4)?.toIntOrNull() ?: -1
                     if (target >= 0) add("Solve IK\u2026") { ikChainDialog(layer, bone) }
+                    add("Bake bone dynamics\u2026") { boneDynamicsDialog() }
                     add("Delete bone") { deleteSelectedBone() }
                     add("Clear bone keys at frame") { clearSelectedBoneKeys() }
                 }
@@ -3043,6 +3044,56 @@ class EditorActivity : Activity() {
             NativeEngine.setBoneStrength(layer, bone, it / 100f)
             canvas.invalidate()
         }
+    }
+
+    /**
+     * Spring parameters for secondary motion (hair, cloth, dangling parts).
+     * The result is baked into angle keys, so nothing simulates during playback.
+     */
+    private fun boneDynamicsDialog() {
+        val layer = NativeEngine.activeLayer()
+        val bone = NativeEngine.selectedBone()
+        if (bone < 0) { toast("Select a bone first"); return }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), Ui.dp(this@EditorActivity, 8))
+        }
+        val stiffLabel = TextView(this).apply { text = "Stiffness 30" }
+        val stiffSeek = SeekBar(this).apply {
+            max = 100; progress = 30
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
+                    stiffLabel.text = "Stiffness $value"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        val dampLabel = TextView(this).apply { text = "Damping 30" }
+        val dampSeek = SeekBar(this).apply {
+            max = 100; progress = 30
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
+                    dampLabel.text = "Damping $value"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        box.addView(stiffLabel); box.addView(stiffSeek)
+        box.addView(dampLabel); box.addView(dampSeek)
+        AlertDialog.Builder(this).setTitle("Bone dynamics")
+            .setView(box)
+            .setPositiveButton("Bake") { _, _ ->
+                NativeEngine.pushUndo()
+                val count = NativeEngine.bakeBoneDynamics(layer, bone,
+                    stiffSeek.progress / 100f * 0.5f, dampSeek.progress)
+                canvas.invalidate(); renderTimeline()
+                toast("Baked $count frames")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Picks how many bones the IK chain may use, then bakes the solution. */

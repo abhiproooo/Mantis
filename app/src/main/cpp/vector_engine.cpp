@@ -4786,6 +4786,53 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneTarget(
 // Inverse kinematics: CCD over a chain of bones ending at [endBone], pulling
 // its tip towards the target bone's head, then baking the solved angles as keys
 // at [frame]. Baking keeps playback free of solver state.
+// Bone dynamics: runs a damped spring over the angle track and bakes the
+// result as one key per frame. Baking means playback is plain keyframe
+// interpolation: no simulation state, no per-frame solver and no background
+// loop. Only the angle is simulated for now (the Moho dialog also has
+// position and scale).
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_bakeBoneDynamics(
+        JNIEnv*, jclass, jint id, jint bone, jfloat stiffness, jint dampingPercent) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
+    std::vector<Bone>& bones = g.layers[id].bones;
+    if (bone < 0 || bone >= static_cast<int>(bones.size())) return 0;
+    int frames = static_cast<int>(g.frames.size());
+    if (frames < 2) return 0;
+    Bone& b = bones[bone];
+
+    std::vector<float> input(static_cast<size_t>(frames));
+    for (int f = 0; f < frames; ++f) input[f] = boneValue(b, 0, f);
+
+    float k = std::max(0.01f, std::min(1.0f, stiffness));
+    float c = std::max(0.02f, std::min(2.0f,
+        static_cast<float>(dampingPercent) / 100.0f * 1.5f));
+    float value = input[0];
+    float velocity = 0.0f;
+    std::vector<float> out(static_cast<size_t>(frames));
+    out[0] = value;
+    for (int f = 1; f < frames; ++f) {
+        // Fixed substeps keep the spring stable at any frame rate.
+        for (int sub = 0; sub < 8; ++sub) {
+            float accel = k * (input[f] - value) - c * velocity;
+            velocity += accel * 0.125f;
+            value += velocity * 0.125f;
+        }
+        out[f] = value;
+    }
+
+    b.keys[0].clear();
+    for (int f = 0; f < frames; ++f) {
+        Key key;
+        key.frame = f;
+        key.value = out[f];
+        key.interp = INTERP_LINEAR;
+        b.keys[0].push_back(key);
+    }
+    return frames;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
         JNIEnv*, jclass, jint id, jint endBone, jint chainLength, jint frame) {
