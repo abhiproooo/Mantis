@@ -300,6 +300,8 @@ object NativeEngine {
     /** Key easing: 0 smooth, 1 linear, 2 hold. */
     external fun setLayerKeyInterp(id: Int, channel: Int, frame: Int, interp: Int)
     external fun removeLayerKeysAt(id: Int, frame: Int)
+    /** Moves every key of a layer (channels, bones, points) by delta frames. */
+    external fun shiftLayerKeys(id: Int, delta: Int)
     external fun clearLayerKeys(id: Int)
     external fun layerChannelHasKeys(id: Int, channel: Int): Boolean
     external fun layerChannelValue(id: Int, channel: Int, frame: Int): Float

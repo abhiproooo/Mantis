@@ -1543,7 +1543,10 @@ class EditorActivity : Activity() {
                 timelineMode = 0
                 renderTimeline()
             })
-            addView(timelineTab("Sequencer", false) { toast("Sequencer arrives with actions") })
+            addView(timelineTab("Sequencer", timelineMode == 2) {
+                timelineMode = 2
+                renderTimeline()
+            })
             addView(timelineTab("Graph", timelineMode == 1) {
                 timelineMode = 1
                 renderTimeline()
@@ -1576,6 +1579,10 @@ class EditorActivity : Activity() {
         })
         if (timelineMode == 1) {
             renderGraphRows()
+            return
+        }
+        if (timelineMode == 2) {
+            renderSequencerRows()
             return
         }
 
@@ -1905,6 +1912,86 @@ class EditorActivity : Activity() {
         }
         graphView = view
         frameRow.addView(view)
+    }
+
+    /**
+     * Sequencer: one strip per layer spanning its first to last key (layer,
+     * bone or point). Tapping a strip retimes the whole part by a frame offset.
+     */
+    private fun renderSequencerRows() {
+        val count = NativeEngine.frameCount().coerceAtLeast(1)
+        val cell = Ui.dp(this, 13)
+        val nameW = Ui.dp(this, 54)
+        for (li in 0 until NativeEngine.layerCount()) {
+            var first = Int.MAX_VALUE
+            var last = -1
+            fun mark(fr: Int) {
+                if (fr < 0) return
+                first = minOf(first, fr); last = maxOf(last, fr)
+            }
+            for (token in NativeEngine.layerKeyString(li).split(";"))
+                mark(token.split(",").getOrNull(1)?.toIntOrNull() ?: -1)
+            for (token in NativeEngine.boneKeyString(li).split(";"))
+                mark(token.split(",").getOrNull(2)?.toIntOrNull() ?: -1)
+            for (token in NativeEngine.pointKeyString(li).split(";"))
+                mark(token.split(",").getOrNull(2)?.toIntOrNull() ?: -1)
+            val name = NativeEngine.layerInfo(li).split("|").getOrNull(0)
+                ?.takeIf { it.isNotBlank() } ?: "Layer ${li + 1}"
+            val hasKeys = last >= 0
+            frameRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@EditorActivity).apply {
+                    text = name
+                    textSize = 8f
+                    maxLines = 1
+                    setTextColor(if (li == NativeEngine.activeLayer())
+                        Color.parseColor("#FFFFB74D") else Color.parseColor("#FFBDBDBD"))
+                    layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 16))
+                })
+                for (fi in 0 until count) {
+                    val inside = hasKeys && fi in first..last
+                    addView(TextView(this@EditorActivity).apply {
+                        text = if (inside) "\u2588" else ""
+                        textSize = 7f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.parseColor("#FF80CBC4"))
+                        layoutParams = LinearLayout.LayoutParams(
+                            cell, Ui.dp(this@EditorActivity, 16))
+                        playheadCells.add(Triple(fi, this, false))
+                        setOnClickListener { goToFrame(fi) }
+                        if (inside) {
+                            setOnLongClickListener {
+                                shiftLayerKeysDialog(li, first, last)
+                                true
+                            }
+                        }
+                    })
+                }
+            })
+        }
+    }
+
+    private fun shiftLayerKeysDialog(layer: Int, first: Int, last: Int) {
+        val name = NativeEngine.layerInfo(layer).split("|").getOrNull(0) ?: "Layer"
+        val input = EditText(this).apply {
+            hint = "Frames (+/-)"
+            setText("0")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Shift $name keys (${first}\u2013${last})")
+            .setView(input)
+            .setPositiveButton("Shift") { _, _ ->
+                val delta = input.text.toString().toIntOrNull() ?: return@setPositiveButton
+                if (delta == 0) return@setPositiveButton
+                NativeEngine.pushUndo()
+                NativeEngine.shiftLayerKeys(layer, delta)
+                canvas.invalidate(); renderTimeline(); renderTracks()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Delete or ease every point key at one frame. */
