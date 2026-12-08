@@ -67,7 +67,8 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ToolItem(CanvasView.Tool.MAGNET, IconButton.Icon.MAGNET),
         Item.ToolItem(CanvasView.Tool.ERASER, IconButton.Icon.ERASER),
         Item.ToolItem(CanvasView.Tool.PERSPECTIVE_POINTS, IconButton.Icon.PERSPECTIVE_POINTS),
-        Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION)
+        Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION),
+        Item.ToolItem(CanvasView.Tool.PAINT_BUCKET, IconButton.Icon.PAINT_BUCKET)
     )
 
     private val boneItems = listOf(

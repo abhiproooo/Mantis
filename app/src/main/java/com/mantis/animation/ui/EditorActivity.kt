@@ -3143,6 +3143,7 @@ class EditorActivity : Activity() {
         val items = arrayOf(
             "Save project",
             "Export MP4 video (H.264)",
+            "Export PNG frames (ZIP)",
             "Export SVG frames (ZIP)",
             "Export animated SVG",
             "Share last export"
@@ -3151,7 +3152,8 @@ class EditorActivity : Activity() {
             when (which) {
                 0 -> share(saveProject(), "application/octet-stream")
                 1 -> chooseVideoSize()
-                2 -> {
+                2 -> exportPngFrames()
+                3 -> {
                     val zip = File(Paths.exports(this), "mantis_frames_${System.currentTimeMillis()}.zip")
                     ZipOutputStream(FileOutputStream(zip)).use { out ->
                         for (i in 0 until NativeEngine.frameCount()) {
@@ -3162,17 +3164,78 @@ class EditorActivity : Activity() {
                     }
                     share(zip, "application/zip")
                 }
-                3 -> {
+                4 -> {
                     val svg = File(Paths.exports(this), "mantis_animation_${System.currentTimeMillis()}.svg")
                     svg.writeText(NativeEngine.animatedSvg())
                     share(svg, "image/svg+xml")
                 }
-                4 -> {
+                5 -> {
                     val last = Paths.exports(this).listFiles()?.maxByOrNull { it.lastModified() }
                     if (last != null) share(last, "*/*") else toast("No export yet")
                 }
             }
         }.show()
+    }
+
+    /**
+     * Lossless frame export: renders every frame at project resolution (text
+     * included) and zips the PNGs. The native render runs on the UI thread;
+     * the PNG encoding happens on this thread, one frame at a time so only one
+     * bitmap is alive at once.
+     */
+    private fun exportPngFrames() {
+        val count = NativeEngine.frameCount()
+        if (count <= 0) { toast("Nothing to export"); return }
+        val pw = NativeEngine.projectWidth()
+        val ph = NativeEngine.projectHeight()
+        val out = File(Paths.exports(this), "mantis_png_${System.currentTimeMillis()}.zip")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Rendering PNG frames")
+            .setMessage("0 / $count")
+            .setCancelable(false)
+            .create()
+        dialog.show()
+        Thread {
+            try {
+                ZipOutputStream(FileOutputStream(out)).use { zip ->
+                    for (i in 0 until count) {
+                        val bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                        val latch = java.util.concurrent.CountDownLatch(1)
+                        runOnUiThread {
+                            try {
+                                NativeEngine.renderClean(bmp, i)
+                                FrameText.draw(Canvas(bmp),
+                                    FrameText.parse(NativeEngine.frameTexts(i)), i,
+                                    Matrix().apply { setScale(pw.toFloat(), ph.toFloat()) },
+                                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        style = Paint.Style.FILL
+                                        typeface = android.graphics.Typeface.DEFAULT
+                                    })
+                            } finally {
+                                latch.countDown()
+                            }
+                        }
+                        latch.await()
+                        zip.putNextEntry(ZipEntry(String.format("frame_%03d.png", i)))
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, zip)
+                        zip.closeEntry()
+                        bmp.recycle()
+                        val done = i + 1
+                        runOnUiThread { dialog.setMessage("$done / $count") }
+                    }
+                }
+                runOnUiThread {
+                    dialog.dismiss()
+                    share(out, "application/zip")
+                }
+            } catch (t: Throwable) {
+                out.delete()
+                runOnUiThread {
+                    dialog.dismiss()
+                    toast("PNG export failed: ${t.message}")
+                }
+            }
+        }.start()
     }
 
     /** Video size options; the project's own canvas is always the first choice. */
