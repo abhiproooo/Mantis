@@ -147,6 +147,8 @@ object NativeEngine {
         hasFill: Boolean, hasOutline: Boolean
     )
     external fun vectorSetPointWidth(pathId: Int, anchorId: Int, width: Float)
+    /** Per-point stroke width; 0 means inherit the path width. */
+    external fun vectorPointWidth(pathId: Int, anchorId: Int): Float
     external fun vectorSetPointColor(pathId: Int, anchorId: Int, color: Int)
     external fun vectorSelectConnected()
     external fun vectorFloodSelect(x: Float, y: Float, add: Boolean): Int

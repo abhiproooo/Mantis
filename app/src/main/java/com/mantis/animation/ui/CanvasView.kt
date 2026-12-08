@@ -33,7 +33,8 @@ class CanvasView @JvmOverloads constructor(
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
-        BONE_ADD, BONE_ROTATE, BONE_SCALE, BONE_MOVE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
+        BONE_ADD, BONE_ROTATE, BONE_SCALE, BONE_MOVE,
+        LINE_WIDTH, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE
     }
 
     var frameIndex: Int = 0
@@ -114,6 +115,10 @@ class CanvasView @JvmOverloads constructor(
     private var camDragZoom = 1f
     private var camDragRot = 0f
     private var camDragAngle = 0f
+    private var lineWidthPath = -1
+    private var lineWidthAnchor = -1
+    private var lineWidthStart = 0f
+    private var lineWidthStartValue = 0f
     // Camera at the current frame, paper -> camera space (identity by default).
     private var cameraVals = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
     private var layerDragOX = 0.5f
@@ -343,7 +348,7 @@ class CanvasView @JvmOverloads constructor(
         Tool.CURVE, Tool.SELECT_POINT, Tool.TRANSFORM_POINTS, Tool.CURVATURE,
         Tool.ERASE_EDGE, Tool.PAINT_BUCKET, Tool.MAGNET, Tool.POINT_REDUCTION,
         Tool.SCATTER_BRUSH, Tool.PERSPECTIVE_POINTS, Tool.SHEAR_POINTS,
-        Tool.BEND_POINTS, Tool.NOISE
+        Tool.BEND_POINTS, Tool.NOISE, Tool.LINE_WIDTH
     )
 
     override fun onDraw(canvas: Canvas) {
@@ -1088,6 +1093,16 @@ class CanvasView @JvmOverloads constructor(
                         layerDragAngle = kotlin.math.atan2(
                             y - (layerDragOY + layerDragY), x - (layerDragOX + layerDragX))
                     }
+                    Tool.LINE_WIDTH -> {
+                        // Pick the point under the finger, then drag sideways to
+                        // taper its stroke width (moho's Line Width tool).
+                        NativeEngine.vectorSelectAt(x, y, tolerance(), false, false)
+                        lineWidthPath = NativeEngine.vectorSelectedPath()
+                        lineWidthAnchor = NativeEngine.vectorSelectedAnchor()
+                        lineWidthStart = x
+                        lineWidthStartValue = if (lineWidthPath >= 0 && lineWidthAnchor >= 0)
+                            NativeEngine.vectorPointWidth(lineWidthPath, lineWidthAnchor) else 0f
+                    }
                     Tool.BONE_ADD -> Unit
                     Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE -> {
                         camDragX = NativeEngine.cameraValue(0, frameIndex)
@@ -1135,6 +1150,17 @@ class CanvasView @JvmOverloads constructor(
                                     layer, bone, 3, frameIndex, value)
                                 else NativeEngine.setBoneBaseValue(layer, bone, 3, value)
                             }
+                            invalidate()
+                        }
+                    }
+                    Tool.LINE_WIDTH -> {
+                        if (lineWidthPath >= 0 && lineWidthAnchor >= 0) {
+                            // 0 means "inherit": go slightly positive so a
+                            // width is actually visible.
+                            val value = (lineWidthStartValue + (x - lineWidthStart) * 0.05f)
+                                .coerceIn(0.0002f, 0.2f)
+                            NativeEngine.vectorSetPointWidth(lineWidthPath,
+                                lineWidthAnchor, value)
                             invalidate()
                         }
                     }
@@ -1390,6 +1416,17 @@ class CanvasView @JvmOverloads constructor(
                             invalidate()
                         }
                     }
+                    Tool.LINE_WIDTH -> {
+                        if (lineWidthPath >= 0 && lineWidthAnchor >= 0) {
+                            // 0 means "inherit": go slightly positive so a
+                            // width is actually visible.
+                            val value = (lineWidthStartValue + (x - lineWidthStart) * 0.05f)
+                                .coerceIn(0.0002f, 0.2f)
+                            NativeEngine.vectorSetPointWidth(lineWidthPath,
+                                lineWidthAnchor, value)
+                            invalidate()
+                        }
+                    }
                     Tool.CAMERA_TRACK -> {
                         // The scene follows the finger, so the camera moves the
                         // opposite way; the paper centre is the pivot.
@@ -1523,6 +1560,7 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
                     Tool.BONE_SCALE -> onCommit?.invoke()
+                    Tool.LINE_WIDTH -> onCommit?.invoke()
                     Tool.BONE_MOVE -> onCommit?.invoke()
                     Tool.CAMERA_TRACK, Tool.CAMERA_ZOOM, Tool.CAMERA_ROTATE ->
                         onCommit?.invoke()
@@ -1772,6 +1810,27 @@ class CanvasView @JvmOverloads constructor(
         val anchor = NativeEngine.vectorSelectedAnchor()
         if (path >= 0 && anchor >= 0) NativeEngine.vectorSetPointColor(path, anchor, inkOf(value))
         invalidate(); onCommit?.invoke()
+    }
+
+    /** Turns the selected points into a shape with the current fill/stroke. */
+    fun createShapeFromSelection() {
+        NativeEngine.vectorCreateShape(autoFill, autoOutline,
+            inkOf(fillColor), inkOf(strokeColor), widthNorm())
+        invalidate(); onCommit?.invoke()
+    }
+
+    /** Removes a shape's fill and outline but keeps its points. */
+    fun deleteSelectedShape() {
+        val path = NativeEngine.vectorSelectedPath()
+        if (path < 0) return
+        NativeEngine.vectorSetStyle(path, 0, 0, 0f, false, false)
+        invalidate(); onCommit?.invoke()
+    }
+
+    /** Workspace zoom for the Workspace page. */
+    fun zoomBy(factor: Float) {
+        viewScale = (viewScale * factor).coerceIn(0.0001f, 10000f)
+        invalidate()
     }
 
     /** Weld selected points, or the ends of the selected open path. */

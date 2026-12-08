@@ -21,7 +21,7 @@ class ToolsPanel @JvmOverloads constructor(
     context: Context
 ) : LinearLayout(context) {
 
-    enum class Page { DRAW, LAYER, BONE, CAMERA }
+    enum class Page { DRAW, FILL, LAYER, BONE, CAMERA, WORKSPACE }
 
     enum class Action {
         SHAPES,
@@ -30,7 +30,10 @@ class ToolsPanel @JvmOverloads constructor(
         ADD_BONE, ROTATE_BONE, SCALE_BONE, MOVE_BONE, SELECT_BONE, BONE_STRENGTH, SMART_BONE,
         BIND_POINTS, ADD_WEIGHT, UNBIND_POINTS, BONE_SETTINGS,
         DELETE_BONE, CLEAR_BONE_KEYS, DESELECT_BONE,
-        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_RESET
+        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_RESET,
+        CREATE_SHAPE, DELETE_SHAPE, COLOR_POINTS,
+        WORKSPACE_FIT, WORKSPACE_RESET, WORKSPACE_ZOOM_IN, WORKSPACE_ZOOM_OUT,
+        WORKSPACE_ONION, WORKSPACE_GUIDES
     }
 
     sealed class Item {
@@ -65,9 +68,11 @@ class ToolsPanel @JvmOverloads constructor(
     private val styleSlot: LinearLayout
     private val optionsRow: LinearLayout
     private val drawTab: TextView
+    private val fillTab: TextView
     private val layerTab: TextView
     private val boneTab: TextView
     private val cameraTab: TextView
+    private val workspaceTab: TextView
     private val chevron: TextView
     private var page = Page.DRAW
     // Icons per row: six on a phone bar, fewer in a narrow tablet side column.
@@ -86,8 +91,26 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ToolItem(CanvasView.Tool.MAGNET, IconButton.Icon.MAGNET),
         Item.ToolItem(CanvasView.Tool.ERASER, IconButton.Icon.ERASER),
         Item.ToolItem(CanvasView.Tool.PERSPECTIVE_POINTS, IconButton.Icon.PERSPECTIVE_POINTS),
-        Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION),
-        Item.ToolItem(CanvasView.Tool.PAINT_BUCKET, IconButton.Icon.PAINT_BUCKET)
+        Item.ToolItem(CanvasView.Tool.POINT_REDUCTION, IconButton.Icon.POINT_REDUCTION)
+    )
+
+    private val fillItems = listOf(
+        Item.ToolItem(CanvasView.Tool.LASSO, IconButton.Icon.LASSO),
+        Item.ActionItem(Action.CREATE_SHAPE, IconButton.Icon.SHAPE_ADD),
+        Item.ToolItem(CanvasView.Tool.PAINT_BUCKET, IconButton.Icon.PAINT_BUCKET),
+        Item.ActionItem(Action.DELETE_SHAPE, IconButton.Icon.DELETE),
+        Item.ToolItem(CanvasView.Tool.LINE_WIDTH, IconButton.Icon.SIZE),
+        Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
+        Item.ActionItem(Action.COLOR_POINTS, IconButton.Icon.COLOR)
+    )
+
+    private val workspaceItems = listOf(
+        Item.ActionItem(Action.WORKSPACE_FIT, IconButton.Icon.FIT_VIEW),
+        Item.ActionItem(Action.WORKSPACE_RESET, IconButton.Icon.RESET_VIEW),
+        Item.ActionItem(Action.WORKSPACE_ZOOM_IN, IconButton.Icon.ZOOM_IN),
+        Item.ActionItem(Action.WORKSPACE_ZOOM_OUT, IconButton.Icon.ZOOM_OUT),
+        Item.ActionItem(Action.WORKSPACE_ONION, IconButton.Icon.FADE),
+        Item.ActionItem(Action.WORKSPACE_GUIDES, IconButton.Icon.HANDLE)
     )
 
     private val boneItems = listOf(
@@ -165,14 +188,18 @@ class ToolsPanel @JvmOverloads constructor(
             orientation = HORIZONTAL
         }
         drawTab = tab("Draw") { page = Page.DRAW; updatePage() }
+        fillTab = tab("Fill") { page = Page.FILL; updatePage() }
         layerTab = tab("Layer") { page = Page.LAYER; updatePage() }
         boneTab = tab("Bone") { page = Page.BONE; updatePage() }
         cameraTab = tab("Camera") { page = Page.CAMERA; updatePage() }
-        tabRow.addView(drawTab, LayoutParams(0, dp(24), 1f))
-        tabRow.addView(layerTab, LayoutParams(0, dp(24), 1f))
-        tabRow.addView(boneTab, LayoutParams(0, dp(24), 1f))
-        tabRow.addView(cameraTab, LayoutParams(0, dp(24), 1f))
-        addView(tabRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(24)))
+        workspaceTab = tab("Work") { page = Page.WORKSPACE; updatePage() }
+        for (t in listOf(drawTab, fillTab, layerTab, boneTab, cameraTab, workspaceTab))
+            tabRow.addView(t, LayoutParams(LayoutParams.WRAP_CONTENT, dp(24)))
+        // Six families do not fit a phone width, so the tab strip scrolls.
+        addView(HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabRow)
+        }, LayoutParams(LayoutParams.MATCH_PARENT, dp(24)))
 
         bodyColumn = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -192,28 +219,31 @@ class ToolsPanel @JvmOverloads constructor(
     private fun tab(name: String, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = name
-            textSize = 11f
+            textSize = 10f
             gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
             setTextColor(Color.WHITE)
             setOnClickListener { onClick() }
         }
 
     private fun updatePage() {
-        drawTab.setBackgroundColor(
-            if (page == Page.DRAW) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
-        layerTab.setBackgroundColor(
-            if (page == Page.LAYER) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
-        boneTab.setBackgroundColor(
-            if (page == Page.BONE) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
-        cameraTab.setBackgroundColor(
-            if (page == Page.CAMERA) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+        for ((view, pg) in listOf(drawTab to Page.DRAW, fillTab to Page.FILL,
+                layerTab to Page.LAYER, boneTab to Page.BONE,
+                cameraTab to Page.CAMERA, workspaceTab to Page.WORKSPACE)) {
+            view.setBackgroundColor(
+                if (page == pg) Color.parseColor("#FFFF6D00") else Color.TRANSPARENT)
+        }
         bodyColumn.removeAllViews()
+        // The grid is rebuilt, so old buttons must not linger in the maps.
+        toolButtons.clear()
         actionButtons.clear()
         grid(when (page) {
             Page.DRAW -> drawItems
+            Page.FILL -> fillItems
             Page.LAYER -> layerItems
             Page.BONE -> boneItems
             Page.CAMERA -> cameraItems
+            Page.WORKSPACE -> workspaceItems
         })
         styleSlot.removeAllViews()
         if (page == Page.DRAW && styleBar != null && !collapsed) styleSlot.addView(styleBar)

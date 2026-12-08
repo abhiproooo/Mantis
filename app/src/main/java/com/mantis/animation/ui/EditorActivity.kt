@@ -355,6 +355,7 @@ class EditorActivity : Activity() {
         CanvasView.Tool.BONE_ROTATE -> IconButton.Icon.BONE_ROTATE
         CanvasView.Tool.BONE_SCALE -> IconButton.Icon.SIZE
         CanvasView.Tool.BONE_MOVE -> IconButton.Icon.MOVE
+        CanvasView.Tool.LINE_WIDTH -> IconButton.Icon.SIZE
         CanvasView.Tool.CAMERA_TRACK -> IconButton.Icon.MOVE
         CanvasView.Tool.CAMERA_ZOOM -> IconButton.Icon.ZOOM_IN
         CanvasView.Tool.CAMERA_ROTATE -> IconButton.Icon.REDO
@@ -578,6 +579,21 @@ class EditorActivity : Activity() {
                 NativeEngine.selectBone(NativeEngine.activeLayer(), -1)
                 canvas.invalidate()
             }
+            ToolsPanel.Action.CREATE_SHAPE -> canvas.createShapeFromSelection()
+            ToolsPanel.Action.DELETE_SHAPE -> {
+                if (NativeEngine.vectorSelectedPath() < 0) toast("Select a shape first")
+                else {
+                    NativeEngine.pushUndo()
+                    canvas.deleteSelectedShape()
+                }
+            }
+            ToolsPanel.Action.COLOR_POINTS -> colorDialog { canvas.applySelectedPointColor(it) }
+            ToolsPanel.Action.WORKSPACE_FIT -> canvas.fitView()
+            ToolsPanel.Action.WORKSPACE_RESET -> canvas.resetView()
+            ToolsPanel.Action.WORKSPACE_ZOOM_IN -> canvas.zoomBy(1.25f)
+            ToolsPanel.Action.WORKSPACE_ZOOM_OUT -> canvas.zoomBy(0.8f)
+            ToolsPanel.Action.WORKSPACE_ONION -> canvas.toggleOnionSkin()
+            ToolsPanel.Action.WORKSPACE_GUIDES -> toggleGuides()
             ToolsPanel.Action.CAMERA_TRACK -> selectTool(CanvasView.Tool.CAMERA_TRACK)
             ToolsPanel.Action.CAMERA_ZOOM -> selectTool(CanvasView.Tool.CAMERA_ZOOM)
             ToolsPanel.Action.CAMERA_ROTATE -> selectTool(CanvasView.Tool.CAMERA_ROTATE)

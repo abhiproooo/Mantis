@@ -3964,6 +3964,16 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetStyle(
     for (Anchor& a : p.anchors) a.width = width;
 }
 
+JNIEXPORT jfloat JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_vectorPointWidth(
+        JNIEnv*, jclass, jint pathId, jint anchorId) {
+    Frame& f = currentFrame();
+    if (pathId < 0 || pathId >= static_cast<int>(f.paths.size())) return 0.0f;
+    Path& p = f.paths[pathId];
+    if (anchorId < 0 || anchorId >= static_cast<int>(p.anchors.size())) return 0.0f;
+    return p.anchors[anchorId].width;
+}
+
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_vectorSetPointWidth(
         JNIEnv*, jclass, jint pathId, jint anchorId, jfloat width) {
