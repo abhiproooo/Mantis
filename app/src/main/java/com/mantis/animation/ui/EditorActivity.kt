@@ -739,11 +739,11 @@ class EditorActivity : Activity() {
                 }
             }
             CanvasView.Tool.STROKE_EXPOSURE -> {
-                chip("Edit start", canvas.exposureEditStart) {
+                // This is the Options dialog, not the chip row.
+                add("Edit ${if (canvas.exposureEditStart) "start" else "end"}") {
                     canvas.exposureEditStart = !canvas.exposureEditStart
-                    refresh()
                 }
-                chip("Reset exposure") {
+                add("Reset exposure") {
                     val path = NativeEngine.vectorSelectedPath()
                     if (path < 0) toast("Select a curve first")
                     else {
