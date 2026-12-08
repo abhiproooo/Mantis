@@ -57,6 +57,13 @@ object NativeEngine {
     external fun deleteAction(index: Int)
     external fun clear()
     external fun setRuler(enabled: Boolean)
+
+    // Soundtrack reference: file name in the projects folder, duration and a
+    // coarse 0-9 amplitude envelope for the timeline (the audio stays on disk).
+    external fun setAudio(name: String, durationMs: Int, envelope: String)
+    external fun audioName(): String
+    external fun audioDurationMs(): Int
+    external fun audioEnvelope(): String
     /** Editor aid: ghost the previous (red) and next (green) frames. */
     external fun setOnionSkin(enabled: Boolean)
 

@@ -222,6 +222,12 @@ struct Project {
     int selectedBone = -1;
     std::vector<Action> actions;
     Camera camera;
+    // Imported soundtrack: file name in the project folder, its duration and
+    // a coarse 0-9 amplitude envelope for the timeline. The audio itself is
+    // never loaded into the engine.
+    std::string audioName;
+    int audioDurationMs = 0;
+    std::string audioEnvelope;
     bool onionSkin = false; // editor aid only; never exported
 };
 
@@ -2120,6 +2126,9 @@ std::string serialize() {
         for (const Key& k : g.camera.keys[ch])
             o << "Q" << ch << "," << k.frame << "," << k.value << "," << k.interp << ";";
     }
+    if (!g.audioName.empty())
+        o << "X" << sanitize(g.audioName) << "|" << g.audioDurationMs
+          << "|" << g.audioEnvelope << ";";
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -2387,6 +2396,13 @@ void load(const std::string& data) {
             std::sort(next.camera.keys[ch].begin(), next.camera.keys[ch].end(),
                 [](const Key& a, const Key& b) { return a.frame < b.frame; });
         }
+    }
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'X') {
+        std::vector<std::string> xp = split(t[index].substr(1), '|');
+        if (xp.size() > 0) next.audioName = xp[0];
+        if (xp.size() > 1) next.audioDurationMs = std::atoi(xp[1].c_str());
+        if (xp.size() > 2) next.audioEnvelope = xp[2];
+        ++index;
     }
     for (int fi = 0; fi < frameCount && index < t.size(); ++fi) {
         Frame f;
@@ -2968,6 +2984,35 @@ Java_com_mantis_animation_nativebridge_NativeEngine_deleteAction(JNIEnv*, jclass
 JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_clear(JNIEnv*, jclass) {
     currentFrame().shapes.clear();
+}
+
+// Audio is stored as a reference plus a small envelope; the file stays in
+// app storage and is played by Android, not by the engine.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setAudio(
+        JNIEnv* env, jclass, jstring name, jint durationMs, jstring envelope) {
+    const char* n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    const char* e = envelope ? env->GetStringUTFChars(envelope, nullptr) : nullptr;
+    g.audioName = n ? n : "";
+    g.audioDurationMs = std::max(0, static_cast<int>(durationMs));
+    g.audioEnvelope = e ? e : "";
+    if (n) env->ReleaseStringUTFChars(name, n);
+    if (e) env->ReleaseStringUTFChars(envelope, e);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_audioName(JNIEnv* env, jclass) {
+    return env->NewStringUTF(g.audioName.c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_audioDurationMs(JNIEnv*, jclass) {
+    return g.audioDurationMs;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_audioEnvelope(JNIEnv* env, jclass) {
+    return env->NewStringUTF(g.audioEnvelope.c_str());
 }
 
 JNIEXPORT void JNICALL

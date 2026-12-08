@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -35,6 +36,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.mantis.animation.Paths
+import com.mantis.animation.audio.AudioEnvelope
 import com.mantis.animation.character.CharacterLibrary
 import com.mantis.animation.VideoExporter
 import com.mantis.animation.nativebridge.NativeEngine
@@ -48,6 +50,7 @@ class EditorActivity : Activity() {
 
     private companion object {
         const val REQ_CHARACTER = 41
+        const val REQ_AUDIO = 42
     }
 
     private lateinit var canvas: CanvasView
@@ -58,6 +61,8 @@ class EditorActivity : Activity() {
     private var name: String = "Untitled"
     private var fps: Int = 12
     private var playing = false
+    private var audioPlayer: MediaPlayer? = null
+    private var audioFile: File? = null
     private val handler = Handler(Looper.getMainLooper())
     private val toolButtons = mutableMapOf<CanvasView.Tool, IconButton>()
     private val shapeButtons = mutableMapOf<CanvasView.Tool, IconButton>()
@@ -229,6 +234,7 @@ class EditorActivity : Activity() {
         setContentView(root)
         selectTool(CanvasView.Tool.SELECT_POINT)
         renderTimeline(); renderTracks(); updateTime()
+        prepareAudio()
         handleDeepLink()
     }
 
@@ -695,7 +701,13 @@ class EditorActivity : Activity() {
         playing = !playing
         playIcon.icon = if (playing) IconButton.Icon.PAUSE else IconButton.Icon.PLAY
         playIcon.invalidate()
-        if (playing) handler.post(tick) else handler.removeCallbacks(tick)
+        if (playing) {
+            handler.post(tick)
+            startAudio()
+        } else {
+            handler.removeCallbacks(tick)
+            pauseAudio()
+        }
     }
 
     private fun pickBrush() {
@@ -1348,10 +1360,12 @@ class EditorActivity : Activity() {
     }
 
     private fun showMoreMenu() {
+        val items = arrayListOf("Save project", "Addons & agents", "Export", "Style…",
+            "Fit view", "Duplicate frame", "Delete frame", "Project settings",
+            "Import character…", "Actions…", "Repair project…", "Import audio…")
+        if (NativeEngine.audioName().isNotBlank()) items.add("Remove audio")
         AlertDialog.Builder(this).setTitle("Studio")
-            .setItems(arrayOf("Save project", "Addons & agents", "Export", "Style…",
-                "Fit view", "Duplicate frame", "Delete frame", "Project settings",
-                "Import character…", "Actions…", "Repair project…")) { _, which ->
+            .setItems(items.toTypedArray()) { _, which ->
                 when (which) {
                     0 -> toast("Saved ${saveProject().name}")
                     1 -> { saveProject(); startActivity(Intent(this, AddonsActivity::class.java)) }
@@ -1364,6 +1378,8 @@ class EditorActivity : Activity() {
                     8 -> pickCharacterFolder()
                     9 -> showActionsDialog()
                     10 -> repairProject()
+                    11 -> pickAudio()
+                    12 -> removeAudio()
                 }
             }.show()
     }
@@ -1449,6 +1465,10 @@ class EditorActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == RESULT_OK && requestCode == REQ_AUDIO) {
+            data?.data?.let { importAudio(it) }
+            return
+        }
         if (requestCode != REQ_CHARACTER || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         try {
@@ -1505,6 +1525,7 @@ class EditorActivity : Activity() {
         canvas.frameIndex = (canvas.frameIndex + delta + count) % count
         NativeEngine.selectFrame(canvas.frameIndex)
         canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+        seekAudio()
     }
 
     private fun addFrame() {
@@ -1632,6 +1653,51 @@ class EditorActivity : Activity() {
                 })
             }
         })
+        // Soundtrack row: the stored amplitude envelope drawn across the
+        // timeline, one bar per frame. Long-press removes the audio.
+        val audioName = NativeEngine.audioName()
+        if (audioName.isNotBlank()) {
+            val envelope = NativeEngine.audioEnvelope()
+            val audioDuration = NativeEngine.audioDurationMs()
+            val bars = charArrayOf('\u2581', '\u2582', '\u2583', '\u2584',
+                '\u2585', '\u2586', '\u2587', '\u2588')
+            frameRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@EditorActivity).apply {
+                    text = "\u266A audio"
+                    textSize = 9f
+                    maxLines = 1
+                    setTextColor(Color.parseColor("#FF81C784"))
+                    layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 18))
+                })
+                for (fi in 0 until count) {
+                    val level = if (envelope.isEmpty()) 0 else {
+                        val timeMs = fi * 1000L / fps.coerceAtLeast(1)
+                        val idx = if (audioDuration > 0)
+                            (timeMs * envelope.length / audioDuration).toInt()
+                                .coerceIn(0, envelope.length - 1)
+                        else (fi * envelope.length / count).coerceIn(0, envelope.length - 1)
+                        envelope[idx].digitToIntOrNull() ?: 0
+                    }
+                    addView(TextView(this@EditorActivity).apply {
+                        text = if (envelope.isEmpty()) ""
+                        else bars[(level * (bars.size - 1) / 9)
+                            .coerceIn(0, bars.size - 1)].toString()
+                        textSize = 8f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.parseColor("#FF81C784"))
+                        setBackgroundColor(if (fi == canvas.frameIndex)
+                            Color.parseColor("#33FF6D00") else Color.TRANSPARENT)
+                        layoutParams = LinearLayout.LayoutParams(
+                            cell, Ui.dp(this@EditorActivity, 18))
+                        playheadCells.add(Triple(fi, this, false))
+                        setOnClickListener { goToFrame(fi) }
+                        setOnLongClickListener { removeAudio(); true }
+                    })
+                }
+            })
+        }
         val activeLayer = NativeEngine.activeLayer()
         for (li in 0 until NativeEngine.layerCount()) {
             // frame -> channel bitmask and strongest easing, parsed once.
@@ -2376,6 +2442,7 @@ class EditorActivity : Activity() {
         canvas.frameIndex = index
         NativeEngine.selectFrame(index)
         canvas.invalidate(); updatePlayhead(); updateTime()
+        seekAudio()
     }
 
     /** Moves just the playhead highlight; used by playback and scrubbing. */
@@ -2690,6 +2757,102 @@ class EditorActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+
+    // --- Soundtrack -------------------------------------------------------
+
+    /** Resolves the project's audio file and drops any stale player. */
+    private fun prepareAudio() {
+        releaseAudio()
+        val name = NativeEngine.audioName()
+        audioFile = if (name.isBlank()) null else File(Paths.projects(this), name)
+    }
+
+    private fun releaseAudio() {
+        runCatching { audioPlayer?.release() }
+        audioPlayer = null
+    }
+
+    private fun ensureAudioPlayer(): MediaPlayer? {
+        audioPlayer?.let { return it }
+        val file = audioFile ?: return null
+        if (!file.exists()) return null
+        return try {
+            MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepare()
+            }.also { audioPlayer = it }
+        } catch (t: Throwable) {
+            releaseAudio()
+            null
+        }
+    }
+
+    private fun audioTimeMs(): Int = canvas.frameIndex * 1000 / fps.coerceAtLeast(1)
+
+    private fun startAudio() {
+        val player = ensureAudioPlayer() ?: return
+        runCatching {
+            player.seekTo(audioTimeMs())
+            player.start()
+        }
+    }
+
+    private fun pauseAudio() {
+        runCatching { audioPlayer?.let { if (it.isPlaying) it.pause() } }
+    }
+
+    /** Keeps the soundtrack on the playhead while scrubbing or playing. */
+    private fun seekAudio() {
+        val player = audioPlayer ?: return
+        runCatching { if (player.isPlaying) player.seekTo(audioTimeMs()) }
+    }
+
+    private fun pickAudio() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        startActivityForResult(intent, REQ_AUDIO)
+    }
+
+    /**
+     * Copies the picked audio next to the projects and decodes its envelope once
+     * on a worker thread; playback later reads the file with MediaPlayer.
+     */
+    private fun importAudio(uri: Uri) {
+        Thread {
+            try {
+                val display = queryDisplayName(uri) ?: "audio"
+                val ext = display.substringAfterLast('.', "dat").take(6)
+                val dest = File(Paths.projects(this), "audio_${System.currentTimeMillis()}.$ext")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("cannot read the audio file")
+                val envelope = AudioEnvelope.decode(dest)
+                runOnUiThread {
+                    NativeEngine.pushUndo()
+                    NativeEngine.setAudio(dest.name, envelope.durationMs, envelope.envelope)
+                    prepareAudio()
+                    renderTimeline()
+                    toast("Imported $display")
+                }
+            } catch (t: Throwable) {
+                runOnUiThread { toast("Audio import failed: ${t.message}") }
+            }
+        }.start()
+    }
+
+    private fun removeAudio() {
+        NativeEngine.pushUndo()
+        NativeEngine.setAudio("", 0, "")
+        prepareAudio()
+        renderTimeline()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? =
+        contentResolver.query(uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
 
     /**
      * Puts the camera back to its default framing without destroying a camera
@@ -3523,6 +3686,12 @@ class EditorActivity : Activity() {
         while (NativeEngine.frameCount() < target) NativeEngine.addFrame()
         renderTimeline(); renderTracks()
         startActivity(Intent(this, AddonsActivity::class.java).putExtra("prompt", prompt))
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+        releaseAudio()
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
