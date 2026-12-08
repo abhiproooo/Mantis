@@ -321,6 +321,10 @@ object NativeEngine {
     external fun solveIK(id: Int, bone: Int, chainLength: Int, frame: Int): Int
     /** Bakes a damped spring over the bone angle; returns the baked frame count. */
     external fun bakeBoneDynamics(id: Int, bone: Int, stiffness: Float, dampingPercent: Int): Int
+    /** Same, for one channel: 0 angle, 1 x, 2 y, 3 scale. */
+    external fun bakeBoneDynamicsChannel(
+        id: Int, bone: Int, channel: Int, stiffness: Float, dampingPercent: Int
+    ): Int
     /** Drives an action from this bone's angle (smart bone); -1 turns it off. */
     external fun setBoneSmartAction(id: Int, bone: Int, action: Int)
     /** The bone's angle keys inside an action; 0 means it cannot drive it. */

@@ -5417,27 +5417,18 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneTarget(
     g.layers[id].bones[bone].targetBone = target;
 }
 
-// Inverse kinematics: CCD over a chain of bones ending at [endBone], pulling
-// its tip towards the target bone's head, then baking the solved angles as keys
-// at [frame]. Baking keeps playback free of solver state.
-// Bone dynamics: runs a damped spring over the angle track and bakes the
+// Bone dynamics: runs a damped spring over one channel's track and bakes the
 // result as one key per frame. Baking means playback is plain keyframe
 // interpolation: no simulation state, no per-frame solver and no background
-// loop. Only the angle is simulated for now (the Moho dialog also has
-// position and scale).
-JNIEXPORT jint JNICALL
-Java_com_mantis_animation_nativebridge_NativeEngine_bakeBoneDynamics(
-        JNIEnv*, jclass, jint id, jint bone, jfloat stiffness, jint dampingPercent) {
-    ensureLayers();
-    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
-    std::vector<Bone>& bones = g.layers[id].bones;
-    if (bone < 0 || bone >= static_cast<int>(bones.size())) return 0;
+// loop. Moho offers angle, position and scale dynamics; each channel is
+// simulated on its own so a dangling ear can swing while its length stays put.
+static int bakeBoneSpring(Bone& b, int channel, float stiffness, int dampingPercent) {
+    if (channel < 0 || channel >= 4) return 0;
     int frames = static_cast<int>(g.frames.size());
     if (frames < 2) return 0;
-    Bone& b = bones[bone];
 
     std::vector<float> input(static_cast<size_t>(frames));
-    for (int f = 0; f < frames; ++f) input[f] = boneValue(b, 0, f);
+    for (int f = 0; f < frames; ++f) input[f] = boneValue(b, channel, f);
 
     float k = std::max(0.01f, std::min(1.0f, stiffness));
     float c = std::max(0.02f, std::min(2.0f,
@@ -5456,17 +5447,42 @@ Java_com_mantis_animation_nativebridge_NativeEngine_bakeBoneDynamics(
         out[f] = value;
     }
 
-    b.keys[0].clear();
+    b.keys[channel].clear();
     for (int f = 0; f < frames; ++f) {
         Key key;
         key.frame = f;
         key.value = out[f];
         key.interp = INTERP_LINEAR;
-        b.keys[0].push_back(key);
+        b.keys[channel].push_back(key);
     }
     return frames;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_bakeBoneDynamics(
+        JNIEnv*, jclass, jint id, jint bone, jfloat stiffness, jint dampingPercent) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
+    std::vector<Bone>& bones = g.layers[id].bones;
+    if (bone < 0 || bone >= static_cast<int>(bones.size())) return 0;
+    return bakeBoneSpring(bones[bone], 0, stiffness, dampingPercent);
+}
+
+// Channel 0 angle, 1 x, 2 y, 3 scale.
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_bakeBoneDynamicsChannel(
+        JNIEnv*, jclass, jint id, jint bone, jint channel,
+        jfloat stiffness, jint dampingPercent) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
+    std::vector<Bone>& bones = g.layers[id].bones;
+    if (bone < 0 || bone >= static_cast<int>(bones.size())) return 0;
+    return bakeBoneSpring(bones[bone], static_cast<int>(channel), stiffness, dampingPercent);
+}
+
+// Inverse kinematics: CCD over a chain of bones ending at [endBone], pulling
+// its tip towards the target bone's head, then baking the solved angles as keys
+// at [frame]. Baking keeps playback free of solver state.
 JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
         JNIEnv*, jclass, jint id, jint endBone, jint chainLength, jint frame) {

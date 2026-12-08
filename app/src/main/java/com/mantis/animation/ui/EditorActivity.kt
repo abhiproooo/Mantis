@@ -3503,13 +3503,22 @@ class EditorActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
         }
+        // Moho simulates angle, position and scale separately; each is baked
+        // into its own channel so the others keep their hand-made keys.
+        val channelNames = arrayOf("Angle", "Position X", "Position Y", "Scale")
+        val channelSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, channelNames)
+        }
+        box.addView(channelSpinner)
         box.addView(stiffLabel); box.addView(stiffSeek)
         box.addView(dampLabel); box.addView(dampSeek)
         AlertDialog.Builder(this).setTitle("Bone dynamics")
             .setView(box)
             .setPositiveButton("Bake") { _, _ ->
                 NativeEngine.pushUndo()
-                val count = NativeEngine.bakeBoneDynamics(layer, bone,
+                val count = NativeEngine.bakeBoneDynamicsChannel(layer, bone,
+                    channelSpinner.selectedItemPosition,
                     stiffSeek.progress / 100f * 0.5f, dampSeek.progress)
                 canvas.invalidate(); renderTimeline()
                 toast("Baked $count frames")

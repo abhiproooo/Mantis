@@ -541,10 +541,12 @@ class MantisTools(private val context: Context) {
                     .put("frame", frame).put("keyed", keyed)
             }
         },
-        Tool("bone.dynamics", "Bake spring dynamics into a bone's angle keys.",
+        Tool("bone.dynamics", "Bake spring dynamics into a bone channel.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),
                 "bone" to prop("integer", "Bone index"),
+                "channel" to prop("integer",
+                    "0 angle (default), 1 position x, 2 position y, 3 scale"),
                 "stiffness" to prop("number", "0..1 spring stiffness, default 0.15"),
                 "damping" to prop("integer", "0..100 damping, default 30")
             ), listOf("layer", "bone"))) { args ->
@@ -552,11 +554,13 @@ class MantisTools(private val context: Context) {
                 val id = requireLayer(args)
                 val bone = args.getInt("bone")
                 require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
+                val channel = args.optInt("channel", 0).coerceIn(0, 3)
                 NativeEngine.pushUndo()
-                val frames = NativeEngine.bakeBoneDynamics(id, bone,
+                val frames = NativeEngine.bakeBoneDynamicsChannel(id, bone, channel,
                     args.optDouble("stiffness", 0.15).toFloat(),
                     args.optInt("damping", 30))
-                JSONObject().put("layer", id).put("bone", bone).put("frames", frames)
+                JSONObject().put("layer", id).put("bone", bone)
+                    .put("channel", channel).put("frames", frames)
             }
         },
         Tool("bone.delete", "Delete a bone; its children inherit its parent.",
