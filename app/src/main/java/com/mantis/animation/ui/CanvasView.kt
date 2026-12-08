@@ -1827,12 +1827,6 @@ class CanvasView @JvmOverloads constructor(
         invalidate(); onCommit?.invoke()
     }
 
-    /** Workspace zoom for the Workspace page. */
-    fun zoomBy(factor: Float) {
-        viewScale = (viewScale * factor).coerceIn(0.0001f, 10000f)
-        invalidate()
-    }
-
     /** Weld selected points, or the ends of the selected open path. */
     fun weldSelected(): Int {
         val n = NativeEngine.vectorWeldSelected()
