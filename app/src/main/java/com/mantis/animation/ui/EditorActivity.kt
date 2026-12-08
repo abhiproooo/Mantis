@@ -1545,6 +1545,22 @@ class EditorActivity : Activity() {
         return ProjectStore.save(this, data, name)
     }
 
+    /** Exact frame jump, for long timelines where tapping cells is slow. */
+    private fun seekFrameDialog() {
+        val input = EditText(this).apply {
+            setText("${canvas.frameIndex}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this).setTitle("Go to frame").setView(input)
+            .setPositiveButton("Go") { _, _ ->
+                val frame = input.text.toString().toIntOrNull() ?: return@setPositiveButton
+                goToFrame(frame.coerceIn(0, 2000))
+                renderTimeline()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun step(delta: Int) {
         val count = NativeEngine.frameCount()
         if (count <= 0) return
@@ -2115,7 +2131,7 @@ class EditorActivity : Activity() {
                         Color.parseColor("#FFFFB74D") else Color.parseColor("#FFBDBDBD"))
                     layoutParams = LinearLayout.LayoutParams(nameW, Ui.dp(this@EditorActivity, 16))
                 })
-                for (fi in 0 until displayCount) {
+                for (fi in 0 until count) {
                     val inside = hasKeys && fi in first..last
                     addView(TextView(this@EditorActivity).apply {
                         text = if (inside) "\u2588" else ""
