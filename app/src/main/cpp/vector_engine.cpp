@@ -228,6 +228,8 @@ struct Project {
     std::string audioName;
     int audioDurationMs = 0;
     std::string audioEnvelope;
+    // Background picture file name, drawn behind every layer.
+    std::string bgImage;
     bool onionSkin = false; // editor aid only; never exported
 };
 
@@ -1896,6 +1898,18 @@ void drawFrameLayered(uint32_t* px, int w, int h, const Frame& frame,
                       const ViewMap& m, int frameIndex,
                       uint32_t tint = 0, float tintAlpha = 1.0f) {
     ensureLayers();
+    // Background picture first, mapped through the same view as the art.
+    if (tint == 0 && !g.bgImage.empty() && g_images.count(g.bgImage)) {
+        Shape bg;
+        bg.type = 6;
+        bg.text = g.bgImage;
+        auto mapPt = [&](float x, float y) {
+            return Pt{(m.a * x + m.c * y + m.e) / static_cast<float>(m.bw),
+                      (m.b * x + m.d * y + m.f) / static_cast<float>(m.bh)};
+        };
+        bg.pts = {mapPt(0, 0), mapPt(1, 0), mapPt(1, 1), mapPt(0, 1)};
+        drawImage(px, w, h, bg);
+    }
     std::map<int, std::vector<uint8_t>> masks;
     std::vector<uint32_t> layerBuf;
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
@@ -2203,6 +2217,7 @@ std::string serialize() {
     if (!g.audioName.empty())
         o << "X" << sanitize(g.audioName) << "|" << g.audioDurationMs
           << "|" << g.audioEnvelope << ";";
+    if (!g.bgImage.empty()) o << "I" << sanitize(g.bgImage) << ";";
     for (const Frame& f : g.frames) {
         o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
         for (const Shape& s : f.shapes) {
@@ -2470,6 +2485,10 @@ void load(const std::string& data) {
             std::sort(next.camera.keys[ch].begin(), next.camera.keys[ch].end(),
                 [](const Key& a, const Key& b) { return a.frame < b.frame; });
         }
+    }
+    if (index < t.size() && !t[index].empty() && t[index][0] == 'I') {
+        next.bgImage = t[index].substr(1);
+        ++index;
     }
     if (index < t.size() && !t[index].empty() && t[index][0] == 'X') {
         std::vector<std::string> xp = split(t[index].substr(1), '|');
@@ -2914,6 +2933,19 @@ Java_com_mantis_animation_nativebridge_NativeEngine_uploadImage(
 }
 
 JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBackgroundImage(
+        JNIEnv* env, jclass, jstring name) {
+    const char* chars = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    g.bgImage = chars ? chars : "";
+    if (chars) env->ReleaseStringUTFChars(name, chars);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_backgroundImage(JNIEnv* env, jclass) {
+    return env->NewStringUTF(g.bgImage.c_str());
+}
+
+JNIEXPORT void JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_clearImages(JNIEnv*, jclass) {
     g_images.clear();
 }
@@ -2938,6 +2970,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addImage(
 JNIEXPORT jstring JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_imageNames(JNIEnv* env, jclass) {
     std::vector<std::string> names;
+    if (!g.bgImage.empty()) names.push_back(g.bgImage);
     for (const Frame& f : g.frames) {
         for (const Shape& s : f.shapes) {
             if (s.type != 6 || s.text.empty()) continue;

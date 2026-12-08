@@ -15,6 +15,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.mantis.animation.image.ImageCache
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
 import java.io.File
@@ -75,8 +76,12 @@ class HomeActivity : Activity() {
             val data = ProjectStore.read(file)
             val meta = ProjectStore.meta(data) ?: return@forEach
             NativeEngine.loadProject(data)
+            // Thumbnails show image layers and the background too; the cache
+            // is dropped right after so a long project list stays light.
+            ImageCache.reload(this)
             val bmp = Bitmap.createBitmap(180, 110, Bitmap.Config.ARGB_8888)
             NativeEngine.render(bmp, 0)
+            ImageCache.clear()
             FrameText.draw(Canvas(bmp), FrameText.parse(NativeEngine.frameTexts(0)), 0,
                 Matrix().apply { setScale(bmp.width.toFloat(), bmp.height.toFloat()) },
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {

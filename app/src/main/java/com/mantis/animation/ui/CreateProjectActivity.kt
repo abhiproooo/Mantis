@@ -13,8 +13,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
+import com.mantis.animation.Paths
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
+import java.io.File
 
 class CreateProjectActivity : Activity() {
 
@@ -145,13 +147,21 @@ class CreateProjectActivity : Activity() {
         val s = sizes[sizeIndex]
         val name = nameEdit.text.toString().trim().ifEmpty { "Untitled" }
         NativeEngine.createProject(name, s.w, s.h, fps)
-        // The chosen background is part of the project. A gallery image is not
-        // supported by the vector engine yet, so the preset colour is used and
-        // the user is told rather than silently losing the picture.
+        // The chosen background is part of the project: a solid colour, or the
+        // picked picture copied next to the project and referenced by name.
         NativeEngine.setBackground(presets[presetIndex])
-        if (backgroundUri != null) {
-            Toast.makeText(this, "Image backgrounds aren't supported yet - using the preset colour",
-                Toast.LENGTH_LONG).show()
+        val picked = backgroundUri
+        if (picked != null) {
+            try {
+                val dest = File(Paths.projects(this), "bg_${System.currentTimeMillis()}.img")
+                contentResolver.openInputStream(picked)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+                NativeEngine.setBackgroundImage(dest.name)
+            } catch (t: Throwable) {
+                Toast.makeText(this, "Could not read the background image",
+                    Toast.LENGTH_LONG).show()
+            }
         }
         val file = ProjectStore.save(this, NativeEngine.serializeProject(), name)
         startActivity(Intent(this, EditorActivity::class.java)

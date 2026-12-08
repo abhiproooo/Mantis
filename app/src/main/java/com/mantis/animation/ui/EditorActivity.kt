@@ -38,6 +38,7 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.mantis.animation.Paths
 import com.mantis.animation.audio.AudioEnvelope
+import com.mantis.animation.image.ImageCache
 import com.mantis.animation.character.CharacterLibrary
 import com.mantis.animation.VideoExporter
 import com.mantis.animation.nativebridge.NativeEngine
@@ -53,6 +54,7 @@ class EditorActivity : Activity() {
         const val REQ_CHARACTER = 41
         const val REQ_AUDIO = 42
         const val REQ_IMAGE = 43
+        const val REQ_BG_IMAGE = 44
     }
 
     private lateinit var canvas: CanvasView
@@ -1380,7 +1382,9 @@ class EditorActivity : Activity() {
         val items = arrayListOf("Save project", "Addons & agents", "Export", "Style…",
             "Fit view", "Duplicate frame", "Delete frame", "Project settings",
             "Import character…", "Actions…", "Repair project…", "Import audio…",
-            "Import image…", if (previewMode) "Exit preview" else "Preview")
+            "Import image…", if (previewMode) "Exit preview" else "Preview",
+            "Set background image…")
+        if (NativeEngine.backgroundImage().isNotBlank()) items.add("Remove background image")
         if (NativeEngine.audioName().isNotBlank()) items.add("Remove audio")
         AlertDialog.Builder(this).setTitle("Studio")
             .setItems(items.toTypedArray()) { _, which ->
@@ -1401,6 +1405,8 @@ class EditorActivity : Activity() {
                     "Repair project…" -> repairProject()
                     "Import audio…" -> pickAudio()
                     "Import image…" -> pickImage()
+                    "Set background image…" -> pickBackgroundImage()
+                    "Remove background image" -> removeBackgroundImage()
                     "Preview", "Exit preview" -> togglePreview()
                     "Remove audio" -> removeAudio()
                 }
@@ -1494,6 +1500,10 @@ class EditorActivity : Activity() {
         }
         if (resultCode == RESULT_OK && requestCode == REQ_IMAGE) {
             data?.data?.let { importImage(it) }
+            return
+        }
+        if (resultCode == RESULT_OK && requestCode == REQ_BG_IMAGE) {
+            data?.data?.let { importBackgroundImage(it) }
             return
         }
         if (requestCode != REQ_CHARACTER || resultCode != RESULT_OK) return
@@ -2904,19 +2914,50 @@ class EditorActivity : Activity() {
      * The pixel cache is runtime-only, so this runs once per project open;
      * undo snapshots only carry the names.
      */
-    private fun reloadImages() {
-        NativeEngine.clearImages()
-        for (name in NativeEngine.imageNames().split(";")) {
-            if (name.isBlank()) continue
-            val file = File(Paths.projects(this), name)
-            if (!file.exists()) continue
-            val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: continue
-            val argb = if (bmp.config == Bitmap.Config.ARGB_8888) bmp
-            else bmp.copy(Bitmap.Config.ARGB_8888, false)
-            if (argb != null) NativeEngine.uploadImage(name, argb)
-            if (argb !== bmp) argb?.recycle()
-            bmp.recycle()
+    private fun reloadImages() = ImageCache.reload(this)
+
+    private fun pickBackgroundImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
         }
+        startActivityForResult(intent, REQ_BG_IMAGE)
+    }
+
+    /** Same storage and cache path as image layers, but project-wide. */
+    private fun importBackgroundImage(uri: Uri) {
+        Thread {
+            try {
+                val display = queryDisplayName(uri) ?: "background.png"
+                val ext = display.substringAfterLast('.', "png").take(6)
+                val dest = File(Paths.projects(this), "bg_${System.currentTimeMillis()}.$ext")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("cannot read the image")
+                val bmp = android.graphics.BitmapFactory.decodeFile(dest.absolutePath)
+                    ?: throw IllegalStateException("cannot decode the image")
+                val argb = if (bmp.config == Bitmap.Config.ARGB_8888) bmp
+                else bmp.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: throw IllegalStateException("cannot convert the image")
+                runOnUiThread {
+                    NativeEngine.pushUndo()
+                    NativeEngine.uploadImage(dest.name, argb)
+                    NativeEngine.setBackgroundImage(dest.name)
+                    if (argb !== bmp) argb.recycle()
+                    bmp.recycle()
+                    canvas.invalidate()
+                    toast("Background set")
+                }
+            } catch (t: Throwable) {
+                runOnUiThread { toast("Background import failed: ${t.message}") }
+            }
+        }.start()
+    }
+
+    private fun removeBackgroundImage() {
+        NativeEngine.pushUndo()
+        NativeEngine.setBackgroundImage("")
+        canvas.invalidate()
     }
 
     private fun pickImage() {

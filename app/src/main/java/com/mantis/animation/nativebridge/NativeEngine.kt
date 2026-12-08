@@ -72,6 +72,9 @@ object NativeEngine {
     external fun addImage(name: String, x: Float, y: Float, w: Float, h: Float): Int
     /** Names referenced by the document, separated by ';'. */
     external fun imageNames(): String
+    /** Project background picture (a file name in the projects folder). */
+    external fun setBackgroundImage(name: String)
+    external fun backgroundImage(): String
     /** Editor aid: ghost the previous (red) and next (green) frames. */
     external fun setOnionSkin(enabled: Boolean)
 
