@@ -101,12 +101,12 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ToolItem(CanvasView.Tool.LASSO, IconButton.Icon.LASSO),
         Item.ActionItem(Action.CREATE_SHAPE, IconButton.Icon.SHAPE_ADD),
         Item.ToolItem(CanvasView.Tool.PAINT_BUCKET, IconButton.Icon.PAINT_BUCKET),
-        Item.ActionItem(Action.DELETE_SHAPE, IconButton.Icon.DELETE),
-        Item.ToolItem(CanvasView.Tool.LINE_WIDTH, IconButton.Icon.SIZE),
+        Item.ActionItem(Action.DELETE_SHAPE, IconButton.Icon.X_DELETE),
+        Item.ToolItem(CanvasView.Tool.LINE_WIDTH, IconButton.Icon.LINE_W),
         Item.ToolItem(CanvasView.Tool.ERASE_EDGE, IconButton.Icon.ERASE_EDGE),
-        Item.ToolItem(CanvasView.Tool.STROKE_EXPOSURE, IconButton.Icon.CURVE),
-        Item.ActionItem(Action.COLOR_POINTS, IconButton.Icon.COLOR),
-        Item.ActionItem(Action.STYLES, IconButton.Icon.OPTIONS)
+        Item.ToolItem(CanvasView.Tool.STROKE_EXPOSURE, IconButton.Icon.EXPOSURE),
+        Item.ActionItem(Action.COLOR_POINTS, IconButton.Icon.COLOR_POINTS),
+        Item.ActionItem(Action.STYLES, IconButton.Icon.STYLES)
     )
 
     private val workspaceItems = listOf(
@@ -114,7 +114,7 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.WORKSPACE_RESET, IconButton.Icon.RESET_VIEW),
         Item.ActionItem(Action.WORKSPACE_ZOOM_IN, IconButton.Icon.ZOOM_IN),
         Item.ActionItem(Action.WORKSPACE_ZOOM_OUT, IconButton.Icon.ZOOM_OUT),
-        Item.ActionItem(Action.WORKSPACE_ONION, IconButton.Icon.FADE),
+        Item.ActionItem(Action.WORKSPACE_ONION, IconButton.Icon.ONION),
         Item.ActionItem(Action.WORKSPACE_GUIDES, IconButton.Icon.HANDLE)
     )
 
@@ -137,10 +137,10 @@ class ToolsPanel @JvmOverloads constructor(
     )
 
     private val cameraItems = listOf(
-        Item.ActionItem(Action.CAMERA_TRACK, IconButton.Icon.MOVE),
-        Item.ActionItem(Action.CAMERA_ZOOM, IconButton.Icon.ZOOM_IN),
-        Item.ActionItem(Action.CAMERA_ROTATE, IconButton.Icon.REDO),
-        Item.ActionItem(Action.CAMERA_PAN_TILT, IconButton.Icon.PERSPECTIVE_POINTS),
+        Item.ActionItem(Action.CAMERA_TRACK, IconButton.Icon.CAMERA_TRACK),
+        Item.ActionItem(Action.CAMERA_ZOOM, IconButton.Icon.CAMERA_ZOOM),
+        Item.ActionItem(Action.CAMERA_ROTATE, IconButton.Icon.CAMERA_ROTATE),
+        Item.ActionItem(Action.CAMERA_PAN_TILT, IconButton.Icon.CAMERA_TILT),
         Item.ActionItem(Action.CAMERA_RESET, IconButton.Icon.RESET_VIEW)
     )
 

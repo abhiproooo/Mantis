@@ -26,14 +26,17 @@ class IconButton @JvmOverloads constructor(
         ERASE_EDGE, PAINT_BUCKET, OPTIONS,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE,
-        PENCIL, EYEDROPPER, SHAPES, Z_AXIS, BONE, BONE_ROTATE
+        PENCIL, EYEDROPPER, SHAPES, Z_AXIS, BONE, BONE_ROTATE,
+        X_DELETE, LINE_W, EXPOSURE, COLOR_POINTS, ONION, STYLES,
+        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_TILT
     }
 
     var icon: Icon = Icon.MORE
     var active: Boolean = false
     /** Smaller active halo for the compact floating tools palette. */
     var compact: Boolean = false
-    var tint: Int = Color.WHITE
+    // Pale teal-grey like Moho's toolbar glyphs; active stays white on orange.
+    var tint: Int = Color.parseColor("#FFB5C8C8")
     var onClick: (() -> Unit)? = null
     private var pressed: Boolean = false
 
@@ -60,7 +63,9 @@ class IconButton @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width.toFloat(); val h = height.toFloat()
         val cx = w / 2; val cy = h / 2
-        val s = minOf(w, h) * 0.28f
+        val s = minOf(w, h) * 0.34f
+        // Thin outline strokes that scale with the cell, Moho-toolbar style.
+        paint.strokeWidth = (s * 0.16f).coerceIn(1.2f, 4.5f)
         paint.color = if (active) Color.WHITE else tint
         fillPaint.color = if (active) Color.WHITE else tint
         if (pressed && !active) {
@@ -128,8 +133,29 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawLine(cx - s * 0.35f, cy + s * 0.1f, cx + s * 0.55f, cy - s * 0.45f, paint)
             }
             Icon.LASSO -> {
-                canvas.drawOval(RectF(cx - s * 0.85f, cy - s * 0.6f, cx + s * 0.6f, cy + s * 0.7f), paint)
-                canvas.drawCircle(cx + s * 0.75f, cy + s * 0.85f, s * 0.16f, fillPaint)
+                // Blobby selection with a cursor arrow, as in Moho's Fill row.
+                val blob = Path().apply {
+                    moveTo(cx - s * 0.85f, cy - s * 0.1f)
+                    cubicTo(cx - s * 0.85f, cy - s * 0.85f,
+                        cx - s * 0.1f, cy - s * 0.95f, cx + s * 0.3f, cy - s * 0.55f)
+                    cubicTo(cx + s * 0.65f, cy - s * 0.2f,
+                        cx + s * 0.35f, cy + s * 0.45f, cx - s * 0.15f, cy + s * 0.35f)
+                    cubicTo(cx - s * 0.6f, cy + s * 0.25f,
+                        cx - s * 0.85f, cy + s * 0.35f, cx - s * 0.85f, cy - s * 0.1f)
+                    close()
+                }
+                canvas.drawPath(blob, paint)
+                val cursor = Path().apply {
+                    moveTo(cx + s * 0.1f, cy + s * 0.3f)
+                    lineTo(cx + s * 0.95f, cy + s * 0.62f)
+                    lineTo(cx + s * 0.48f, cy + s * 0.66f)
+                    lineTo(cx + s * 0.62f, cy + s * 1.05f)
+                    lineTo(cx + s * 0.38f, cy + s * 1.12f)
+                    lineTo(cx + s * 0.24f, cy + s * 0.72f)
+                    lineTo(cx + s * 0.1f, cy + s * 0.92f)
+                    close()
+                }
+                canvas.drawPath(cursor, paint)
             }
             Icon.FILL -> {
                 val p = Path().apply {
@@ -143,8 +169,12 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawCircle(cx + s * 0.75f, cy + s * 0.8f, s * 0.18f, fillPaint)
             }
             Icon.TEXT -> {
-                canvas.drawLine(cx - s * 0.8f, cy - s * 0.8f, cx + s * 0.8f, cy - s * 0.8f, paint)
-                canvas.drawLine(cx, cy - s * 0.8f, cx, cy + s * 0.85f, paint)
+                // Serif capital T.
+                canvas.drawLine(cx - s * 0.85f, cy - s * 0.85f, cx + s * 0.85f, cy - s * 0.85f, paint)
+                canvas.drawLine(cx - s * 0.85f, cy - s * 0.85f, cx - s * 0.85f, cy - s * 0.45f, paint)
+                canvas.drawLine(cx + s * 0.85f, cy - s * 0.85f, cx + s * 0.85f, cy - s * 0.45f, paint)
+                canvas.drawLine(cx, cy - s * 0.85f, cx, cy + s * 0.85f, paint)
+                canvas.drawLine(cx - s * 0.35f, cy + s * 0.85f, cx + s * 0.35f, cy + s * 0.85f, paint)
             }
             Icon.PREV -> {
                 val p = Path().apply {
@@ -315,18 +345,16 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawPath(tri, paint)
             }
             Icon.FREEHAND -> {
-                // Fountain-pen nib.
-                val body = Path().apply {
-                    moveTo(cx - s * 0.75f, cy + s * 0.75f)
-                    lineTo(cx - s * 0.35f, cy - s * 0.1f)
-                    lineTo(cx + s * 0.35f, cy - s * 0.8f)
-                    lineTo(cx + s * 0.85f, cy - s * 0.3f)
-                    lineTo(cx + s * 0.15f, cy + s * 0.4f)
-                    close()
+                // Squiggly freehand stroke with a dot at the pen end.
+                val p = Path().apply {
+                    moveTo(cx - s * 0.95f, cy + s * 0.35f)
+                    cubicTo(cx - s * 0.55f, cy - s * 0.75f,
+                        cx - s * 0.15f, cy + s * 0.75f, cx + s * 0.2f, cy - s * 0.1f)
+                    cubicTo(cx + s * 0.45f, cy - s * 0.7f,
+                        cx + s * 0.7f, cy + s * 0.55f, cx + s * 0.95f, cy - s * 0.35f)
                 }
-                canvas.drawPath(body, paint)
-                canvas.drawLine(cx - s * 0.75f, cy + s * 0.75f, cx - s * 0.2f, cy + s * 0.2f, paint)
-                canvas.drawCircle(cx - s * 0.75f, cy + s * 0.75f, s * 0.12f, fillPaint)
+                canvas.drawPath(p, paint)
+                canvas.drawCircle(cx - s * 0.95f, cy + s * 0.35f, s * 0.12f, fillPaint)
             }
             Icon.BLOB -> {
                 val p = Path().apply {
@@ -339,14 +367,16 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawPath(p, fillPaint)
             }
             Icon.POINT_ADD -> {
-                // A bow with a point at its end.
+                // A curve with a plus where the point lands.
                 val p = Path().apply {
                     moveTo(cx - s * 0.9f, cy + s * 0.55f)
                     cubicTo(cx - s * 0.5f, cy - s * 0.95f,
                         cx + s * 0.45f, cy - s * 0.95f, cx + s * 0.85f, cy + s * 0.35f)
                 }
                 canvas.drawPath(p, paint)
-                canvas.drawCircle(cx + s * 0.85f, cy + s * 0.35f, s * 0.18f, fillPaint)
+                val px = cx + s * 0.1f; val py = cy - s * 0.62f; val q = s * 0.22f
+                canvas.drawLine(px - q, py, px + q, py, paint)
+                canvas.drawLine(px, py - q, px, py + q, paint)
             }
             Icon.CURVE -> {
                 canvas.drawCircle(cx - s, cy + s * 0.6f, s * 0.13f, fillPaint)
@@ -418,16 +448,24 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawLine(cx + s * 0.9f, cy - s * 0.35f, cx + s * 0.3f, cy + s * 0.25f, paint)
             }
             Icon.PAINT_BUCKET -> {
+                // Diamond shape with a fill droplet, Moho Fill-row style.
                 val p = Path().apply {
-                    moveTo(cx - s * 0.6f, cy - s * 0.25f)
-                    lineTo(cx + s * 0.1f, cy - s * 0.85f)
-                    lineTo(cx + s * 0.75f, cy - s * 0.2f)
-                    lineTo(cx + s * 0.05f, cy + s * 0.45f)
+                    moveTo(cx - s * 0.15f, cy - s * 0.95f)
+                    lineTo(cx + s * 0.65f, cy - s * 0.35f)
+                    lineTo(cx - s * 0.15f, cy + s * 0.25f)
+                    lineTo(cx - s * 0.95f, cy - s * 0.35f)
                     close()
                 }
                 canvas.drawPath(p, paint)
-                canvas.drawArc(RectF(cx - s * 0.85f, cy - s * 0.75f, cx + s * 0.1f, cy + s * 0.15f), 90f, 120f, false, paint)
-                canvas.drawCircle(cx + s * 0.65f, cy + s * 0.65f, s * 0.16f, fillPaint)
+                val drop = Path().apply {
+                    moveTo(cx + s * 0.55f, cy + s * 0.3f)
+                    cubicTo(cx + s * 0.8f, cy + s * 0.55f,
+                        cx + s * 0.85f, cy + s * 0.85f, cx + s * 0.55f, cy + s * 0.9f)
+                    cubicTo(cx + s * 0.25f, cy + s * 0.85f,
+                        cx + s * 0.3f, cy + s * 0.55f, cx + s * 0.55f, cy + s * 0.3f)
+                    close()
+                }
+                canvas.drawPath(drop, fillPaint)
             }
             Icon.BONE -> {
                 // A bone: shaft with knobs at both ends.
@@ -511,16 +549,24 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawCircle(cx - s * 0.2f, cy - s * 0.3f, s * 0.08f, fillPaint)
             }
             Icon.PERSPECTIVE_POINTS -> {
-                // Perspective plane: trapezoid with a horizon line.
+                // Isometric cube, as in Moho's Draw row.
+                val tx = cx; val ty = cy - s * 0.95f
+                val urx = cx + s * 0.85f; val ury = cy - s * 0.45f
+                val lrx = cx + s * 0.85f; val lry = cy + s * 0.55f
+                val bx = cx; val by = cy + s * 1.0f
+                val llx = cx - s * 0.85f; val lly = cy + s * 0.55f
+                val ulx = cx - s * 0.85f; val uly = cy - s * 0.45f
+                val mx = cx; val my = cy - s * 0.05f
                 val p = Path().apply {
-                    moveTo(cx - s * 0.9f, cy - s * 0.7f)
-                    lineTo(cx + s * 0.9f, cy - s * 0.35f)
-                    lineTo(cx + s * 0.9f, cy + s * 0.35f)
-                    lineTo(cx - s * 0.9f, cy + s * 0.7f)
-                    close()
+                    moveTo(tx, ty); lineTo(urx, ury); lineTo(lrx, lry)
+                    lineTo(bx, by); lineTo(llx, lly); lineTo(ulx, uly); close()
                 }
                 canvas.drawPath(p, paint)
-                canvas.drawLine(cx - s * 0.9f, cy, cx + s * 0.9f, cy, paint)
+                canvas.drawLines(floatArrayOf(
+                    mx, my, tx, ty,
+                    mx, my, llx, lly,
+                    mx, my, lrx, lry
+                ), paint)
             }
             Icon.SHEAR_POINTS -> {
                 canvas.drawRect(RectF(cx - s * 0.7f, cy - s * 0.7f, cx + s * 0.3f, cy + s * 0.3f), paint)
@@ -588,6 +634,108 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawRect(box, paint)
                 canvas.drawRect(RectF(cx - s * 0.45f, cy - s * 0.85f, cx + s * 0.45f, cy - s * 0.25f), paint)
                 canvas.drawRect(RectF(cx - s * 0.55f, cy + s * 0.15f, cx + s * 0.55f, cy + s * 0.85f), paint)
+            }
+            Icon.X_DELETE -> {
+                canvas.drawLine(cx - s * 0.85f, cy - s * 0.85f, cx + s * 0.85f, cy + s * 0.85f, paint)
+                canvas.drawLine(cx + s * 0.85f, cy - s * 0.85f, cx - s * 0.85f, cy + s * 0.85f, paint)
+            }
+            Icon.LINE_W -> {
+                // Arc whose stroke grows left to right: per-point width.
+                val arc = Path().apply {
+                    moveTo(cx - s * 0.9f, cy + s * 0.55f)
+                    cubicTo(cx - s * 0.4f, cy - s * 0.75f,
+                        cx + s * 0.4f, cy - s * 0.75f, cx + s * 0.9f, cy + s * 0.55f)
+                }
+                canvas.drawPath(arc, paint)
+                canvas.drawCircle(cx - s * 0.9f, cy + s * 0.55f, s * 0.08f, fillPaint)
+                canvas.drawCircle(cx, cy - s * 0.42f, s * 0.15f, fillPaint)
+                canvas.drawCircle(cx + s * 0.9f, cy + s * 0.55f, s * 0.24f, fillPaint)
+            }
+            Icon.EXPOSURE -> {
+                // U curve with a gap: only part of the stroke is drawn.
+                val left = Path().apply {
+                    moveTo(cx - s * 0.75f, cy - s * 0.85f)
+                    cubicTo(cx - s * 0.75f, cy + s * 0.45f,
+                        cx - s * 0.35f, cy + s * 0.85f, cx - s * 0.05f, cy + s * 0.85f)
+                }
+                canvas.drawPath(left, paint)
+                val right = Path().apply {
+                    moveTo(cx + s * 0.3f, cy + s * 0.8f)
+                    cubicTo(cx + s * 0.7f, cy + s * 0.75f,
+                        cx + s * 0.75f, cy + s * 0.45f, cx + s * 0.75f, cy - s * 0.85f)
+                }
+                canvas.drawPath(right, paint)
+            }
+            Icon.COLOR_POINTS -> {
+                // Curve with coloured points along it.
+                val arc = Path().apply {
+                    moveTo(cx - s * 0.9f, cy + s * 0.6f)
+                    cubicTo(cx - s * 0.45f, cy - s * 0.8f,
+                        cx + s * 0.45f, cy - s * 0.8f, cx + s * 0.9f, cy + s * 0.6f)
+                }
+                canvas.drawPath(arc, paint)
+                canvas.drawCircle(cx - s * 0.9f, cy + s * 0.6f, s * 0.13f, fillPaint)
+                canvas.drawCircle(cx, cy - s * 0.5f, s * 0.13f, fillPaint)
+                canvas.drawCircle(cx + s * 0.9f, cy + s * 0.6f, s * 0.13f, fillPaint)
+            }
+            Icon.ONION -> {
+                // Two overlapping frames: onion-skin layers.
+                canvas.drawRoundRect(RectF(cx - s * 0.95f, cy - s * 0.95f,
+                    cx + s * 0.35f, cy + s * 0.35f), s * 0.18f, s * 0.18f, paint)
+                canvas.drawRoundRect(RectF(cx - s * 0.35f, cy - s * 0.35f,
+                    cx + s * 0.95f, cy + s * 0.95f), s * 0.18f, s * 0.18f, paint)
+            }
+            Icon.STYLES -> {
+                // Rainbow arc over three colour dots, Moho Fill-row style.
+                val arc = RectF(cx - s * 0.95f, cy - s * 0.7f, cx + s * 0.95f, cy + s * 0.9f)
+                canvas.drawArc(arc, 180f, 180f, false, paint)
+                val cols = intArrayOf(
+                    Color.parseColor("#FFE53935"),
+                    Color.parseColor("#FFFDD835"),
+                    Color.parseColor("#FF1E88E5"))
+                for (i in 0..2) {
+                    val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cols[i] }
+                    canvas.drawCircle(cx + (i - 1) * s * 0.5f, cy + s * 0.55f, s * 0.16f, dot)
+                }
+            }
+            Icon.CAMERA_TRACK, Icon.CAMERA_ZOOM, Icon.CAMERA_ROTATE, Icon.CAMERA_TILT -> {
+                // Camera body with the motion arrow Moho draws beside it.
+                val body = RectF(cx - s * 1.0f, cy - s * 0.5f, cx + s * 0.45f, cy + s * 0.6f)
+                canvas.drawRoundRect(body, s * 0.16f, s * 0.16f, paint)
+                canvas.drawRect(RectF(cx - s * 0.45f, cy - s * 0.75f, cx - s * 0.05f, cy - s * 0.5f), paint)
+                canvas.drawCircle(cx - s * 0.28f, cy + s * 0.05f, s * 0.3f, paint)
+                canvas.drawCircle(cx - s * 0.28f, cy + s * 0.05f, s * 0.13f, fillPaint)
+                when (icon) {
+                    Icon.CAMERA_TRACK -> {
+                        val y = cy - s * 0.15f
+                        canvas.drawLine(cx + s * 0.55f, y, cx + s * 1.05f, y, paint)
+                        canvas.drawLine(cx + s * 1.05f, y, cx + s * 0.8f, y - s * 0.22f, paint)
+                        canvas.drawLine(cx + s * 1.05f, y, cx + s * 0.8f, y + s * 0.22f, paint)
+                    }
+                    Icon.CAMERA_ZOOM -> {
+                        val x = cx + s * 0.75f
+                        canvas.drawLine(x, cy - s * 0.55f, x, cy + s * 0.65f, paint)
+                        canvas.drawLine(x, cy - s * 0.55f, x - s * 0.22f, cy - s * 0.3f, paint)
+                        canvas.drawLine(x, cy - s * 0.55f, x + s * 0.22f, cy - s * 0.3f, paint)
+                        canvas.drawLine(x, cy + s * 0.65f, x - s * 0.22f, cy + s * 0.4f, paint)
+                        canvas.drawLine(x, cy + s * 0.65f, x + s * 0.22f, cy + s * 0.4f, paint)
+                    }
+                    Icon.CAMERA_ROTATE -> {
+                        val arc = RectF(cx + s * 0.35f, cy - s * 0.95f, cx + s * 1.15f, cy - s * 0.15f)
+                        canvas.drawArc(arc, -70f, 230f, false, paint)
+                        canvas.drawLine(cx + s * 1.02f, cy - s * 0.82f, cx + s * 1.18f, cy - s * 0.5f, paint)
+                        canvas.drawLine(cx + s * 1.02f, cy - s * 0.82f, cx + s * 0.72f, cy - s * 0.78f, paint)
+                    }
+                    else -> {
+                        // Tilt: slanted plane with a sideways arrow.
+                        canvas.drawLines(floatArrayOf(
+                            cx + s * 0.55f, cy - s * 0.45f, cx + s * 1.05f, cy - s * 0.75f,
+                            cx + s * 1.05f, cy - s * 0.75f, cx + s * 1.05f, cy + s * 0.15f,
+                            cx + s * 1.05f, cy + s * 0.15f, cx + s * 0.55f, cy + s * 0.45f,
+                            cx + s * 0.55f, cy + s * 0.45f, cx + s * 0.55f, cy - s * 0.45f
+                        ), paint)
+                    }
+                }
             }
         }
     }

@@ -359,10 +359,10 @@ class EditorActivity : Activity() {
         CanvasView.Tool.BONE_MOVE -> IconButton.Icon.MOVE
         CanvasView.Tool.LINE_WIDTH -> IconButton.Icon.SIZE
         CanvasView.Tool.STROKE_EXPOSURE -> IconButton.Icon.CURVE
-        CanvasView.Tool.CAMERA_TRACK -> IconButton.Icon.MOVE
-        CanvasView.Tool.CAMERA_ZOOM -> IconButton.Icon.ZOOM_IN
-        CanvasView.Tool.CAMERA_ROTATE -> IconButton.Icon.REDO
-        CanvasView.Tool.CAMERA_PAN_TILT -> IconButton.Icon.PERSPECTIVE_POINTS
+        CanvasView.Tool.CAMERA_TRACK -> IconButton.Icon.CAMERA_TRACK
+        CanvasView.Tool.CAMERA_ZOOM -> IconButton.Icon.CAMERA_ZOOM
+        CanvasView.Tool.CAMERA_ROTATE -> IconButton.Icon.CAMERA_ROTATE
+        CanvasView.Tool.CAMERA_PAN_TILT -> IconButton.Icon.CAMERA_TILT
         else -> IconButton.Icon.SELECT
     }
 
