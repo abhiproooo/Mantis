@@ -164,6 +164,12 @@ class CanvasView @JvmOverloads constructor(
     private var marqueeAdd = false
     // Direct Bezier-handle drag (0 = in, 1 = out).
     private var handleDragWhich = -1
+    // Transform Points bounding-box modes, like Moho's: 0 translate,
+    // 1 scale (corner handle), 2 rotate (top handle).
+    private var transformMode = 0
+    private var transformCenter = Pt(0f, 0f)
+    private var transformPrevDist = 1f
+    private var transformPrevAngle = 0f
     private var handleDragPath = -1
     private var handleDragAnchor = -1
     private var handleAnchorPos = Pt(0f, 0f)
@@ -543,7 +549,7 @@ class CanvasView @JvmOverloads constructor(
                 i += 8
             }
 
-            if (pathSelected) {
+            if (pathSelected && tool == Tool.TRANSFORM_POINTS) {
                 val b = NativeEngine.vectorPathBounds(pathId)
                 if (b.size == 4) {
                     val c0 = applyMatrix(lm, b[0], b[1])
@@ -561,6 +567,18 @@ class CanvasView @JvmOverloads constructor(
                     box.lineTo(bl.x, bl.y)
                     box.close()
                     canvas.drawPath(box, selectionPaint)
+                    if (tool == Tool.TRANSFORM_POINTS) {
+                        val hs = 4.5f * density
+                        anchorFillPaint.color = Color.WHITE
+                        for (c in listOf(tl, tr, br, bl))
+                            canvas.drawRect(c.x - hs, c.y - hs, c.x + hs, c.y + hs,
+                                anchorFillPaint)
+                        val topMid = Pt((tl.x + tr.x) / 2f, (tl.y + tr.y) / 2f)
+                        val rot = Pt(topMid.x, topMid.y - 22f * density)
+                        canvas.drawLine(topMid.x, topMid.y, rot.x, rot.y, selectionPaint)
+                        canvas.drawCircle(rot.x, rot.y, hs + 1.5f * density,
+                            anchorFillPaint)
+                    }
                 }
             }
             }
@@ -1294,6 +1312,35 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.TRANSFORM_POINTS -> {
                         val selected = NativeEngine.vectorSelectedPath()
+                        transformMode = 0
+                        if (selected >= 0) {
+                            val data = NativeEngine.vectorAnchorData(selected)
+                            var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+                            var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+                            var i = 0
+                            while (i + 1 < data.size) {
+                                minX = minOf(minX, data[i]); maxX = maxOf(maxX, data[i])
+                                minY = minOf(minY, data[i + 1]); maxY = maxOf(maxY, data[i + 1])
+                                i += 8
+                            }
+                            if (minX <= maxX) {
+                                transformCenter = Pt((minX + maxX) / 2f, (minY + maxY) / 2f)
+                                val corners = listOf(
+                                    Pt(minX, minY), Pt(maxX, minY),
+                                    Pt(maxX, maxY), Pt(minX, maxY))
+                                val hit = tolerance() * 1.6f
+                                if (corners.any { hypot(x - it.x, y - it.y) <= hit }) {
+                                    transformMode = 1
+                                    transformPrevDist = hypot(x - transformCenter.x,
+                                        y - transformCenter.y).coerceAtLeast(0.01f)
+                                } else if (hypot(x - transformCenter.x,
+                                        y - (minY - tolerance() * 1.6f)) <= hit) {
+                                    transformMode = 2
+                                    transformPrevAngle = atan2(y - transformCenter.y,
+                                        x - transformCenter.x)
+                                }
+                            }
+                        }
                         when {
                             selected >= 0 && nearAnchor(selected, x, y, tolerance()) ->
                                 NativeEngine.vectorSelectAt(
@@ -1550,17 +1597,43 @@ class CanvasView @JvmOverloads constructor(
                     // move the selected point(s); this is the LK_SelectPoints /
                     // AE_TransformPoints split in the Lua tools.
                     Tool.TRANSFORM_POINTS -> {
-                        var dx = x - last.x
-                        var dy = y - last.y
-                        // Shift constrains the move to one axis, as in the
-                        // reference Translate Points tool.
-                        if (hasMeta(event, KeyEvent.META_SHIFT_ON)) {
-                            if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dy = 0f else dx = 0f
+                        when (transformMode) {
+                            1 -> {
+                                // Corner handle: uniform scale about the centre.
+                                val d = hypot(x - transformCenter.x,
+                                    y - transformCenter.y).coerceAtLeast(0.01f)
+                                NativeEngine.vectorScaleSelected(d / transformPrevDist)
+                                transformPrevDist = d
+                                NativeEngine.recordPointKeys(frameIndex, autoKey)
+                                invalidate()
+                            }
+                            2 -> {
+                                val a = atan2(y - transformCenter.y,
+                                    x - transformCenter.x)
+                                var da = a - transformPrevAngle
+                                val pi = 3.1415927f
+                                if (da > pi) da -= 2f * pi
+                                if (da < -pi) da += 2f * pi
+                                transformPrevAngle = a
+                                NativeEngine.vectorRotateSelected(
+                                    Math.toDegrees(da.toDouble()).toFloat())
+                                NativeEngine.recordPointKeys(frameIndex, autoKey)
+                                invalidate()
+                            }
+                            else -> {
+                                var dx = x - last.x
+                                var dy = y - last.y
+                                // Shift constrains the move to one axis, as in the
+                                // reference Translate Points tool.
+                                if (hasMeta(event, KeyEvent.META_SHIFT_ON)) {
+                                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dy = 0f else dx = 0f
+                                }
+                                NativeEngine.vectorMoveSelected(dx, dy)
+                                // Auto-key (or an existing point track) turns the
+                                // move into keys at this frame.
+                                NativeEngine.recordPointKeys(frameIndex, autoKey)
+                            }
                         }
-                        NativeEngine.vectorMoveSelected(dx, dy)
-                        // Auto-key (or an existing point track) turns the move
-                        // into keys at this frame.
-                        NativeEngine.recordPointKeys(frameIndex, autoKey)
                     }
                     Tool.MAGNET -> {
                         // Moho's magnet brush: nearby points follow the drag
@@ -1610,9 +1683,27 @@ class CanvasView @JvmOverloads constructor(
                 }
                 when (tool) {
                     Tool.BONE_ADD -> {
-                        // A drag makes a bone; a tap drops a pin (zero length).
-                        NativeEngine.addBone(NativeEngine.activeLayer(),
-                            start.x, start.y, x, y, NativeEngine.selectedBone())
+                        if (hasMeta(event, KeyEvent.META_ALT_ON)) {
+                            // SS_LM_AddBone: Alt taps select a bone instead of
+                            // adding one.
+                            val layer = NativeEngine.activeLayer()
+                            val picked = nearestBone(x, y)
+                            if (picked >= 0) NativeEngine.selectBone(layer, picked)
+                        } else {
+                            // A drag makes a bone; a tap drops a pin (zero
+                            // length). Shift constrains to 45-degree steps.
+                            var ex = x; var ey = y
+                            if (hasMeta(event, KeyEvent.META_SHIFT_ON)) {
+                                val len = hypot(x - start.x, y - start.y)
+                                val step = Math.PI / 4.0
+                                val ang = kotlin.math.round(
+                                    atan2(y - start.y, x - start.x) / step) * step
+                                ex = start.x + (kotlin.math.cos(ang) * len).toFloat()
+                                ey = start.y + (kotlin.math.sin(ang) * len).toFloat()
+                            }
+                            NativeEngine.addBone(NativeEngine.activeLayer(),
+                                start.x, start.y, ex, ey, NativeEngine.selectedBone())
+                        }
                         invalidate()
                     }
                     Tool.BONE_ROTATE -> if (boneDragIndex >= 0) onCommit?.invoke()
@@ -1692,8 +1783,10 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.TRANSFORM_POINTS, Tool.MAGNET, Tool.SHEAR_POINTS,
                     Tool.PERSPECTIVE_POINTS, Tool.BEND_POINTS, Tool.CURVATURE,
-                    Tool.ERASE_EDGE, Tool.ERASER, Tool.LASSO ->
+                    Tool.ERASE_EDGE, Tool.ERASER, Tool.LASSO -> {
+                        transformMode = 0
                         onCommit?.invoke()
+                    }
                     else -> Unit
                 }
                 if (tool == Tool.LINE || tool == Tool.RECT || tool == Tool.ELLIPSE) onCommit?.invoke()

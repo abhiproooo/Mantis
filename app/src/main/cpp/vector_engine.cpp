@@ -507,7 +507,9 @@ std::vector<V2> samplePath(const Path& p, int stepsPerSegment = 16) {
         int j = (i + 1) % static_cast<int>(p.anchors.size());
         const Anchor& a = p.anchors[i];
         const Anchor& b = p.anchors[j];
-        if (!p.closed && i == count - 1) break;
+        // Open paths already stop at segmentCount() == n - 1, so the last
+        // segment is sampled like every other; breaking here used to drop
+        // it from bounds, the editor overlay and sampled hit data.
         if (i < static_cast<int>(p.segments.size()) && !p.segments[i].on) continue;
         if (a.hidden || b.hidden) continue;
         V2 p0 = a.pos, p1 = segmentStartHandle(a), p2 = segmentEndHandle(b), p3 = b.pos;
@@ -3369,6 +3371,16 @@ Path pathFromPolyline(const std::vector<V2>& raw, int simplifyValue, bool sharpC
     float epsilon = tolerance <= 0.0f ? 0.00001f : (0.0005f + tolerance * 0.00022f);
     std::vector<Pt> legacy;
     for (const V2& p : raw) legacy.push_back(Pt{p.x, p.y});
+    if (!sharpCorners && legacy.size() > 2) {
+        // Light [1 2 1]/4 smoothing kills touch jitter hooks at the stroke
+        // ends without moving corners the user deliberately drew sharp.
+        std::vector<Pt> smoothed = legacy;
+        for (size_t i = 1; i + 1 < legacy.size(); ++i) {
+            smoothed[i].x = (legacy[i - 1].x + 2.0f * legacy[i].x + legacy[i + 1].x) * 0.25f;
+            smoothed[i].y = (legacy[i - 1].y + 2.0f * legacy[i].y + legacy[i + 1].y) * 0.25f;
+        }
+        legacy = smoothed;
+    }
     std::vector<Pt> reduced = simplifyWithEpsilon(legacy, epsilon);
     Path p;
     p.hasFill = fill;
@@ -5940,7 +5952,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_addBone(
     b.parent = par;
     if (par >= 0) {
         // The drawn head is in layer space; store it in the parent's space.
-        Aff rw = boneRestWorld(bones, par);
+        // Like Moho's Add Bone (fMovedMatrix outside frame 0), convert
+        // through the parent's current posed world so the bone appears
+        // exactly where it was drawn even when the parent is rotated.
+        Aff rw = bonePoseWorld(bones, par, g.current);
         b.head = affInverse(rw).apply(V2{x0, y0});
         b.restAngle = worldAngle - std::atan2(rw.b, rw.a);
     } else {
