@@ -1390,6 +1390,7 @@ float layerDepthZ(int id, int frame) {
 float cameraValue(const Camera& cam, int ch, int frame);
 void rotateAffBasis(Aff& m, float angle);
 Aff layerWorldAff(int id, int frame);
+Aff affInverse(const Aff& m);
 float particleRand(int seed, int k, int salt);
 
 // Perspective projection about the paper centre, the way a camera at Z = 0

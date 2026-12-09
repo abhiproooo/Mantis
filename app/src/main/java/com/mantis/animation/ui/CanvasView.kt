@@ -970,6 +970,9 @@ class CanvasView @JvmOverloads constructor(
             1 -> fillColor = sampled
             2 -> strokeColor = sampled
             3 -> { fillColor = sampled; createShapeFromBucket() }
+            // AM_Paint_Bucket mode 4: pick stroke colour and create shape
+            // (mode 6 is explicitly a no-op in the reference).
+            4 -> { strokeColor = sampled; createShapeFromBucket() }
             5 -> createShapeFromBucket()
             else -> Unit
         }
