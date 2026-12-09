@@ -38,7 +38,7 @@ for li in range(layer_count):
             if parent >= 100 or target >= 100: err('bone index out of range')
         elif c == 'J':
             f = p[1:].split(','); assert len(f) >= 4, p
-        elif c in 'MVXYEFDU…TSOGPRBI':
+        elif c in 'MVXYEFDU…TSOGPRBIQA':
             pass
         else:
             err(f'layer {li}: unknown token {p[:20]}')

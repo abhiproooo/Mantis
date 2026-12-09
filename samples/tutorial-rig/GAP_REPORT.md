@@ -2,20 +2,20 @@
 
 Ordered by impact. Items marked FIXED were implemented during this build.
 
-1. **Line boil missing.** The tutorial's "Line boil" chapter (Moho noisy
-   lines: per-frame jitter of artwork) has no equivalent — Moho layers carry
-   `noise_amp/noise_scale/noise_interval`, all off in the dog rig. Needs a
-   design decision (deterministic per-frame point jitter in the path mapper,
-   seeded per path, refreshed every `noise_interval` frames) before building.
+1. **Line boil — FIXED during this build.** Deterministic per-anchor jitter
+   seeded by (anchor uid, frame/noiseInterval), applied in the path mapper
+   before skinning; layer dashboard "Line boil…" (amplitude px + interval),
+   MCP `noiseAmp/noiseInterval`. The sample's Body layer boils at 0.004/2f.
+   Moho's spatial `noise_scale` smoothing is not reproduced (per-anchor jitter
+   is the v1 look).
 2. **Foot controls needed an IK range bake.** Moho animates a target bone and
    IK follows live; ours bakes per frame. Dragging a target now solves live,
    and MCP `bone.solveIKRange` bakes a whole range in one call. **FIXED.**
    Remaining step: a UI "Bake IK over range" dialog (MCP-only for now).
-3. **Fly/shadow rig needs follow-bone.** Moho pins props/flies to bones and
-   shadows to characters. Added a follow-bone constraint (full 2D pin,
-   engine + dialog + MCP). **FIXED**, except: a ground shadow needs
-   axis-locked following (follow X/Z, stay on the ground plane) — not yet
-   supported; the sample project keys its shadow manually.
+3. **Fly/shadow rig — FIXED including axis locks.** Follow-bone constraint
+   (engine + dialog + MCP) plus followLockX/followLockY: the sample's shadow
+   now follows the pelvis bone's X only and stays on the ground. Rigid
+   multi-axis pins remain available by leaving both locks off.
 4. **Rigid layer-to-bone parenting is approximated.** In Moho a layer can be
    parented rigidly to one bone. Ours relies on descendant skinning from the
    bone layer (flexi), which is close for switches under a bone layer but is

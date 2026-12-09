@@ -3272,6 +3272,8 @@ class EditorActivity : Activity() {
             if (depthSort) "Sort children by depth: on" else "Sort children by depth: off",
             if ((shading.getOrNull(1)?.toFloatOrNull() ?: 0f) > 0f)
                 "Shading… (on)" else "Shading… (off)",
+            if ((info.getOrNull(34)?.toFloatOrNull() ?: 0f) > 0f)
+                "Line boil… (on)" else "Line boil… (off)",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -3306,7 +3308,8 @@ class EditorActivity : Activity() {
                         (info.getOrNull(24) ?: "0") == "1")
                 }
                 16 -> showShadingDialog(index)
-                17 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                17 -> showLineBoilDialog(index)
+                18 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
@@ -3522,6 +3525,16 @@ class EditorActivity : Activity() {
         }
         box.addView(rotateBox)
         // Follow-bone mode (Moho's fly/shadow rigs): pin to a bone's head.
+        val lockYBox = CheckBox(this).apply {
+            text = "Keep own Y (ground shadow: follow X only)"
+            isChecked = (info.getOrNull(33) ?: "0") == "1"
+        }
+        box.addView(lockYBox)
+        val lockXbox = CheckBox(this).apply {
+            text = "Keep own X (follow Y only)"
+            isChecked = (info.getOrNull(32) ?: "0") == "1"
+        }
+        box.addView(lockXbox)
         val boneBox = CheckBox(this).apply {
             text = "Follow a bone instead of the path"
             isChecked = (info.getOrNull(31)?.toIntOrNull() ?: -1) >= 0
@@ -3578,9 +3591,43 @@ class EditorActivity : Activity() {
                         (uEdit.text.toString().toFloatOrNull() ?: 50f)
                             .coerceIn(0f, 100f) / 100f, rotateBox.isChecked)
                 }
+                NativeEngine.setLayerFollowLocks(index,
+                    lockXbox.isChecked, lockYBox.isChecked)
                 canvas.invalidate(); renderLayers()
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Line boil (Moho noisy lines): jitter amplitude and refresh interval. */
+    private fun showLineBoilDialog(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val ampPx = ((info.getOrNull(34)?.toFloatOrNull() ?: 0f) *
+            NativeEngine.projectWidth()).toInt().coerceIn(0, 60)
+        val interval = info.getOrNull(35)?.toIntOrNull() ?: 1
+        AlertDialog.Builder(this).setTitle("Line boil")
+            .setItems(arrayOf("Amplitude (px)…", "Every N frames…", "Off")) { _, which ->
+                when (which) {
+                    0 -> seekDialog("Line boil amplitude (px)", 0, 60, ampPx) {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerNoise(index,
+                            it.toFloat() / NativeEngine.projectWidth()
+                                .coerceAtLeast(1), interval)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    1 -> seekDialog("Refresh every N frames", 1, 12, interval) {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerNoise(index,
+                            (info.getOrNull(34)?.toFloatOrNull() ?: 0f), it)
+                        canvas.invalidate(); renderLayers()
+                    }
+                    else -> {
+                        NativeEngine.pushUndo()
+                        NativeEngine.setLayerNoise(index, 0f, interval)
+                        canvas.invalidate(); renderLayers()
+                    }
+                }
+            }
             .show()
     }
 

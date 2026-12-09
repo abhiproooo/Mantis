@@ -15,7 +15,7 @@ Send a transcript/timestamps if you want narration-level fidelity.
 |---|---|---|
 | Styles | 4 named styles (Shirt/Skin/Pants/Hair), paths linked by style index | Done |
 | Drawing tools + Drawing the character | 22 vector paths: torso, neck, head, hair, arms, hands, legs, shoes on a bone layer; eyes/mouth as switch children | Done (`build_character.py` authors anchors with Catmull-Rom handles) |
-| Line boil | — | **Missing in Mantis** (see GAP_REPORT) |
+| Line boil | Noise jitter on Body layer (0.004 paper, every 2f) | Done (added during build) |
 | Basic rigging | 13 bones (pelvis→spine→head, arms, legs) with automatic flexi weights | Done |
 | Parenting | Bone parenting + layer parenting (switches under Body bone layer inherit skinning) | Done |
 | More rigging | Joint helper pattern via angle-control (forearms/shins linked 0.35/0.30) | Done |
@@ -25,7 +25,7 @@ Send a transcript/timestamps if you want narration-level fidelity.
 | Smart actions | Head bone is a smart bone driving `HeadTalk` action → mouth switch visemes | Done |
 | Body/Head controls | Spine/head bone keys, walk cycle 24f loop ×2 | Done |
 | Face/Eye controls | Eyes switch (blink at f30–31), Mouth switch (3 visemes via smart bone) | Done |
-| Fly & shadow rig | Shadow layer keyed to follow the walk bob; **follow-bone constraint added** for props/flies | Partial (see gaps) |
+| Fly & shadow rig | Shadow layer follows pelvis bone X (axis-locked follow-bone); scale keys for lift | Done |
 | Timeline features | Camera push-in keys, timeline markers (Start/CrouchIK/Blink) | Done |
 | Bone dynamics | Lagged forearm/shin keys in the walk cycle (bake tool exists in app) | Done |
 | Storyboard/animating | 50 frames @25fps, walk + talk + blink + crouch | Done |

@@ -239,6 +239,14 @@ struct Layer {
     // followLayer; setting one clears the other.
     int followBoneLayer = -1;
     int followBone = -1;
+    // Axis locks for follow constraints: a ground shadow follows its
+    // character's X/Y motion but keeps its own other axis.
+    bool followLockX = false;
+    bool followLockY = false;
+    // Line boil (Moho noisy lines): deterministic per-anchor jitter of
+    // noiseAmp paper units, refreshed every noiseInterval frames.
+    float noiseAmp = 0.0f;
+    int noiseInterval = 1;
     // Layer shading (Moho layer_shading): an inner shadow along [angle],
     // inset by [offset], softened by [blur]. Offset 0 disables it.
     float shadingAngle = 5.497787f;
@@ -1542,8 +1550,8 @@ Aff layerWorldAff(int id, int frame) {
                 }
                 V2 pivotNow = own.apply(pivot);
                 V2 inParent = first2 ? worldPt : affInverse(chain).apply(worldPt);
-                own.e += inParent.x - pivotNow.x;
-                own.f += inParent.y - pivotNow.y;
+                if (!self.followLockX) own.e += inParent.x - pivotNow.x;
+                if (!self.followLockY) own.f += inParent.y - pivotNow.y;
             }
         }
         m = first ? own : affCompose(own, m);
@@ -2273,6 +2281,16 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
                 p.x += skin->pointOffset(a.uid, 0);
                 p.y += skin->pointOffset(a.uid, 1);
             }
+            // Line boil: seeded jitter per anchor, refreshed on the
+            // layer's noise interval. Deterministic in (uid, tick), so
+            // scrubbing and export boil identically.
+            if (owner.noiseAmp > 0.0f && a.uid > 0) {
+                int tick = frame / std::max(1, owner.noiseInterval);
+                p.x += (particleRand(a.uid * 7919, tick, 1) - 0.5f) *
+                       2.0f * owner.noiseAmp;
+                p.y += (particleRand(a.uid * 7919, tick, 2) - 0.5f) *
+                       2.0f * owner.noiseAmp;
+            }
         }
         V2 ih{a.inHandle.x, a.inHandle.y};
         V2 oh{a.outHandle.x, a.outHandle.y};
@@ -2977,9 +2995,13 @@ std::string serialize() {
         if (l.isImage) o << "|I1";
         if (l.followLayer >= 0)
             o << "|U" << l.followLayer << "," << l.followU
-              << "," << (l.followRotate ? 1 : 0);
+              << "," << (l.followRotate ? 1 : 0)
+              << "," << (l.followLockX ? 1 : 0) << "," << (l.followLockY ? 1 : 0);
         if (l.followBone >= 0)
-            o << "|Q" << l.followBoneLayer << "," << l.followBone;
+            o << "|Q" << l.followBoneLayer << "," << l.followBone
+              << "," << (l.followLockX ? 1 : 0) << "," << (l.followLockY ? 1 : 0);
+        if (l.noiseAmp > 0.0f)
+            o << "|A" << l.noiseAmp << "," << l.noiseInterval;
         if (l.shadingOffset > 0.0f)
             o << "|T" << l.shadingAngle << "," << l.shadingOffset << ","
               << l.shadingBlur << "," << l.shadingColor;
@@ -3204,6 +3226,14 @@ void load(const std::string& data) {
                     std::vector<std::string> qp = split(kv.substr(1), ',');
                     if (qp.size() > 0) l.followBoneLayer = std::atoi(qp[0].c_str());
                     if (qp.size() > 1) l.followBone = std::atoi(qp[1].c_str());
+                    if (qp.size() > 2) l.followLockX = std::atoi(qp[2].c_str()) != 0;
+                    if (qp.size() > 3) l.followLockY = std::atoi(qp[3].c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'A') {
+                    std::vector<std::string> ap = split(kv.substr(1), ',');
+                    if (ap.size() > 0) l.noiseAmp = static_cast<float>(std::atof(ap[0].c_str()));
+                    if (ap.size() > 1) l.noiseInterval = std::max(1, std::atoi(ap[1].c_str()));
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'U') {
@@ -3211,6 +3241,8 @@ void load(const std::string& data) {
                     if (up.size() > 0) l.followLayer = std::atoi(up[0].c_str());
                     if (up.size() > 1) l.followU = static_cast<float>(std::atof(up[1].c_str()));
                     if (up.size() > 2) l.followRotate = std::atoi(up[2].c_str()) != 0;
+                    if (up.size() > 3) l.followLockX = std::atoi(up[3].c_str()) != 0;
+                    if (up.size() > 4) l.followLockY = std::atoi(up[4].c_str()) != 0;
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'T') {
@@ -7250,7 +7282,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << l.followLayer << "|" << l.followU
       << "|" << (l.followRotate ? 1 : 0)
       << "|" << (l.isImage ? 1 : 0)
-      << "|" << l.followBoneLayer << "|" << l.followBone;
+      << "|" << l.followBoneLayer << "|" << l.followBone
+      << "|" << (l.followLockX ? 1 : 0) << "|" << (l.followLockY ? 1 : 0)
+      << "|" << l.noiseAmp << "|" << l.noiseInterval;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -7333,6 +7367,24 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollowBone(
     l.followBone = bone;
     l.followRotate = rotate == JNI_TRUE;
     l.followLayer = -1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollowLocks(
+        JNIEnv*, jclass, jint id, jboolean lockX, jboolean lockY) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].followLockX = lockX == JNI_TRUE;
+    g.layers[id].followLockY = lockY == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerNoise(
+        JNIEnv*, jclass, jint id, jfloat amp, jint interval) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].noiseAmp = std::max(0.0f, std::min(0.1f, amp));
+    g.layers[id].noiseInterval = std::max(1, std::min(60, static_cast<int>(interval)));
 }
 
 JNIEXPORT void JNICALL

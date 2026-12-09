@@ -247,9 +247,9 @@ def layer_token(L):
 def sargb(v): return v - 2**32 if v >= 2**31 else v
 
 layers = []
-def add_layer(name, parent=-1, color=0xFF66BB6A, is_switch=False, base=None, keys=None, bones=None):
+def add_layer(name, parent=-1, color=0xFF66BB6A, is_switch=False, base=None, keys=None, bones=None, extra=""):
     layers.append(dict(name=name, parent=parent, color=sargb(color), is_switch=is_switch,
-                       base=base or list(BASE), keys=keys or [], bones=bones or []))
+                       base=base or list(BASE), keys=keys or [], bones=bones or [], extra=extra))
     return len(layers)-1
 
 # shadow layer origin at its own centre so scale keys grow from the feet
@@ -258,9 +258,11 @@ shadow_keys = []
 for f in range(0,50,6):
     p=(f%24)/24.0*2*math.pi
     shadow_keys.append((2,f,1.0-0.18*abs(math.sin(p)),0))
-add_layer("Shadow", -1, 0xFF9E9E9E, base=shadow_base, keys=shadow_keys)          # 0
+# Shadow follows the pelvis bone's X only (ground shadow, Fly & shadow rig);
+# Body gets line boil (tutorial Line boil chapter): amp 0.004, refresh 2f.
+add_layer("Shadow", -1, 0xFF9E9E9E, base=shadow_base, keys=shadow_keys, extra="|Q1,0,0,1")  # 0
 body_bones = bones
-add_layer("Body", -1, 0xFF66BB6A, bones=body_bones)                                # 1
+add_layer("Body", -1, 0xFF66BB6A, bones=body_bones, extra="|A0.004,2")             # 1
 add_layer("EyesSwitch", 1, 0xFFAB47BC, is_switch=True,
           keys=[(10,0,0,2),(10,30,1,2),(10,32,0,2)])                               # 2
 add_layer("EyesOpen", 2, 0xFFAB47BC)                                               # 3
@@ -306,6 +308,7 @@ for li, L in enumerate(layers):
     tok = layer_token(L)
     if L['is_switch']:
         tok += "|W1,0"
+    tok += L.get('extra', '')
     for bi, b in enumerate(L['bones']):
         tok += bone_token(bi, b)
     out.append(tok + ";")

@@ -103,6 +103,10 @@ class MantisTools(private val context: Context) {
             .put("image", (info.getOrNull(29) ?: "0") == "1")
             .put("followBoneLayer", info.getOrNull(30)?.toIntOrNull() ?: -1)
             .put("followBone", info.getOrNull(31)?.toIntOrNull() ?: -1)
+            .put("followLockX", (info.getOrNull(32) ?: "0") == "1")
+            .put("followLockY", (info.getOrNull(33) ?: "0") == "1")
+            .put("noiseAmp", info.getOrNull(34)?.toFloatOrNull() ?: 0f)
+            .put("noiseInterval", info.getOrNull(35)?.toIntOrNull() ?: 1)
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -223,6 +227,11 @@ class MantisTools(private val context: Context) {
                 "distanceSort" to prop("boolean",
                     "Sort this layer's children by camera distance"),
                 "image" to prop("boolean", "Bitmap/image layer (no vector drawing)"),
+                "followLockX" to prop("boolean", "Follow constraints keep own X"),
+                "followLockY" to prop("boolean",
+                    "Follow constraints keep own Y (ground shadows)"),
+                "noiseAmp" to prop("number", "Line boil jitter in paper units, 0 off"),
+                "noiseInterval" to prop("integer", "Line boil refresh every N frames"),
                 "followBoneLayer" to prop("integer",
                     "Layer whose bone this layer follows, -1 none"),
                 "followBone" to prop("integer", "Bone index to follow"),
@@ -269,6 +278,22 @@ class MantisTools(private val context: Context) {
                 }
                 if (args.has("image"))
                     NativeEngine.setLayerImage(id, args.getBoolean("image"))
+                if (args.has("followLockX") || args.has("followLockY")) {
+                    val info = NativeEngine.layerInfo(id).split("|")
+                    NativeEngine.setLayerFollowLocks(id,
+                        args.optBoolean("followLockX",
+                            (info.getOrNull(32) ?: "0") == "1"),
+                        args.optBoolean("followLockY",
+                            (info.getOrNull(33) ?: "0") == "1"))
+                }
+                if (args.has("noiseAmp") || args.has("noiseInterval")) {
+                    val info = NativeEngine.layerInfo(id).split("|")
+                    NativeEngine.setLayerNoise(id,
+                        args.optDouble("noiseAmp",
+                            info.getOrNull(34)?.toFloatOrNull()?.toDouble() ?: 0.0).toFloat(),
+                        args.optInt("noiseInterval",
+                            info.getOrNull(35)?.toIntOrNull() ?: 1))
+                }
                 if (args.has("followBoneLayer") || args.has("followBone")) {
                     val info = NativeEngine.layerInfo(id).split("|")
                     NativeEngine.setLayerFollowBone(id,

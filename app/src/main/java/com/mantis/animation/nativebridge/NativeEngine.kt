@@ -295,6 +295,9 @@ object NativeEngine {
     /** Pin this layer's pivot to a point along another layer's first path. */
     external fun setLayerFollow(id: Int, layer: Int, u: Float, rotate: Boolean)
     /** Pin this layer's pivot to a bone's posed head on another layer. */
+    external fun setLayerFollowLocks(id: Int, lockX: Boolean, lockY: Boolean)
+    /** Line boil: per-anchor jitter amplitude (paper) and refresh interval. */
+    external fun setLayerNoise(id: Int, amp: Float, interval: Int)
     external fun setLayerFollowBone(
         id: Int, layer: Int, bone: Int, rotate: Boolean
     )
