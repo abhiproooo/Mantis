@@ -107,6 +107,8 @@ class MantisTools(private val context: Context) {
             .put("followLockY", (info.getOrNull(33) ?: "0") == "1")
             .put("noiseAmp", info.getOrNull(34)?.toFloatOrNull() ?: 0f)
             .put("noiseInterval", info.getOrNull(35)?.toIntOrNull() ?: 1)
+            .put("rigidBoneLayer", info.getOrNull(36)?.toIntOrNull() ?: -1)
+            .put("rigidBone", info.getOrNull(37)?.toIntOrNull() ?: -1)
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -232,6 +234,9 @@ class MantisTools(private val context: Context) {
                     "Follow constraints keep own Y (ground shadows)"),
                 "noiseAmp" to prop("number", "Line boil jitter in paper units, 0 off"),
                 "noiseInterval" to prop("integer", "Line boil refresh every N frames"),
+                "rigidBoneLayer" to prop("integer",
+                    "Layer whose bone this layer rigidly tracks at 100%, -1 none/off"),
+                "rigidBone" to prop("integer", "Bone index for the rigid attachment"),
                 "followBoneLayer" to prop("integer",
                     "Layer whose bone this layer follows, -1 none"),
                 "followBone" to prop("integer", "Bone index to follow"),
@@ -293,6 +298,14 @@ class MantisTools(private val context: Context) {
                             info.getOrNull(34)?.toFloatOrNull()?.toDouble() ?: 0.0).toFloat(),
                         args.optInt("noiseInterval",
                             info.getOrNull(35)?.toIntOrNull() ?: 1))
+                }
+                if (args.has("rigidBoneLayer") || args.has("rigidBone")) {
+                    val info = NativeEngine.layerInfo(id).split("|")
+                    NativeEngine.setLayerRigidBone(id,
+                        args.optInt("rigidBoneLayer",
+                            info.getOrNull(36)?.toIntOrNull() ?: -1),
+                        args.optInt("rigidBone",
+                            info.getOrNull(37)?.toIntOrNull() ?: -1))
                 }
                 if (args.has("followBoneLayer") || args.has("followBone")) {
                     val info = NativeEngine.layerInfo(id).split("|")
@@ -539,7 +552,11 @@ class MantisTools(private val context: Context) {
                         .put("angleControlScale", info.getOrNull(15)?.toFloatOrNull() ?: 1f)
                         .put("angleControlDelay", info.getOrNull(16)?.toIntOrNull() ?: 0)
                         .put("constraints", (info.getOrNull(17) ?: "1") == "1")
-                        .put("showLabel", (info.getOrNull(18) ?: "0") == "1"))
+                        .put("showLabel", (info.getOrNull(18) ?: "0") == "1")
+                        .put("posControlParent", info.getOrNull(19)?.toIntOrNull() ?: -1)
+                        .put("posControlScale", info.getOrNull(20)?.toFloatOrNull() ?: 1f)
+                        .put("scaleControlParent", info.getOrNull(21)?.toIntOrNull() ?: -1)
+                        .put("scaleControlScale", info.getOrNull(22)?.toFloatOrNull() ?: 1f))
                 }
                 JSONObject().put("layer", id)
                     .put("keys", NativeEngine.boneKeyString(id))
@@ -777,6 +794,12 @@ class MantisTools(private val context: Context) {
                 "angleControlParent" to prop("integer", "Bone whose angle this follows, -1 none"),
                 "angleControlScale" to prop("number", "Angle control scale, default 1"),
                 "angleControlDelay" to prop("integer", "Angle control delay in frames, default 0"),
+                "posControlParent" to prop("integer",
+                    "Bone whose X/Y offsets this bone gains, -1 none"),
+                "posControlScale" to prop("number", "Position control scale, default 1"),
+                "scaleControlParent" to prop("integer",
+                    "Bone whose scale change multiplies this bone, -1 none"),
+                "scaleControlScale" to prop("number", "Scale control scale, default 1"),
                 "constraints" to prop("boolean", "Enable the angle limits"),
                 "showLabel" to prop("boolean", "Show the bone name in the overlay")
             ), listOf("layer", "bone"))) { args ->
@@ -809,6 +832,19 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setBoneIgnoredByIk(id, bone, args.getBoolean("ignoredByIk"))
                 if (args.has("fixedAngle"))
                     NativeEngine.setBoneFixedAngle(id, bone, args.getBoolean("fixedAngle"))
+                if (args.has("posControlParent") || args.has("posControlScale") ||
+                    args.has("scaleControlParent") || args.has("scaleControlScale")) {
+                    val info = NativeEngine.boneInfo(id, bone).split("|")
+                    NativeEngine.setBonePosScaleControl(id, bone,
+                        args.optInt("posControlParent",
+                            info.getOrNull(19)?.toIntOrNull() ?: -1),
+                        args.optDouble("posControlScale",
+                            info.getOrNull(20)?.toFloatOrNull()?.toDouble() ?: 1.0).toFloat(),
+                        args.optInt("scaleControlParent",
+                            info.getOrNull(21)?.toIntOrNull() ?: -1),
+                        args.optDouble("scaleControlScale",
+                            info.getOrNull(22)?.toFloatOrNull()?.toDouble() ?: 1.0).toFloat())
+                }
                 if (args.has("angleControlParent") || args.has("angleControlScale") ||
                     args.has("angleControlDelay")) {
                     val info = NativeEngine.boneInfo(id, bone).split("|")

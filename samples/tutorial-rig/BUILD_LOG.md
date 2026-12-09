@@ -43,3 +43,13 @@ Copy `tutorial-character.mvector` into
 `Android/data/<package>/files/projects/` on the phone (the app's projects
 folder), then open it from the project list. Playhead at frame 25 shows the
 crouch; frame 30–31 blinks; frames 1–40 the head turns and the mouth talks.
+
+## Human character (build_human_character.py)
+Same workflow, human proportions, 13 layers / 14 bones / 27 paths per frame:
+six mouth visemes (Closed/Open/O/A/E/I) on the head smart-bone action, a Hat
+layer rigidly attached to the head bone (`|C1,2`), a hidden `talkCtrl` bone
+driving the head's position/scale control parents, shadow on an axis-locked
+follow-bone (`|Q1,0,0,1`), Body line boil (`|A0.004,2`), baked-IK crouch.
+Both this and the dog character ship inside the APK (assets/samples) and are
+copied into the projects folder on first launch (Home → SAMPLES restores
+them after a delete).

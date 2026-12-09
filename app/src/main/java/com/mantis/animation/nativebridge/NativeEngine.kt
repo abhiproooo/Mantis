@@ -301,6 +301,12 @@ object NativeEngine {
     external fun setLayerFollowBone(
         id: Int, layer: Int, bone: Int, rotate: Boolean
     )
+    /** Rigidly attach this layer to one bone (100% weight, no flexi blend). */
+    external fun setLayerRigidBone(id: Int, layer: Int, bone: Int)
+    /** Position/scale control parents for a bone (delay reuses angle control's). */
+    external fun setBonePosScaleControl(
+        id: Int, bone: Int, posParent: Int, posScale: Float,
+        scaleParent: Int, scaleScale: Float)
     /** Marks a layer as a bitmap/image layer (no vector drawing into it). */
     external fun setLayerImage(id: Int, value: Boolean)
     external fun setLayerShading(

@@ -34,8 +34,13 @@ class HomeActivity : Activity() {
         top.addView(Ui.button(this, "◆") { })
         root.addView(top)
 
+        ProjectStore.ensureSamples(this)
         val tabs = Ui.row(this)
         tabs.addView(Ui.button(this, "PROJECTS") { render() })
+        tabs.addView(Ui.button(this, "SAMPLES") {
+            ProjectStore.ensureSamples(this, force = true)
+            render()
+        })
         tabs.addView(Ui.button(this, "MOVIES") {
             AlertDialog.Builder(this).setTitle("Movies")
                 .setMessage("No rendered movies yet. Export from the Studio.").show()
@@ -69,7 +74,8 @@ class HomeActivity : Activity() {
         list.removeAllViews()
         val files = ProjectStore.list(this)
         if (files.isEmpty()) {
-            list.addView(Ui.label(this, "No projects yet. Tap + to create one.", 18f))
+            list.addView(Ui.label(this,
+                "No projects yet. Tap + to create one, or SAMPLES for the bundled characters.", 18f))
             return
         }
         files.forEach { file ->

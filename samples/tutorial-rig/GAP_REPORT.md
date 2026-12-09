@@ -16,14 +16,24 @@ Ordered by impact. Items marked FIXED were implemented during this build.
    (engine + dialog + MCP) plus followLockX/followLockY: the sample's shadow
    now follows the pelvis bone's X only and stays on the ground. Rigid
    multi-axis pins remain available by leaving both locks off.
-4. **Rigid layer-to-bone parenting is approximated.** In Moho a layer can be
-   parented rigidly to one bone. Ours relies on descendant skinning from the
-   bone layer (flexi), which is close for switches under a bone layer but is
-   not a strict rigid attach. Watch for swimmy props.
-5. **Pos/scale control parents still undefined.** Angle control is implemented
-   (Lua-exact); position/scale control are TODO in Moho's own utility script
-   and unused beyond 5 bones in the dog rig. Not guessed.
-6. **Bone groups (`active_bone`)** — still no reference semantics; not built.
+4. **Rigid layer-to-bone parenting — FIXED.** A layer can now be rigidly
+   attached to one bone on another layer (token `|C<layer>,<bone>`; editor
+   Follow dialog "Rigidly attach to that bone", MCP `rigidBoneLayer`/
+   `rigidBone`): every anchor takes that bone's pose/rest delta at 100%
+   weight, no flexi blend. The human sample's Hat layer rides the head bone
+   this way. Rigid and follow constraints are mutually exclusive.
+5. **Pos/scale control parents — IMPLEMENTED (defined by analogy).** Angle
+   control existed; position control (gain a control bone's X/Y channel
+   change since frame 0, scaled) and scale control (basis multiplied by
+   1 + the control bone's scale change, scaled) now work the same way, share
+   the control delay, and are exposed in the bone dialog and MCP
+   (`posControlParent/Scale`, `scaleControlParent/Scale`). The human
+   sample's hidden `talkCtrl` bone drives the head bone through both.
+   Moho's own script left these TODO, so this is our documented definition,
+   not a Lua transcription.
+6. **Bone groups (`active_bone`) — already existed as Vitruvian sets.** Bones
+   carry a set id and the layer activates one set (`CH_BONE_SET`); only that
+   set deforms. This gap entry was outdated.
 7. **Walk amplitude tuning** — first-pass FK keys swung feet across the body;
    amplitudes reduced after simulation. In Moho this is just posing; here it
    underlines that FK posing by numbers needs keyframe-by-eye iteration in app.

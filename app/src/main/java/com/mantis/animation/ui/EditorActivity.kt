@@ -3274,6 +3274,8 @@ class EditorActivity : Activity() {
                 "Shading… (on)" else "Shading… (off)",
             if ((info.getOrNull(34)?.toFloatOrNull() ?: 0f) > 0f)
                 "Line boil… (on)" else "Line boil… (off)",
+            if ((info.getOrNull(37)?.toIntOrNull() ?: -1) >= 0)
+                "Follow / rigid bone… (rigid on)" else "Follow / rigid bone…",
             "Delete layer"
         )
         AlertDialog.Builder(this).setTitle(name).setItems(items) { _, which ->
@@ -3309,7 +3311,8 @@ class EditorActivity : Activity() {
                 }
                 16 -> showShadingDialog(index)
                 17 -> showLineBoilDialog(index)
-                18 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
+                18 -> showFollowCurveDialog(index)
+                19 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
             canvas.invalidate()
             renderLayers()
@@ -3540,6 +3543,11 @@ class EditorActivity : Activity() {
             isChecked = (info.getOrNull(31)?.toIntOrNull() ?: -1) >= 0
         }
         box.addView(boneBox)
+        val rigidBox = CheckBox(this).apply {
+            text = "Rigidly attach to that bone instead (props/hats, 100% weight)"
+            isChecked = (info.getOrNull(37)?.toIntOrNull() ?: -1) >= 0
+        }
+        box.addView(rigidBox)
         box.addView(TextView(this).apply { text = "Bone on the follow layer" })
         val boneSpinner = Spinner(this)
         fun refreshBones() {
@@ -3557,8 +3565,12 @@ class EditorActivity : Activity() {
             boneSpinner.adapter = ArrayAdapter(this@EditorActivity,
                 android.R.layout.simple_spinner_dropdown_item, bnames)
             boneSpinner.tag = bids
-            val curBone = info.getOrNull(31)?.toIntOrNull() ?: -1
-            val curLayer = info.getOrNull(30)?.toIntOrNull() ?: -1
+            val rigidBoneL = info.getOrNull(36)?.toIntOrNull() ?: -1
+            val curBone = if (rigidBoneL >= 0)
+                info.getOrNull(37)?.toIntOrNull() ?: -1
+            else info.getOrNull(31)?.toIntOrNull() ?: -1
+            val curLayer = if (rigidBoneL >= 0) rigidBoneL
+            else info.getOrNull(30)?.toIntOrNull() ?: -1
             if (curLayer == lid && curBone >= 0)
                 boneSpinner.setSelection(bids.indexOf(curBone).coerceAtLeast(0))
         }
@@ -3574,7 +3586,16 @@ class EditorActivity : Activity() {
             .setPositiveButton("Apply") { _, _ ->
                 NativeEngine.pushUndo()
                 val lid = ids[spinner.selectedItemPosition]
-                if (boneBox.isChecked && lid >= 0) {
+                if (rigidBox.isChecked && lid >= 0) {
+                    val bids = boneSpinner.tag as? List<Int> ?: emptyList()
+                    val bone = bids.getOrNull(boneSpinner.selectedItemPosition) ?: -1
+                    if (bone >= 0) {
+                        NativeEngine.setLayerRigidBone(index, lid, bone)
+                    } else {
+                        toast("That layer has no bones to attach to")
+                        NativeEngine.setLayerRigidBone(index, -1, -1)
+                    }
+                } else if (boneBox.isChecked && lid >= 0) {
                     val bids = boneSpinner.tag as? List<Int> ?: emptyList()
                     val bone = bids.getOrNull(boneSpinner.selectedItemPosition) ?: -1
                     if (bone >= 0) {
@@ -4341,6 +4362,42 @@ class EditorActivity : Activity() {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         box.addView(controlRow)
 
+        // Position control: gain another bone's X/Y offsets (delay above).
+        box.addView(TextView(this).apply { text = "Position control bone" })
+        val posControlSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, controlNames)
+            setSelection(controlIds.indexOf(
+                info.getOrNull(19)?.toIntOrNull() ?: -1).coerceAtLeast(0))
+        }
+        box.addView(posControlSpinner)
+        val posScaleEdit = EditText(this).apply {
+            hint = "pos scale"
+            setText("${info.getOrNull(20)?.toFloatOrNull() ?: 1.0f}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        box.addView(posScaleEdit)
+
+        // Scale control: multiplied by another bone's scale change.
+        box.addView(TextView(this).apply { text = "Scale control bone" })
+        val scaleControlSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, controlNames)
+            setSelection(controlIds.indexOf(
+                info.getOrNull(21)?.toIntOrNull() ?: -1).coerceAtLeast(0))
+        }
+        box.addView(scaleControlSpinner)
+        val scaleScaleEdit = EditText(this).apply {
+            hint = "scale scale"
+            setText("${info.getOrNull(22)?.toFloatOrNull() ?: 1.0f}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        box.addView(scaleScaleEdit)
+
         box.addView(TextView(this).apply { text = "Vitruvian set of this bone" })
         val setNames = (0 until 8).map { "Set $it" }.toTypedArray()
         val setSpinner = Spinner(this).apply {
@@ -4382,6 +4439,11 @@ class EditorActivity : Activity() {
                     controlIds[controlSpinner.selectedItemPosition],
                     controlScaleEdit.text.toString().toFloatOrNull() ?: 1.0f,
                     controlDelayEdit.text.toString().toIntOrNull() ?: 0)
+                NativeEngine.setBonePosScaleControl(layer, bone,
+                    controlIds[posControlSpinner.selectedItemPosition],
+                    posScaleEdit.text.toString().toFloatOrNull() ?: 1.0f,
+                    controlIds[scaleControlSpinner.selectedItemPosition],
+                    scaleScaleEdit.text.toString().toFloatOrNull() ?: 1.0f)
                 NativeEngine.setBoneSet(layer, bone, setSpinner.selectedItemPosition)
                 NativeEngine.setBoneParent(layer, bone,
                     parentBoneIds[parentBoneSpinner.selectedItemPosition])

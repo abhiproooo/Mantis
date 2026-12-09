@@ -153,6 +153,15 @@ struct Bone {
     int angleControlParent = -1;
     float angleControlScale = 1.0f;
     int angleControlDelay = 0;
+    // Position/scale control parents (the ae_utilities.lua TODO pair, defined
+    // here by analogy with angle control): this bone's local X/Y offset gains
+    // the control bone's X/Y channel change since frame 0, scaled, and its
+    // basis scale is multiplied by 1 + the control bone's scale change since
+    // frame 0, scaled. angleControlDelay samples all three controls.
+    int posControlParent = -1;
+    float posControlScale = 1.0f;
+    int scaleControlParent = -1;
+    float scaleControlScale = 1.0f;
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -247,6 +256,13 @@ struct Layer {
     // noiseAmp paper units, refreshed every noiseInterval frames.
     float noiseAmp = 0.0f;
     int noiseInterval = 1;
+    // Rigid bone attachment (Moho's rigid layer-to-bone parenting): every
+    // anchor of this layer is deformed 100% by one bone on another layer --
+    // the bone's pose/rest delta, no distance falloff and no blending, so
+    // props and hats track their bone exactly. Mutually exclusive with the
+    // follow constraints; setting one clears the other.
+    int rigidBoneLayer = -1;
+    int rigidBone = -1;
     // Layer shading (Moho layer_shading): an inner shadow along [angle],
     // inset by [offset], softened by [blur]. Offset 0 disables it.
     float shadingAngle = 5.497787f;
@@ -1865,22 +1881,43 @@ void rotateAffBasis(Aff& m, float angle) {
     m.d = sa * c + ca * d;
 }
 
+// Control parents (ae_utilities.lua GetBoneMatrix): angle, position and
+// scale each gain the control bone's channel change since frame 0, scaled
+// and optionally delayed. Only the control bone's own channels are read,
+// exactly as the script reads fAnimAngle/fAnimPos/fAnimScale.
+void applyControlParents(const Bone& b, const std::vector<Bone>& bones,
+                         Aff& local, int index, int frame) {
+    int n = static_cast<int>(bones.size());
+    int sample = std::max(0, frame - b.angleControlDelay);
+    if (b.angleControlParent >= 0 && b.angleControlParent < n &&
+        b.angleControlParent != index) {
+        float adj = (boneValue(bones[b.angleControlParent], 0, sample) -
+                     boneValue(bones[b.angleControlParent], 0, 0)) * b.angleControlScale;
+        if (std::abs(adj) > 1e-9f) rotateAffBasis(local, adj);
+    }
+    if (b.posControlParent >= 0 && b.posControlParent < n &&
+        b.posControlParent != index) {
+        local.e += (boneValue(bones[b.posControlParent], 1, sample) -
+                    boneValue(bones[b.posControlParent], 1, 0)) * b.posControlScale;
+        local.f += (boneValue(bones[b.posControlParent], 2, sample) -
+                    boneValue(bones[b.posControlParent], 2, 0)) * b.posControlScale;
+    }
+    if (b.scaleControlParent >= 0 && b.scaleControlParent < n &&
+        b.scaleControlParent != index) {
+        float mult = 1.0f + (boneValue(bones[b.scaleControlParent], 3, sample) -
+                             boneValue(bones[b.scaleControlParent], 3, 0)) *
+                            b.scaleControlScale;
+        mult = std::max(0.01f, mult);
+        local.a *= mult; local.b *= mult; local.c *= mult; local.d *= mult;
+    }
+}
+
 Aff bonePoseWorld(const std::vector<Bone>& bones, int index, int frame, int guard = 0) {
     if (index < 0 || index >= static_cast<int>(bones.size())) return Aff();
     if (guard > static_cast<int>(bones.size())) return Aff();
     const Bone& b = bones[index];
     Aff local = bonePoseLocal(b, frame);
-    // Angle control parent (ae_utilities.lua GetBoneMatrix): this bone's
-    // angle gains the control bone's angle change since frame 0, scaled and
-    // optionally delayed. The control bone's own effective angle is not used,
-    // only its channel, exactly as the script reads fAnimAngle.
-    if (b.angleControlParent >= 0 && b.angleControlParent < static_cast<int>(bones.size()) &&
-        b.angleControlParent != index) {
-        int sample = std::max(0, frame - b.angleControlDelay);
-        float adj = (boneValue(bones[b.angleControlParent], 0, sample) -
-                     boneValue(bones[b.angleControlParent], 0, 0)) * b.angleControlScale;
-        if (std::abs(adj) > 1e-9f) rotateAffBasis(local, adj);
-    }
+    applyControlParents(b, bones, local, index, frame);
     Aff parent;
     if (b.parent >= 0 && b.parent < static_cast<int>(bones.size()) && b.parent != index)
         parent = bonePoseWorld(bones, b.parent, frame, guard + 1);
@@ -1977,14 +2014,7 @@ struct BoneRig {
             poseState[i] = 1;
             const Bone& b = list[i];
             Aff local = bonePoseLocal(b, frame);
-            if (b.angleControlParent >= 0 && b.angleControlParent < n &&
-                b.angleControlParent != i) {
-                int sample = std::max(0, frame - b.angleControlDelay);
-                float adj = (boneValue(list[b.angleControlParent], 0, sample) -
-                             boneValue(list[b.angleControlParent], 0, 0)) *
-                            b.angleControlScale;
-                if (std::abs(adj) > 1e-9f) rotateAffBasis(local, adj);
-            }
+            applyControlParents(b, list, local, i, frame);
             bool hasParent = b.parent >= 0 && b.parent < n && b.parent != i;
             Aff parent;
             if (hasParent) parent = poseFor(b.parent);
@@ -2089,11 +2119,18 @@ struct Skin {
     // churn in the native renderer. Callers use it immediately.
     mutable std::vector<float> weightScratch;
 
+    // Rigid bone attachment: -1 off, else every point takes this bone at 100%.
+    int rigidBone = -1;
+
     const std::vector<float>& weights(V2 p,
             const std::vector<std::pair<int, float>>* bindings = nullptr) const {
         weightScratch.assign(static_cast<size_t>(rig.count()), 0.0f);
         std::vector<float>& w = weightScratch;
         if (!active || w.empty()) return w;
+        if (rigidBone >= 0 && rigidBone < static_cast<int>(w.size())) {
+            w[static_cast<size_t>(rigidBone)] = 1.0f;
+            return w;
+        }
         if (bindings && !bindings->empty()) {
             // Manual weights override the automatic bind.
             float total = 0.0f;
@@ -2207,6 +2244,18 @@ Skin makeSkin(int layerId, int frame) {
     // points, so hit tests and handle drags stay consistent.
     if (g.editRestPose) return skin;
     int owner = boneOwner(layerId);
+    // A rigid attachment names its bone layer directly, even when this layer
+    // is not a descendant of that layer (props usually are not).
+    if (layerId < 0 || layerId >= static_cast<int>(g.layers.size())) return skin;
+    const Layer& selfLayer = g.layers[layerId];
+    int rigidBone = -1;
+    if (selfLayer.rigidBone >= 0 && selfLayer.rigidBoneLayer >= 0 &&
+        selfLayer.rigidBoneLayer < static_cast<int>(g.layers.size()) &&
+        selfLayer.rigidBone <
+            static_cast<int>(g.layers[selfLayer.rigidBoneLayer].bones.size())) {
+        owner = selfLayer.rigidBoneLayer;
+        rigidBone = selfLayer.rigidBone;
+    }
     if (owner < 0) return skin;
     Aff sxf = layerWorldAff(owner, frame);
     Aff lxf = layerWorldAff(layerId, frame);
@@ -2220,6 +2269,7 @@ Skin makeSkin(int layerId, int frame) {
     int set = static_cast<int>(std::lround(
         layerChannel(g.layers[owner], CH_BONE_SET, frame)));
     skin.rig.build(g.layers[owner].bones, frame, set);
+    skin.rigidBone = rigidBone;
 
     // Smart bones can also drive point animation. For each one, find the
     // action frame its angle points at and add the action's point values
@@ -3000,6 +3050,8 @@ std::string serialize() {
         if (l.followBone >= 0)
             o << "|Q" << l.followBoneLayer << "," << l.followBone
               << "," << (l.followLockX ? 1 : 0) << "," << (l.followLockY ? 1 : 0);
+        if (l.rigidBone >= 0)
+            o << "|C" << l.rigidBoneLayer << "," << l.rigidBone;
         if (l.noiseAmp > 0.0f)
             o << "|A" << l.noiseAmp << "," << l.noiseInterval;
         if (l.shadingOffset > 0.0f)
@@ -3039,7 +3091,9 @@ std::string serialize() {
               << "," << (b.ignoredByIk ? 1 : 0) << "," << (b.fixedAngle ? 1 : 0)
               << "," << b.angleControlParent << "," << b.angleControlScale
               << "," << b.angleControlDelay << "," << (b.constraints ? 1 : 0)
-              << "," << (b.showLabel ? 1 : 0);
+              << "," << (b.showLabel ? 1 : 0)
+              << "," << b.posControlParent << "," << b.posControlScale
+              << "," << b.scaleControlParent << "," << b.scaleControlScale;
             for (int ch = 0; ch < 4; ++ch) {
                 for (const Key& k : b.keys[ch])
                     o << "|J" << bi << "," << ch << "," << k.frame
@@ -3230,6 +3284,12 @@ void load(const std::string& data) {
                     if (qp.size() > 3) l.followLockY = std::atoi(qp[3].c_str()) != 0;
                     continue;
                 }
+                if (kv.size() > 1 && kv[0] == 'C') {
+                    std::vector<std::string> cp = split(kv.substr(1), ',');
+                    if (cp.size() > 0) l.rigidBoneLayer = std::atoi(cp[0].c_str());
+                    if (cp.size() > 1) l.rigidBone = std::atoi(cp[1].c_str());
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'A') {
                     std::vector<std::string> ap = split(kv.substr(1), ',');
                     if (ap.size() > 0) l.noiseAmp = static_cast<float>(std::atof(ap[0].c_str()));
@@ -3313,6 +3373,10 @@ void load(const std::string& data) {
                     if (np.size() > 24) b.angleControlDelay = std::atoi(np[24].c_str());
                     if (np.size() > 25) b.constraints = std::atoi(np[25].c_str()) != 0;
                     if (np.size() > 26) b.showLabel = std::atoi(np[26].c_str()) != 0;
+                    if (np.size() > 27) b.posControlParent = std::atoi(np[27].c_str());
+                    if (np.size() > 28) b.posControlScale = static_cast<float>(std::atof(np[28].c_str()));
+                    if (np.size() > 29) b.scaleControlParent = std::atoi(np[29].c_str());
+                    if (np.size() > 30) b.scaleControlScale = static_cast<float>(std::atof(np[30].c_str()));
                     l.bones.push_back(b);
                     continue;
                 }
@@ -6289,7 +6353,11 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
       << "|" << bones[bone].angleControlScale
       << "|" << bones[bone].angleControlDelay
       << "|" << (bones[bone].constraints ? 1 : 0)
-      << "|" << (bones[bone].showLabel ? 1 : 0);
+      << "|" << (bones[bone].showLabel ? 1 : 0)
+      << "|" << bones[bone].posControlParent
+      << "|" << bones[bone].posControlScale
+      << "|" << bones[bone].scaleControlParent
+      << "|" << bones[bone].scaleControlScale;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -7284,7 +7352,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << (l.isImage ? 1 : 0)
       << "|" << l.followBoneLayer << "|" << l.followBone
       << "|" << (l.followLockX ? 1 : 0) << "|" << (l.followLockY ? 1 : 0)
-      << "|" << l.noiseAmp << "|" << l.noiseInterval;
+      << "|" << l.noiseAmp << "|" << l.noiseInterval
+      << "|" << l.rigidBoneLayer << "|" << l.rigidBone;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -7348,6 +7417,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollow(
     l.followRotate = rotate == JNI_TRUE;
     l.followBoneLayer = -1;
     l.followBone = -1;
+    l.rigidBoneLayer = -1;
+    l.rigidBone = -1;
 }
 
 JNIEXPORT void JNICALL
@@ -7367,6 +7438,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollowBone(
     l.followBone = bone;
     l.followRotate = rotate == JNI_TRUE;
     l.followLayer = -1;
+    l.rigidBoneLayer = -1;
+    l.rigidBone = -1;
 }
 
 JNIEXPORT void JNICALL
@@ -7376,6 +7449,42 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollowLocks(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     g.layers[id].followLockX = lockX == JNI_TRUE;
     g.layers[id].followLockY = lockY == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerRigidBone(
+        JNIEnv*, jclass, jint id, jint layer, jint bone) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Layer& l = g.layers[id];
+    if (layer < 0 || layer >= static_cast<int>(g.layers.size()) || layer == id ||
+        bone < 0 || bone >= static_cast<int>(g.layers[layer].bones.size())) {
+        l.rigidBoneLayer = -1;
+        l.rigidBone = -1;
+        return;
+    }
+    l.rigidBoneLayer = layer;
+    l.rigidBone = bone;
+    // Rigid attachment and follow constraints are alternative rigs: the
+    // last one set wins, as in Moho's layer dialog.
+    l.followLayer = -1;
+    l.followBoneLayer = -1;
+    l.followBone = -1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBonePosScaleControl(
+        JNIEnv*, jclass, jint id, jint bone, jint posParent, jfloat posScale,
+        jint scaleParent, jfloat scaleScale) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    Bone& b = g.layers[id].bones[bone];
+    int n = static_cast<int>(g.layers[id].bones.size());
+    b.posControlParent = (posParent == bone || posParent >= n) ? -1 : posParent;
+    b.posControlScale = posScale;
+    b.scaleControlParent = (scaleParent == bone || scaleParent >= n) ? -1 : scaleParent;
+    b.scaleControlScale = scaleScale;
 }
 
 JNIEXPORT void JNICALL

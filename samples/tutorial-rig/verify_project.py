@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Structural verifier mirroring vector_engine.cpp load()/parsePathToken()."""
 import sys
-data = open('/tmp/opencode/tutorial-rig/tutorial-character.mvector').read()
+data = open(sys.argv[1] if len(sys.argv) > 1 else '/tmp/opencode/tutorial-rig/tutorial-character.mvector').read()
 t = data.split(';')
 assert t[0] == 'MANTIS2', t[0]
 name, w, h, fps = t[1], int(t[2]), int(t[3]), int(t[4])
@@ -31,14 +31,14 @@ for li in range(layer_count):
             L['is_switch'] = True
         elif c == 'N':
             f = p[1:].split(',')
-            if len(f) != 27: err(f'layer {li} bone: {len(f)} fields != 27: {p[:80]}')
+            if len(f) not in (27, 31): err(f'layer {li} bone: {len(f)} fields not in (27,31): {p[:80]}')
             bi = len([1]) # placeholder
             L['bones'] += 1
             parent, smart, target = int(f[1]), int(f[10]), int(f[12])
             if parent >= 100 or target >= 100: err('bone index out of range')
         elif c == 'J':
             f = p[1:].split(','); assert len(f) >= 4, p
-        elif c in 'MVXYEFDU…TSOGPRBIQA':
+        elif c in 'MVXYEFDU…TSOGPRBIQAC':
             pass
         else:
             err(f'layer {li}: unknown token {p[:20]}')

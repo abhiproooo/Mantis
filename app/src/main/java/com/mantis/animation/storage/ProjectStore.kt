@@ -8,6 +8,31 @@ data class ProjectMeta(val name: String, val width: Int, val height: Int, val fp
 
 /** Stores the C++ engine's serialized project string. No model logic in Kotlin. */
 object ProjectStore {
+    // Bundled starter projects, shipped in assets/samples/. They are copied
+    // into the projects folder once (marker below), so they show up in this
+    // list on first install like any project the user created -- and the
+    // Samples button on Home can restore them after a delete.
+    private val SAMPLE_FILES = listOf(
+        "human-character.mvector" to "samples/human-character.mvector",
+        "tutorial-character.mvector" to "samples/tutorial-character.mvector"
+    )
+
+    fun ensureSamples(ctx: Context, force: Boolean = false) {
+        val prefs = ctx.getSharedPreferences("mantis_samples", Context.MODE_PRIVATE)
+        if (!force && prefs.getBoolean("seeded_v2", false)) return
+        val dir = Paths.projects(ctx)
+        for ((destName, assetPath) in SAMPLE_FILES) {
+            try {
+                ctx.assets.open(assetPath).use { input ->
+                    File(dir, destName).outputStream().use { input.copyTo(it) }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("ProjectStore", "sample $assetPath missing: $e")
+            }
+        }
+        prefs.edit().putBoolean("seeded_v2", true).apply()
+    }
+
     fun list(ctx: Context): List<File> =
         Paths.projects(ctx).listFiles { f -> f.isFile && f.name.endsWith(".mvector") }
             ?.sortedByDescending { it.lastModified() } ?: emptyList()
