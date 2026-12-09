@@ -1371,7 +1371,10 @@ Aff affCompose(const Aff& p, const Aff& q);
 
 // Values added on top of a layer's channels by smart-bone actions.
 struct ChannelOffsets {
-    float add[CH_COUNT + 1] = {0.0f};
+    // Sized for CH_BONE_SET: smartOffsetsFor loops ch <= CH_BONE_SET and
+    // indexed one past the old CH_COUNT-sized array (UB, caught by the
+    // host benchmark segfaulting where the phone build survived).
+    float add[CH_BONE_SET + 1] = {0.0f};
 };
 
 ChannelOffsets smartOffsetsFor(int layerId, int frame);

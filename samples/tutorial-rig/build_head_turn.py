@@ -27,7 +27,6 @@ import math, os
 
 W, H, FPS, NFRAMES = 900, 900, 25, 150
 BG = 0xFFFFFFFF
-STROKE = 0xFF402A22
 _uid = [0]
 def next_uid():
     _uid[0] += 1
@@ -36,6 +35,8 @@ def next_uid():
 def argb(h):
     v = int(h)
     return v - 2**32 if v >= 2**31 else v
+
+STROKE = argb(0xFF402A22)
 
 def fmt(x):
     if isinstance(x, int): return str(x)
