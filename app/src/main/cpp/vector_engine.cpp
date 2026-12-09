@@ -5330,6 +5330,13 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorEraseAtMode(
     int j = (bestSeg + 1) % static_cast<int>(p.anchors.size());
     bestAnchor = bestT < 0.5f ? bestSeg : j;
     if (bestAnchor >= 0 && bestAnchor < static_cast<int>(p.anchors.size())) {
+        // Remove the outgoing segment's flag with the anchor, otherwise
+        // rebuildSegments keeps the first N flags and every hidden edge
+        // after the deletion point shifts onto the wrong segment.
+        if (!p.segments.empty()) {
+            int segIdx = std::min(bestAnchor, static_cast<int>(p.segments.size()) - 1);
+            p.segments.erase(p.segments.begin() + segIdx);
+        }
         p.anchors.erase(p.anchors.begin() + bestAnchor);
         rebuildSegments(p);
     }
