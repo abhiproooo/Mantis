@@ -196,7 +196,7 @@ class EditorActivity : Activity() {
                 Ui.dp(this@EditorActivity, 2), 0)
         }
         layersBox.addView(TextView(this).apply {
-            text = "Layers"
+            text = "Layers (hold-drag layer onto another to group)"
             setTextColor(Color.WHITE)
             textSize = 11f
         })
@@ -3049,9 +3049,178 @@ class EditorActivity : Activity() {
         toast("Grouped ${selected.size} layers")
     }
 
+    // Hold-and-drag grouping: hold a layer row, drag it over another layer
+    // and release. Dropping on a group moves the layer into it, dropping on
+    // a switch layer adds it as a switch shape, dropping on a plain layer
+    // creates a new group holding both -- the Photoshop/Procreate gesture.
+    // Holding still (no move) keeps the old long-press multi-select.
+    private val dragHandler = Handler(Looper.getMainLooper())
+    private val layerRowViews = mutableListOf<Pair<Int, View>>()
+    private var dragLayer = -1
+    private var dragRow: View? = null
+    private var dragArmed = false
+    private var dragMoved = false
+    private var dragTarget = -1
+    private var dragDownY = 0f
+    private var dragArmRunnable: Runnable? = null
+    private var dragSavedBg: android.graphics.drawable.Drawable? = null
+    private var dragSavedTargetRow: View? = null
+
+    private fun isAncestorOf(maybeAncestor: Int, layer: Int): Boolean {
+        var cur = NativeEngine.layerInfo(layer).split("|")
+            .getOrNull(3)?.toIntOrNull() ?: -1
+        var guard = 0
+        while (cur >= 0 && guard++ < NativeEngine.layerCount()) {
+            if (cur == maybeAncestor) return true
+            cur = NativeEngine.layerInfo(cur).split("|")
+                .getOrNull(3)?.toIntOrNull() ?: -1
+        }
+        return false
+    }
+
+    private fun updateDragTarget(rawY: Float) {
+        var found = -1
+        var foundRow: View? = null
+        val loc = IntArray(2)
+        for ((lid, rowView) in layerRowViews) {
+            if (lid == dragLayer) continue  // the dragged row follows the finger
+            rowView.getLocationOnScreen(loc)
+            if (rawY >= loc[1] && rawY < loc[1] + rowView.height) {
+                found = lid; foundRow = rowView
+            }
+        }
+        if (found == dragTarget) return
+        dragSavedTargetRow?.background = dragSavedBg
+        dragTarget = found
+        dragSavedTargetRow = foundRow
+        if (foundRow != null && found != dragLayer && !isAncestorOf(dragLayer, found)) {
+            dragSavedBg = foundRow.background
+            foundRow.background = Ui.rounded(this, Color.parseColor("#FF5E35"), 6)
+        } else {
+            dragSavedBg = null
+            dragSavedTargetRow = null
+        }
+    }
+
+    private fun resetDragVisuals() {
+        dragArmRunnable?.let { dragHandler.removeCallbacks(it) }
+        dragArmRunnable = null
+        dragRow?.let { it.translationY = 0f; it.alpha = 1f }
+        dragRow = null
+        dragSavedTargetRow?.background = dragSavedBg
+        dragSavedTargetRow = null
+        dragSavedBg = null
+        dragArmed = false
+        dragMoved = false
+        dragTarget = -1
+        dragLayer = -1
+    }
+
+    /** Drop [dragged] onto [target]: group, move into a group, or switch-add. */
+    private fun groupByDrop(dragged: Int, target: Int) {
+        fun layerName(i: Int) = NativeEngine.layerInfo(i).split("|")
+            .getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Layer ${i + 1}"
+        val targetInfo = NativeEngine.layerInfo(target).split("|")
+        val targetIsSwitch = (targetInfo.getOrNull(10) ?: "0") == "1"
+        val draggedParent = NativeEngine.layerInfo(dragged).split("|")
+            .getOrNull(3)?.toIntOrNull() ?: -1
+        if (draggedParent == target && !targetIsSwitch) {
+            toast("${layerName(dragged)} is already in ${layerName(target)}")
+            return
+        }
+        NativeEngine.pushUndo()
+        when {
+            targetIsSwitch -> {
+                NativeEngine.setLayerParent(dragged, target)
+                toast("Added ${layerName(dragged)} as a switch shape on ${layerName(target)}")
+            }
+            layerHasChildren(target) -> {
+                NativeEngine.setLayerParent(dragged, target)
+                toast("Moved ${layerName(dragged)} into ${layerName(target)}")
+            }
+            else -> {
+                val group = NativeEngine.addLayer()
+                NativeEngine.renameLayer(group, "Group ${group + 1}")
+                NativeEngine.setLayerParent(target, group)
+                NativeEngine.setLayerParent(dragged, group)
+                NativeEngine.selectLayer(group)
+                toast("Grouped ${layerName(dragged)} + ${layerName(target)}")
+            }
+        }
+        canvas.invalidate(); renderLayers(); renderTimeline()
+    }
+
+    private fun onLayerNameTouch(ev: MotionEvent, layer: Int, row: View): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                resetDragVisuals()
+                dragLayer = layer; dragRow = row; dragDownY = ev.rawY
+                val arm = Runnable {
+                    dragArmed = true
+                    row.parent?.requestDisallowInterceptTouchEvent(true)
+                    row.alpha = 0.55f
+                    row.performHapticFeedback(
+                        android.view.HapticFeedbackConstants.LONG_PRESS)
+                }
+                dragArmRunnable = arm
+                dragHandler.postDelayed(arm, 350)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragArmed && dragLayer == layer) {
+                    val dy = ev.rawY - dragDownY
+                    dragMoved = kotlin.math.abs(dy) > Ui.dp(this, 6)
+                    row.translationY = dy
+                    updateDragTarget(ev.rawY)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val armed = dragArmed
+                val moved = dragMoved
+                val target = dragTarget
+                resetDragVisuals()
+                when {
+                    armed && moved -> {
+                        if (target >= 0 && target != layer &&
+                            !isAncestorOf(layer, target)) {
+                            groupByDrop(layer, target)
+                        } else {
+                            if (target >= 0 && isAncestorOf(layer, target))
+                                toast("Can't group a layer into its own child")
+                            renderLayers()
+                        }
+                    }
+                    armed -> {
+                        // Hold without moving: the existing multi-select entry.
+                        if (layerMultiMode) toggleLayerMulti(layer) else {
+                            layerMultiMode = true
+                            multiSelectedLayers.add(layer)
+                            renderLayers()
+                            toast("Multi-select: tap layers, then Group")
+                        }
+                    }
+                    layerMultiMode -> toggleLayerMulti(layer)
+                    else -> {
+                        NativeEngine.selectLayer(layer)
+                        renderLayers(); renderTimeline()
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                resetDragVisuals()
+                renderLayers()
+                return true
+            }
+        }
+        return false
+    }
+
     /** Vertical Layers dock, like Moho: eye, lock, colour, name, kind. */
     private fun renderLayers() {
         layerRow.removeAllViews()
+        layerRowViews.clear()
         multiSelectedLayers.retainAll { it in 0 until NativeEngine.layerCount() }
         if (layerMultiMode) {
             val bar = LinearLayout(this).apply {
@@ -3152,7 +3321,7 @@ class EditorActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 11), ViewGroup.LayoutParams.MATCH_PARENT)
             })
-            row.addView(TextView(this).apply {
+            val nameView = TextView(this).apply {
                 val depth = layerDepth(i)
                 val isSwitchLayer = (info.getOrNull(10) ?: "0") == "1"
                 val shownShape = if (isSwitchLayer) {
@@ -3175,7 +3344,9 @@ class EditorActivity : Activity() {
                 maxLines = 1
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-            })
+            }
+            nameView.setOnTouchListener { _, ev -> onLayerNameTouch(ev, i, row) }
+            row.addView(nameView)
             row.addView(TextView(this).apply {
                 val keyed = NativeEngine.layerKeyString(i).isNotBlank()
                 text = if (keyed) "\u25C6" else "V"
@@ -3186,6 +3357,7 @@ class EditorActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.dp(this@EditorActivity, 14), ViewGroup.LayoutParams.MATCH_PARENT)
             })
+            layerRowViews.add(i to row)
             layerRow.addView(row)
         }
         layerRow.addView(LinearLayout(this).apply {
