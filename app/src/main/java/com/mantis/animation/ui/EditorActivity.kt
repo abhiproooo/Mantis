@@ -379,6 +379,7 @@ class EditorActivity : Activity() {
         CanvasView.Tool.BONE_ROTATE -> "Rotate Bone"
         CanvasView.Tool.BONE_SCALE -> "Scale Bone"
         CanvasView.Tool.BONE_MOVE -> "Move Bone"
+        CanvasView.Tool.BIND_POINTS -> "Bind Points"
         CanvasView.Tool.LINE_WIDTH -> "Line Width"
         CanvasView.Tool.STROKE_EXPOSURE -> "Stroke Exposure"
         CanvasView.Tool.CAMERA_TRACK -> "Camera Track"
@@ -486,6 +487,14 @@ class EditorActivity : Activity() {
         // and friends) does not look like nothing happened.
         chip("${toolDisplayName(tool)} tool selected", active = true)
         when (tool) {
+            CanvasView.Tool.BIND_POINTS -> {
+                chip("Tap points / marquee to select")
+                chip("Tap a bone to retarget")
+                chip("Bind selected") {
+                    bindSelectedPoints(); refresh()
+                }
+                chip("Done") { selectTool(CanvasView.Tool.BONE_ROTATE) }
+            }
             CanvasView.Tool.SELECT_POINT -> {
                 chip("Marquee")
                 chip("Shift adds")
@@ -644,9 +653,9 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.SMART_BONE -> boneSmartActionDialog()
             ToolsPanel.Action.DELETE_BONE -> deleteSelectedBone()
             ToolsPanel.Action.CLEAR_BONE_KEYS -> clearSelectedBoneKeys()
-            ToolsPanel.Action.BIND_POINTS -> bindSelectedPoints()
-            ToolsPanel.Action.ADD_WEIGHT -> addSelectedWeight()
-            ToolsPanel.Action.UNBIND_POINTS -> unbindSelectedPoints()
+            ToolsPanel.Action.BIND_POINTS -> selectTool(CanvasView.Tool.BIND_POINTS)
+            ToolsPanel.Action.ADD_WEIGHT -> bindModeAction("weight")
+            ToolsPanel.Action.UNBIND_POINTS -> bindModeAction("unbind")
             ToolsPanel.Action.BONE_SETTINGS -> showBoneSettings()
             ToolsPanel.Action.REST_POSE -> {
                 canvas.toggleRestPose()
@@ -4318,6 +4327,23 @@ class EditorActivity : Activity() {
         }
         canvas.invalidate()
         renderTimeline()
+    }
+
+    /**
+     * +Weight / Unbind from the Bone panel: if points cannot be selected in
+     * the current tool, enter Bind Points mode first instead of silently
+     * doing nothing -- select points there, then tap the action again.
+     */
+    private fun bindModeAction(op: String) {
+        if (canvas.tool != CanvasView.Tool.BIND_POINTS) {
+            selectTool(CanvasView.Tool.BIND_POINTS)
+            toast("Bind mode: tap points or marquee to select, then tap again")
+            return
+        }
+        when (op) {
+            "weight" -> addSelectedWeight()
+            else -> unbindSelectedPoints()
+        }
     }
 
     /** Rigid bind: the selected points follow the selected bone exactly. */

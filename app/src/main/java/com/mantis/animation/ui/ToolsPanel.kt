@@ -126,7 +126,7 @@ class ToolsPanel @JvmOverloads constructor(
         Item.ActionItem(Action.SELECT_BONE, IconButton.Icon.BONE_SELECT),
         Item.ActionItem(Action.BONE_STRENGTH, IconButton.Icon.MAGNET),
         Item.ActionItem(Action.SMART_BONE, IconButton.Icon.CURVE),
-        Item.ActionItem(Action.BIND_POINTS, IconButton.Icon.BONE_BIND),
+        Item.ToolItem(CanvasView.Tool.BIND_POINTS, IconButton.Icon.BONE_BIND),
         Item.ActionItem(Action.ADD_WEIGHT, IconButton.Icon.SHAPE_ADD),
         Item.ActionItem(Action.UNBIND_POINTS, IconButton.Icon.BONE_UNBIND),
         Item.ActionItem(Action.BONE_SETTINGS, IconButton.Icon.OPTIONS),

@@ -33,7 +33,7 @@ class CanvasView @JvmOverloads constructor(
         CURVATURE, ERASE_EDGE, PAINT_BUCKET,
         MAGNET, POINT_REDUCTION, SCATTER_BRUSH, PERSPECTIVE_POINTS, SHEAR_POINTS, BEND_POINTS, NOISE,
         LAYER_TRANSFORM, LAYER_ORIGIN, LAYER_ROTATE, LAYER_SHEAR, LAYER_Z,
-        BONE_ADD, BONE_ROTATE, BONE_SCALE, BONE_MOVE,
+        BONE_ADD, BONE_ROTATE, BONE_SCALE, BONE_MOVE, BIND_POINTS,
         LINE_WIDTH, STROKE_EXPOSURE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_PAN_TILT
     }
 
@@ -374,7 +374,8 @@ class CanvasView @JvmOverloads constructor(
         Tool.CURVE, Tool.SELECT_POINT, Tool.TRANSFORM_POINTS, Tool.CURVATURE,
         Tool.ERASE_EDGE, Tool.PAINT_BUCKET, Tool.MAGNET, Tool.POINT_REDUCTION,
         Tool.SCATTER_BRUSH, Tool.PERSPECTIVE_POINTS, Tool.SHEAR_POINTS,
-        Tool.BEND_POINTS, Tool.NOISE, Tool.LINE_WIDTH, Tool.STROKE_EXPOSURE
+        Tool.BEND_POINTS, Tool.NOISE, Tool.LINE_WIDTH, Tool.STROKE_EXPOSURE,
+        Tool.BIND_POINTS
     )
 
     override fun onDraw(canvas: Canvas) {
@@ -416,8 +417,8 @@ class CanvasView @JvmOverloads constructor(
         centerPaint.strokeWidth = 1.2f * resources.displayMetrics.density
         canvas.drawLine(centre.x - arm, centre.y, centre.x + arm, centre.y, centerPaint)
         canvas.drawLine(centre.x, centre.y - arm, centre.x, centre.y + arm, centerPaint)
-        drawVectorEditorOverlay(canvas)
         drawBoneOverlay(canvas)
+        drawVectorEditorOverlay(canvas)
     }
 
     /**
@@ -680,7 +681,8 @@ class CanvasView @JvmOverloads constructor(
     private fun drawBoneOverlay(canvas: Canvas) {
         // The Bone page shows the skeleton whatever the active tool, so bind
         // and weight work happens against a visible rig.
-        if (!showBoneOverlay && tool != Tool.BONE_ADD && tool != Tool.BONE_ROTATE) return
+        if (!showBoneOverlay && tool != Tool.BONE_ADD && tool != Tool.BONE_ROTATE &&
+            tool != Tool.BIND_POINTS) return
         val layer = NativeEngine.activeLayer()
         val count = NativeEngine.boneCount(layer)
         if (count == 0) return
@@ -720,40 +722,62 @@ class CanvasView @JvmOverloads constructor(
             bonePaint.color = Color.parseColor("#55FFFFFF")
             bonePaint.strokeWidth = 1f * density
             canvas.drawLine(restH.x, restH.y, restT.x, restT.y, bonePaint)
-            bonePaint.color = when {
+            val poseColor = when {
                 !inSet -> Color.parseColor("#33FFFFFF")
                 active -> Color.parseColor("#FFFF6D00")
                 boneColor != 0 -> boneColor
-                else -> Color.parseColor("#FFBDBDBD")
+                else -> Color.parseColor("#FF90A4AE")
             }
+            bonePaint.color = poseColor
             bonePaint.strokeWidth = 2f * density
-            canvas.drawLine(poseH.x, poseH.y, poseT.x, poseT.y, bonePaint)
-            if (!inSet) continue
-            boneFillPaint.color = bonePaint.color
+            if (!inSet) {
+                canvas.drawLine(poseH.x, poseH.y, poseT.x, poseT.y, bonePaint)
+                continue
+            }
             if (isPin) {
                 // A pin has no direction: show it as a ring instead of a bone.
-                bonePaint.strokeWidth = 2f * density
                 canvas.drawCircle(poseH.x, poseH.y, 5f * density, bonePaint)
                 canvas.drawLine(poseH.x - 7 * density, poseH.y,
                     poseH.x + 7 * density, poseH.y, bonePaint)
                 canvas.drawLine(poseH.x, poseH.y - 7 * density,
                     poseH.x, poseH.y + 7 * density, bonePaint)
             } else {
-                canvas.drawCircle(poseH.x, poseH.y, 3.5f * density, boneFillPaint)
-            }
-            if (!isPin) {
-                val angle = atan2(poseT.y - poseH.y, poseT.x - poseH.x)
-                val wing = 4f * density
-                val tip = Pt(poseT.x + kotlin.math.cos(angle) * wing,
-                    poseT.y + kotlin.math.sin(angle) * wing)
-                val a1 = Pt(poseT.x + kotlin.math.cos(angle + 2.5f) * wing,
-                    poseT.y + kotlin.math.sin(angle + 2.5f) * wing)
-                val a2 = Pt(poseT.x + kotlin.math.cos(angle - 2.5f) * wing,
-                    poseT.y + kotlin.math.sin(angle - 2.5f) * wing)
-                val tri = android.graphics.Path().apply {
-                    moveTo(tip.x, tip.y); lineTo(a1.x, a1.y); lineTo(a2.x, a2.y); close()
+                // Moho-style bone: a filled tapered shape, wide at the head
+                // joint and narrowing to a point at the tail, with a dark
+                // outline and joint circles -- recognisable at a glance
+                // against the artwork, like Moho's bone layer display.
+                val dx = poseT.x - poseH.x
+                val dy = poseT.y - poseH.y
+                val len = hypot(dx, dy)
+                if (len > 1f) {
+                    val ux = dx / len; val uy = dy / len
+                    val px = -uy; val py = ux
+                    val w0 = 4.2f * density
+                    val w1 = 2.4f * density
+                    val mx = poseH.x + ux * len * 0.32f
+                    val my = poseH.y + uy * len * 0.32f
+                    val shape = android.graphics.Path().apply {
+                        moveTo(poseH.x + px * w0, poseH.y + py * w0)
+                        lineTo(mx + px * w1, my + py * w1)
+                        lineTo(poseT.x, poseT.y)
+                        lineTo(mx - px * w1, my - py * w1)
+                        lineTo(poseH.x - px * w0, poseH.y - py * w0)
+                        close()
+                    }
+                    boneFillPaint.color = Color.argb(200,
+                        Color.red(poseColor), Color.green(poseColor),
+                        Color.blue(poseColor))
+                    canvas.drawPath(shape, boneFillPaint)
+                    bonePaint.color = Color.argb(170, 0, 0, 0)
+                    bonePaint.strokeWidth = 1f * density
+                    canvas.drawPath(shape, bonePaint)
+                    boneFillPaint.color = poseColor
+                    canvas.drawCircle(poseH.x, poseH.y, 3.6f * density, boneFillPaint)
+                    bonePaint.color = Color.argb(220, 255, 255, 255)
+                    canvas.drawCircle(poseH.x, poseH.y, 3.6f * density, bonePaint)
+                    boneFillPaint.color = poseColor
+                    canvas.drawCircle(poseT.x, poseT.y, 2.1f * density, boneFillPaint)
                 }
-                canvas.drawPath(tri, boneFillPaint)
             }
             // Label bones flagged to show their name, plus the selected one.
             if (active || (boneInfo.getOrNull(18) ?: "0") == "1") {
@@ -1178,10 +1202,11 @@ class CanvasView @JvmOverloads constructor(
                 start = Pt(x, y); last = start
                 // One undo step per gesture: snapshot before the tool changes
                 // anything. Select Points only selects, so it is skipped.
-                if (tool != Tool.SELECT_POINT) NativeEngine.pushUndo()
+                if (tool != Tool.SELECT_POINT && tool != Tool.BIND_POINTS)
+                    NativeEngine.pushUndo()
                 // Grab a Bezier handle of the selected point before the tool
                 // gets the event, so handles can always be manipulated.
-                if (tool in vectorTools && showHandles) {
+                if (tool in vectorTools && tool != Tool.BIND_POINTS && showHandles) {
                     val hp = NativeEngine.vectorSelectedPath()
                     val ha = NativeEngine.vectorSelectedAnchor()
                     if (hp >= 0 && ha >= 0) {
@@ -1378,7 +1403,7 @@ class CanvasView @JvmOverloads constructor(
                         }
                         refreshVectorSelection()
                     }
-                    Tool.SELECT_POINT -> {
+                    Tool.SELECT_POINT, Tool.BIND_POINTS -> {
                         // LK_SelectPoints: a drag is a marquee; a tap selects
                         // the point, curve or filled shape under the finger.
                         marqueeStart = start
@@ -1641,7 +1666,7 @@ class CanvasView @JvmOverloads constructor(
                             moveLayerOrigin(local.x, local.y)
                         }
                     }
-                    Tool.SELECT_POINT -> {
+                    Tool.SELECT_POINT, Tool.BIND_POINTS -> {
                         val s = marqueeStart
                         if (s != null) {
                             marqueeEnd = Pt(x, y)
@@ -1845,7 +1870,7 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.INSERT_POINT -> { activeAnchor = -1; refreshVectorSelection() }
                     Tool.SCATTER_BRUSH -> { draft.clear(); onCommit?.invoke() }
-                    Tool.SELECT_POINT -> {
+                    Tool.SELECT_POINT, Tool.BIND_POINTS -> {
                         val s = marqueeStart
                         if (s != null && event.actionMasked == MotionEvent.ACTION_UP) {
                             val end = marqueeEnd ?: Pt(x, y)
@@ -1856,6 +1881,16 @@ class CanvasView @JvmOverloads constructor(
                                 NativeEngine.vectorSelectAt(
                                     x, y, tolerance(), marqueeAdd,
                                     hasMeta(event, KeyEvent.META_CTRL_ON))
+                                // In Bind Points mode a tap that hits no point
+                                // picks the bone under the finger instead, so
+                                // the target bone can be changed without
+                                // leaving the mode.
+                                if (tool == Tool.BIND_POINTS &&
+                                    NativeEngine.vectorSelectedAnchor() < 0) {
+                                    val layer = NativeEngine.activeLayer()
+                                    val best = nearestBone(x, y)
+                                    if (best >= 0) NativeEngine.selectBone(layer, best)
+                                }
                             }
                             refreshVectorSelection()
                         }

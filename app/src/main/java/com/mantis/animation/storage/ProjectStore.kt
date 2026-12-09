@@ -14,12 +14,13 @@ object ProjectStore {
     // Samples button on Home can restore them after a delete.
     private val SAMPLE_FILES = listOf(
         "human-character.mvector" to "samples/human-character.mvector",
-        "tutorial-character.mvector" to "samples/tutorial-character.mvector"
+        "tutorial-character.mvector" to "samples/tutorial-character.mvector",
+        "head-turn-360.mvector" to "samples/head-turn-360.mvector"
     )
 
     fun ensureSamples(ctx: Context, force: Boolean = false) {
         val prefs = ctx.getSharedPreferences("mantis_samples", Context.MODE_PRIVATE)
-        if (!force && prefs.getBoolean("seeded_v4", false)) return
+        if (!force && prefs.getBoolean("seeded_v5", false)) return
         val dir = Paths.projects(ctx)
         for ((destName, assetPath) in SAMPLE_FILES) {
             try {
@@ -30,7 +31,7 @@ object ProjectStore {
                 android.util.Log.w("ProjectStore", "sample $assetPath missing: $e")
             }
         }
-        prefs.edit().putBoolean("seeded_v4", true).apply()
+        prefs.edit().putBoolean("seeded_v5", true).apply()
     }
 
     fun list(ctx: Context): List<File> =

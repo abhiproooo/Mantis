@@ -59,3 +59,33 @@ the torso was unfilled): legs/shoes and arms now paint behind the torso,
 sleeves break to skin at the elbow, ears/nose added, bigger eyes/mouth,
 hat aligned to the hairline. Rest-frame renders were checked with a local
 rasterizer before shipping.
+
+## Head Turn 360 (MoeU33 series, Parts 1+2)
+Built from the videos themselves (transcript + frame review): Part 1
+"Split the character / Start tracing / Set bones / Set smart bones",
+Part 2 "Head turn right / left / up-and-down / Turn the collar / Pupil
+controller". The girl: orange bob, blunt bangs with two spikes, sideburn
+locks, green eyes, blush, cream top with navy collar and gold button.
+Mantis mapping: BackHair mass behind; Face/Eyes/Nose/Mouth/Hair as switch
+stacks with one child per turn stage (front, 3/4, profile, back, profile,
+3/4) plus per-feature TX/visibility keys; Head bone layer (neck/head/jaw/
+hair bones) carrying the features; head bone is a smart bone driving the
+mouth talk switch; hidden turnDial bone is a smart bone driving pupil TX.
+150 frames @25fps loop. Honest shortcuts vs Moho: the turn itself uses
+stage switches + layer keys instead of Moho's masking + bone-constraint
+turn (Part 2's mask tricks have no 1:1 equivalent here), and the drawing
+is traced by eye from the video frames, not the artist's source file.
+
+## Moho panels vs Mantis (checked this round)
+- Layers panel (right dock, eye/lock rows): Mantis Layers dock matches,
+  plus hold-drag grouping this session.
+- Timeline (bottom, channel rows + graph): Mantis Timeline has Channels /
+  Sequencer / Graph tabs over the same key data the sample uses.
+- Styles: named styles (Skin/Hair/Cream/Navy/Gold) drive the sample paths.
+- Bone display: Mantis bone overlay now draws Moho-style tapered bones
+  (wide at head joint, point at tail, joint circles, dark outline) instead
+  of plain lines; rest pose stays faint, labels show per bone_label.
+- Bind Points: was an instant action that needed points pre-selected in
+  another tool -- unusable from the Bone panel. It is now a real tool mode
+  (points visible/selectable, bones underneath, tap bone to retarget,
+  "Bind selected" in the options bar; +Weight/Unbind enter the mode first).
