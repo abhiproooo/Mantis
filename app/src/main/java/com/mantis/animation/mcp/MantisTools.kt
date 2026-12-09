@@ -100,6 +100,7 @@ class MantisTools(private val context: Context) {
             .put("followLayer", info.getOrNull(26)?.toIntOrNull() ?: -1)
             .put("followU", info.getOrNull(27)?.toFloatOrNull() ?: 0.5f)
             .put("followRotate", (info.getOrNull(28) ?: "0") == "1")
+            .put("image", (info.getOrNull(29) ?: "0") == "1")
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -219,6 +220,7 @@ class MantisTools(private val context: Context) {
                     "Sort this layer's children far-to-near by Z"),
                 "distanceSort" to prop("boolean",
                     "Sort this layer's children by camera distance"),
+                "image" to prop("boolean", "Bitmap/image layer (no vector drawing)"),
                 "followLayer" to prop("integer",
                     "Layer whose first path this layer follows, -1 none"),
                 "followU" to prop("number", "Position along the path, 0..1"),
@@ -260,6 +262,8 @@ class MantisTools(private val context: Context) {
                         args.optBoolean("depthSort", (info.getOrNull(23) ?: "0") == "1"),
                         args.optBoolean("distanceSort", (info.getOrNull(24) ?: "0") == "1"))
                 }
+                if (args.has("image"))
+                    NativeEngine.setLayerImage(id, args.getBoolean("image"))
                 if (args.has("followLayer") || args.has("followU") ||
                     args.has("followRotate")) {
                     val info = NativeEngine.layerInfo(id).split("|")

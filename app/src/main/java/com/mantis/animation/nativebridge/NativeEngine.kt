@@ -294,6 +294,8 @@ object NativeEngine {
     external fun setLayerDepthSort(id: Int, depth: Boolean, distance: Boolean)
     /** Pin this layer's pivot to a point along another layer's first path. */
     external fun setLayerFollow(id: Int, layer: Int, u: Float, rotate: Boolean)
+    /** Marks a layer as a bitmap/image layer (no vector drawing into it). */
+    external fun setLayerImage(id: Int, value: Boolean)
     external fun setLayerShading(
         id: Int, angle: Float, offset: Float, blur: Float, color: Int
     )

@@ -224,6 +224,9 @@ struct Layer {
     // layer expanded by this many paper units, drawn beneath the art.
     float outlineWidth = 0.0f;
     int outlineColor = 0xFF000000;
+    // Bitmap/image layer: holds an imported picture. Vector drawing tools
+    // refuse to draw into it (Moho keeps the picture on its own layer).
+    bool isImage = false;
     // Follow-curve constraint: this layer's pivot rides a point at
     // parameter u along the first path of another layer, optionally
     // aligning its X axis with the curve tangent.
@@ -2845,6 +2848,7 @@ std::string serialize() {
         if (l.frameByFrame) o << "|Y1";
         if (l.depthSort || l.distanceSort)
             o << "|S" << (l.depthSort ? 1 : 0) << "," << (l.distanceSort ? 1 : 0);
+        if (l.isImage) o << "|I1";
         if (l.followLayer >= 0)
             o << "|U" << l.followLayer << "," << l.followU
               << "," << (l.followRotate ? 1 : 0);
@@ -3062,6 +3066,10 @@ void load(const std::string& data) {
                     std::vector<std::string> sp = split(kv.substr(1), ',');
                     if (sp.size() > 0) l.depthSort = std::atoi(sp[0].c_str()) != 0;
                     if (sp.size() > 1) l.distanceSort = std::atoi(sp[1].c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'I') {
+                    l.isImage = std::atoi(kv.substr(1).c_str()) != 0;
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'U') {
@@ -3951,10 +3959,17 @@ JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_addImage(
         JNIEnv* env, jclass, jstring name, jfloat x, jfloat y, jfloat w, jfloat h) {
     const char* chars = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    ensureLayers();
     Shape s;
     s.type = 6;
     s.text = chars ? chars : "";
     s.color = 0xFFFFFFFF;
+    // The picture belongs to the active layer (the importer activates the
+    // new image layer first); defaulting to layer 0 put every import on
+    // the first layer.
+    s.layerId = g.layers.empty() ? 0
+        : std::max(0, std::min(g.activeLayer,
+            static_cast<int>(g.layers.size()) - 1));
     // Four corners so rotation, shear and perspective map the picture.
     s.pts = {Pt{x, y}, Pt{x + w, y}, Pt{x + w, y + h}, Pt{x, y + h}};
     addShape(currentFrame(), s);
@@ -7099,7 +7114,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << l.shadingAngle << "," << l.shadingOffset << ","
       << l.shadingBlur << "," << l.shadingColor
       << "|" << l.followLayer << "|" << l.followU
-      << "|" << (l.followRotate ? 1 : 0);
+      << "|" << (l.followRotate ? 1 : 0)
+      << "|" << (l.isImage ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -7141,6 +7157,14 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerShading(
     l.shadingOffset = std::max(0.0f, std::min(0.5f, offset));
     l.shadingBlur = std::max(0.0f, std::min(0.5f, blur));
     l.shadingColor = color;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerImage(
+        JNIEnv*, jclass, jint id, jboolean value) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].isImage = value == JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL

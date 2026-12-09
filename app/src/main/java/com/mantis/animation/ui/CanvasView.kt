@@ -37,6 +37,17 @@ class CanvasView @JvmOverloads constructor(
         LINE_WIDTH, STROKE_EXPOSURE, CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_PAN_TILT
     }
 
+    companion object {
+        // Tools that create artwork; refused on image/switch/group layers.
+        private val CREATING_TOOLS = setOf(
+            Tool.BRUSH, Tool.SMUDGE, Tool.BLUR, Tool.FREEHAND, Tool.BLOB_BRUSH,
+            Tool.SCATTER_BRUSH, Tool.LINE, Tool.RECT, Tool.ELLIPSE,
+            Tool.VECTOR_LINE, Tool.VECTOR_RECT, Tool.VECTOR_ELLIPSE,
+            Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND,
+            Tool.CURVE, Tool.INSERT_POINT, Tool.TEXT, Tool.PAINT_BUCKET, Tool.FILL
+        )
+    }
+
     var frameIndex: Int = 0
     var aspect: Float = 16f / 9f
     var tool: Tool = Tool.BRUSH
@@ -1096,6 +1107,35 @@ class CanvasView @JvmOverloads constructor(
             val local = activeLayerToLocal(x, y)
             x = local.x
             y = local.y
+        }
+
+        // Layer-type rules, as in Moho: bitmap (image) layers and switch /
+        // group layers hold no vector drawing. Drawing tools refuse with a
+        // message instead of silently adding art to the wrong layer, while
+        // transform/selection tools keep working on them.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && tool in CREATING_TOOLS) {
+            val layer = NativeEngine.activeLayer()
+            val info = NativeEngine.layerInfo(layer).split("|")
+            val isImage = (info.getOrNull(29) ?: "0") == "1"
+            val isSwitch = (info.getOrNull(10) ?: "0") == "1"
+            var blocked: String? = when {
+                isImage -> "Image layer — draw on a vector layer instead"
+                isSwitch -> "Switch layer — select a child layer to draw"
+                else -> null
+            }
+            if (blocked == null && NativeEngine.boneCount(layer) == 0) {
+                for (i in 0 until NativeEngine.layerCount()) {
+                    if ((NativeEngine.layerInfo(i).split("|").getOrNull(3)
+                            ?.toIntOrNull() ?: -1) == layer) {
+                        blocked = "Group layer — select a child layer to draw"
+                        break
+                    }
+                }
+            }
+            if (blocked != null) {
+                toast(blocked)
+                return true
+            }
         }
 
         when (event.actionMasked) {

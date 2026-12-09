@@ -3051,6 +3051,7 @@ class EditorActivity : Activity() {
             })
             val type = when {
                 (info.getOrNull(10) ?: "0") == "1" -> "S"
+                (info.getOrNull(29) ?: "0") == "1" -> "I"
                 (info.getOrNull(11)?.toIntOrNull() ?: 0) > 0 -> "B"
                 layerHasChildren(i) -> "G"
                 else -> "V"
@@ -3853,10 +3854,18 @@ class EditorActivity : Activity() {
                     ?: throw IllegalStateException("cannot convert the image")
                 runOnUiThread {
                     NativeEngine.pushUndo()
+                    // Moho puts an imported PNG on its own new bitmap layer,
+                    // never into the layer being drawn on.
+                    val id = NativeEngine.addLayer()
+                    NativeEngine.setLayerImage(id, true)
+                    NativeEngine.renameLayer(id,
+                        display.substringBeforeLast('.').ifBlank { "Image" })
+                    NativeEngine.selectLayer(id)
                     NativeEngine.uploadImage(dest.name, argb)
-                    // Keep the aspect: half the canvas tall, centred.
-                    val h = 0.5f
-                    val w = h * bmp.width / bmp.height.coerceAtLeast(1)
+                    // Keep the aspect, fit inside 90% of the canvas, centred.
+                    var h = 0.5f
+                    var w = h * bmp.width / bmp.height.coerceAtLeast(1)
+                    if (w > 0.9f) { w = 0.9f; h = w * bmp.height / bmp.width.coerceAtLeast(1) }
                     NativeEngine.addImage(dest.name, 0.5f - w / 2f, 0.5f - h / 2f, w, h)
                     if (argb !== bmp) argb.recycle()
                     bmp.recycle()
