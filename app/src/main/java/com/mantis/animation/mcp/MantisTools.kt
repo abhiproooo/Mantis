@@ -315,6 +315,38 @@ class MantisTools(private val context: Context) {
                 layerJson(id)
             }
         },
+        Tool("layer.group", "Group several layers under a new group layer.",
+            schema(mapOf(
+                "layers" to JSONObject()
+                    .put("type", "array")
+                    .put("description", "Layer ids to group")
+                    .put("items", prop("integer", "Layer id")),
+                "name" to prop("string", "Group name, default 'Group N'")
+            ), listOf("layers"))) { args ->
+            onUi {
+                val arr = args.getJSONArray("layers")
+                require(arr.length() > 0) { "no layers given" }
+                val selected = ArrayList<Int>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.getInt(i)
+                    require(id in 0 until NativeEngine.layerCount()) {
+                        "layer $id does not exist"
+                    }
+                    if (id !in selected) selected.add(id)
+                }
+                NativeEngine.pushUndo()
+                val group = NativeEngine.addLayer()
+                NativeEngine.renameLayer(group,
+                    args.optString("name", "Group ${group + 1}"))
+                for (id in selected) {
+                    val parent = NativeEngine.layerInfo(id).split("|")
+                        .getOrNull(3)?.toIntOrNull() ?: -1
+                    if (parent !in selected) NativeEngine.setLayerParent(id, group)
+                }
+                NativeEngine.selectLayer(group)
+                JSONObject().put("group", group).put("layers", selected)
+            }
+        },
         Tool("keyframe.batch", "Set several layer channel keys on one frame at once.",
             schema(mapOf(
                 "layer" to prop("integer", "Layer id"),

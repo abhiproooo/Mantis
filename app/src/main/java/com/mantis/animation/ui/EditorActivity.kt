@@ -3007,9 +3007,69 @@ class EditorActivity : Activity() {
         renderLayers()
     }
 
+    // Multi-selected layers for group creation (long-press a layer row).
+    private var layerMultiMode = false
+    private val multiSelectedLayers = mutableSetOf<Int>()
+
+    private fun toggleLayerMulti(i: Int) {
+        if (i in multiSelectedLayers) multiSelectedLayers.remove(i)
+        else multiSelectedLayers.add(i)
+        renderLayers()
+    }
+
+    /** Groups the multi-selected layers under a new group layer. */
+    private fun groupSelectedLayers() {
+        val selected = multiSelectedLayers.filter {
+            it in 0 until NativeEngine.layerCount()
+        }.sorted()
+        if (selected.isEmpty()) return
+        NativeEngine.pushUndo()
+        val group = NativeEngine.addLayer()
+        NativeEngine.renameLayer(group, "Group ${group + 1}")
+        // Only roots of the selection move to the group; layers whose parent
+        // is also selected keep their internal hierarchy.
+        for (i in selected) {
+            val parent = NativeEngine.layerInfo(i).split("|")
+                .getOrNull(3)?.toIntOrNull() ?: -1
+            if (parent !in selected)
+                NativeEngine.setLayerParent(i, group)
+        }
+        NativeEngine.selectLayer(group)
+        multiSelectedLayers.clear()
+        layerMultiMode = false
+        canvas.invalidate(); renderLayers(); renderTimeline()
+        toast("Grouped ${selected.size} layers")
+    }
+
     /** Vertical Layers dock, like Moho: eye, lock, colour, name, kind. */
     private fun renderLayers() {
         layerRow.removeAllViews()
+        multiSelectedLayers.retainAll { it in 0 until NativeEngine.layerCount() }
+        if (layerMultiMode) {
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(this@EditorActivity, 2), 0,
+                    Ui.dp(this@EditorActivity, 2), Ui.dp(this@EditorActivity, 4))
+            }
+            bar.addView(optionChip(
+                "Group (${multiSelectedLayers.size})", multiSelectedLayers.isNotEmpty()) {
+                groupSelectedLayers()
+            })
+            bar.addView(optionChip("Cancel") {
+                multiSelectedLayers.clear()
+                layerMultiMode = false
+                renderLayers()
+            })
+            bar.addView(TextView(this).apply {
+                text = "Tap layers to multi-select"
+                textSize = 9f
+                setTextColor(Color.parseColor("#FFB0BEC5"))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            layerRow.addView(bar)
+        }
         val active = NativeEngine.activeLayer()
         for (i in 0 until NativeEngine.layerCount()) {
             val info = NativeEngine.layerInfo(i).split("|")
@@ -3023,19 +3083,39 @@ class EditorActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(Ui.dp(this@EditorActivity, 2), 0, Ui.dp(this@EditorActivity, 2), 0)
                 background = Ui.rounded(this@EditorActivity,
-                    if (i == active) Color.parseColor("#FFFF6D00")
-                    else Color.parseColor("#FF2C2C2C"), 6)
+                    when {
+                        i == active -> Color.parseColor("#FFFF6D00")
+                        i in multiSelectedLayers -> Color.parseColor("#FF00695C")
+                        else -> Color.parseColor("#FF2C2C2C")
+                    }, 6)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@EditorActivity, 26))
                     .apply { setMargins(0, 0, 0, Ui.dp(this@EditorActivity, 2)) }
                 setOnClickListener {
-                    NativeEngine.selectLayer(i)
-                    renderLayers(); renderTimeline()
+                    if (layerMultiMode) toggleLayerMulti(i)
+                    else {
+                        NativeEngine.selectLayer(i)
+                        renderLayers(); renderTimeline()
+                    }
                 }
                 setOnLongClickListener {
-                    showLayerDashboard(i)
+                    if (layerMultiMode) {
+                        toggleLayerMulti(i)
+                    } else {
+                        // Long-press starts multi-selection for grouping; the
+                        // layer dashboard stays on the dock's ⋮ button.
+                        layerMultiMode = true
+                        multiSelectedLayers.add(i)
+                        renderLayers()
+                        toast("Multi-select: tap layers, then Group")
+                    }
                     true
                 }
+            }
+            if (layerMultiMode) {
+                row.addView(layerCell(if (i in multiSelectedLayers) "☑" else "☐") {
+                    toggleLayerMulti(i)
+                })
             }
             row.addView(layerCell(if (visible) "◉" else "○") {
                 setLayerVisible(i, !visible)
