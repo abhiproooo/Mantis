@@ -92,11 +92,11 @@ body_paths = []
 body_paths.append(make_path(closed_smooth([
     (0.468,0.335),(0.532,0.335),(0.560,0.375),(0.578,0.480),(0.560,0.545),
     (0.535,0.560),(0.465,0.560),(0.440,0.545),(0.422,0.480),(0.440,0.375)]),
-    True, 0, 0, 3.0, 1, style_index("Shirt")))
+    True, True, 0, 3.0, 1, style_index("Shirt")))
 # neck
 body_paths.append(make_path(closed_smooth([
     (0.484,0.315),(0.516,0.315),(0.516,0.360),(0.484,0.360)]),
-    True, 0, 0, 3.0, 1, style_index("Skin")))
+    True, True, 0, 3.0, 1, style_index("Skin")))
 # head
 body_paths.append(make_path(oval(0.500,0.252,0.076,0.088), True,True,0,3.0,1,style_index("Skin")))
 # hair cap
@@ -108,31 +108,31 @@ body_paths.append(make_path(closed_smooth([
 body_paths.append(make_path(closed_smooth([
     (0.442,0.360),(0.398,0.405),(0.386,0.480),(0.400,0.545),(0.432,0.550),
     (0.438,0.470),(0.452,0.405)]), True,True,0,3.0,1,style_index("Shirt")))
-body_paths.append(make_path(oval(0.416,0.578,0.024,0.028), True,True,0,3.0,1,style_index("Skin")))
+body_paths.append(make_path(oval(0.416,0.578,0.024,0.028,n=10), True,True,0,3.0,1,style_index("Skin")))
 # arm R
 body_paths.append(make_path(closed_smooth([
     (0.558,0.360),(0.602,0.405),(0.614,0.480),(0.600,0.545),(0.568,0.550),
     (0.562,0.470),(0.548,0.405)]), True,True,0,3.0,1,style_index("Shirt")))
-body_paths.append(make_path(oval(0.584,0.578,0.024,0.028), True,True,0,3.0,1,style_index("Skin")))
+body_paths.append(make_path(oval(0.584,0.578,0.024,0.028,n=10), True,True,0,3.0,1,style_index("Skin")))
 # leg L (pants), shoe L
 body_paths.append(make_path(closed_smooth([
     (0.446,0.545),(0.498,0.545),(0.492,0.700),(0.488,0.855),(0.452,0.855),
     (0.448,0.700)]), True,True,0,3.0,1,style_index("Pants")))
-body_paths.append(make_path(oval(0.470,0.878,0.034,0.017), True,True,0,3.0,1,style_index("Pants")))
+body_paths.append(make_path(oval(0.470,0.878,0.034,0.017,n=10), True,True,0,3.0,1,style_index("Pants")))
 # leg R
 body_paths.append(make_path(closed_smooth([
     (0.502,0.545),(0.554,0.545),(0.552,0.700),(0.548,0.855),(0.512,0.855),
     (0.508,0.700)]), True,True,0,3.0,1,style_index("Pants")))
-body_paths.append(make_path(oval(0.530,0.878,0.034,0.017), True,True,0,3.0,1,style_index("Pants")))
+body_paths.append(make_path(oval(0.530,0.878,0.034,0.017,n=10), True,True,0,3.0,1,style_index("Pants")))
 
 shadow_path = make_path(oval(0.500,0.905,0.130,0.020), True,
                         argb(0x66000000), argb(0x66000000), 0.0, 0)
 shadow_path['hasOutline'] = False
 
 eyes_open = [
-    make_path(oval(0.470,0.252,0.016,0.020), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
+    make_path(oval(0.470,0.252,0.016,0.020,n=8), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
     make_path(oval(0.470,0.254,0.007,0.009), True, argb(0xFF262626), argb(0xFF262626), 0.0, 3),
-    make_path(oval(0.530,0.252,0.016,0.020), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
+    make_path(oval(0.530,0.252,0.016,0.020,n=8), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
     make_path(oval(0.530,0.254,0.007,0.009), True, argb(0xFF262626), argb(0xFF262626), 0.0, 3),
 ]
 for p in eyes_open: p['hasOutline'] = (p['width'] > 0)
@@ -144,8 +144,8 @@ eyes_closed = [
 ]
 mouth_closed = [make_path(open_smooth([(0.482,0.296),(0.500,0.302),(0.518,0.296)]),
                           False, 0, STROKE, 2.5, 6)]
-mouth_open = [make_path(oval(0.500,0.300,0.016,0.013), True, argb(0xFF7A3B2E), STROKE, 2.0, 7)]
-mouth_o = [make_path(oval(0.500,0.300,0.009,0.011), True, argb(0xFF7A3B2E), STROKE, 2.0, 8)]
+mouth_open = [make_path(oval(0.500,0.300,0.016,0.013,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 7)]
+mouth_o = [make_path(oval(0.500,0.300,0.009,0.011,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 8)]
 
 # ---------- bones (tutorial: Basic rigging / Parenting / Foot controls / Link bones) ----------
 # world joints at rest
@@ -274,10 +274,13 @@ add_layer("MouthO", 5, 0xFFEF5350)                                              
 
 def path_token(p):
     seg_count = len(p['anchors']) if p['closed'] else max(0, len(p['anchors'])-1)
+    fc = p['fill']
+    fill_color = fc if (isinstance(fc, int) and not isinstance(fc, bool) and (fc > 1 or fc < 0)) else (
+        STYLES[p['style']][1] if p.get('style', -1) >= 0 else argb(0xFF000000))
     head = "|".join([str(1 if p['closed'] else 0),
                      str(1 if p.get('fill',0) else 0),
                      str(1 if p.get('hasOutline',True) else 0),
-                     str(p['fill']), str(p['stroke']), fmt(p['width']),
+                     str(fill_color), str(p['stroke']), fmt(p['width']),
                      str(len(p['anchors'])), str(seg_count), str(p['layerId']),
                      "0", "1", str(p.get('style',-1))])
     tok = "V" + head

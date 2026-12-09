@@ -95,11 +95,11 @@ body_paths = []
 body_paths.append(make_path(closed_smooth([
     (0.420,0.350),(0.580,0.350),(0.600,0.400),(0.620,0.520),(0.580,0.580),
     (0.500,0.590),(0.420,0.590),(0.360,0.560),(0.340,0.500),(0.360,0.420)]),
-    True, 0, 0, 3.0, 1, style_index("Shirt")))
+    True, True, 0, 3.0, 1, style_index("Shirt")))
 # neck
 body_paths.append(make_path(closed_smooth([
     (0.490,0.330),(0.510,0.330),(0.510,0.380),(0.490,0.380)]),
-    True, 0, 0, 3.0, 1, style_index("Skin")))
+    True, True, 0, 3.0, 1, style_index("Skin")))
 # head
 body_paths.append(make_path(oval(0.500,0.260,0.085,0.100), True,True,0,3.0,1,style_index("Skin")))
 # hair cap
@@ -111,22 +111,22 @@ body_paths.append(make_path(closed_smooth([
 body_paths.append(make_path(closed_smooth([
     (0.410,0.380),(0.370,0.430),(0.360,0.510),(0.380,0.580),(0.415,0.590),
     (0.425,0.515)]), True,True,0,3.0,1,style_index("Shirt")))
-body_paths.append(make_path(oval(0.380,0.600,0.022,0.030), True,True,0,3.0,1,style_index("Skin")))
+body_paths.append(make_path(oval(0.380,0.600,0.022,0.030,n=10), True,True,0,3.0,1,style_index("Skin")))
 # arm R
 body_paths.append(make_path(closed_smooth([
     (0.590,0.380),(0.630,0.430),(0.640,0.510),(0.620,0.580),(0.585,0.590),
     (0.575,0.515)]), True,True,0,3.0,1,style_index("Shirt")))
-body_paths.append(make_path(oval(0.620,0.600,0.022,0.030), True,True,0,3.0,1,style_index("Skin")))
+body_paths.append(make_path(oval(0.620,0.600,0.022,0.030,n=10), True,True,0,3.0,1,style_index("Skin")))
 # leg L (pants), shoe L
 body_paths.append(make_path(closed_smooth([
     (0.430,0.560),(0.490,0.560),(0.485,0.720),(0.480,0.880),(0.445,0.880),
     (0.435,0.720)]), True,True,0,3.0,1,style_index("Pants")))
-body_paths.append(make_path(oval(0.465,0.895,0.032,0.015), True,True,0,3.0,1,style_index("Pants")))
+body_paths.append(make_path(oval(0.465,0.895,0.032,0.015,n=10), True,True,0,3.0,1,style_index("Pants")))
 # leg R
 body_paths.append(make_path(closed_smooth([
     (0.510,0.560),(0.570,0.560),(0.575,0.720),(0.570,0.880),(0.525,0.880),
     (0.515,0.720)]), True,True,0,3.0,1,style_index("Pants")))
-body_paths.append(make_path(oval(0.535,0.895,0.032,0.015), True,True,0,3.0,1,style_index("Pants")))
+body_paths.append(make_path(oval(0.535,0.895,0.032,0.015,n=10), True,True,0,3.0,1,style_index("Pants")))
 
 shadow_path = make_path(oval(0.500,0.910,0.135,0.022), True,
                         argb(0x66000000), argb(0x66000000), 0.0, 0)
@@ -147,13 +147,13 @@ eyes_closed = [
 ]
 mouth_closed = [make_path(open_smooth([(0.482,0.300),(0.500,0.308),(0.518,0.300)]),
                           False, 0, STROKE, 2.5, 6)]
-mouth_open = [make_path(oval(0.500,0.310,0.016,0.014), True, argb(0xFF7A3B2E), STROKE, 2.0, 7)]
-mouth_o = [make_path(oval(0.500,0.310,0.009,0.012), True, argb(0xFF7A3B2E), STROKE, 2.0, 8)]
+mouth_open = [make_path(oval(0.500,0.310,0.016,0.014,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 7)]
+mouth_o = [make_path(oval(0.500,0.310,0.009,0.012,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 8)]
 # Extra visemes as real children of MouthSwitch (indices 3,4,5): A wide-open,
 # E tall, I side-shifted. Starter shapes -- redraw in app to taste.
-mouth_A = [make_path(oval(0.500,0.310,0.018,0.016), True, argb(0xFF7A3B2E), STROKE, 2.0, 9)]
-mouth_E = [make_path(oval(0.500,0.310,0.014,0.017), True, argb(0xFF7A3B2E), STROKE, 2.0, 10)]
-mouth_I = [make_path(oval(0.492,0.314,0.013,0.018), True, argb(0xFF7A3B2E), STROKE, 2.0, 11)]
+mouth_A = [make_path(oval(0.500,0.310,0.018,0.016,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 9)]
+mouth_E = [make_path(oval(0.500,0.310,0.014,0.017,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 10)]
+mouth_I = [make_path(oval(0.492,0.314,0.013,0.018,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 11)]
 # Rigid prop: a cap. Its layer (12) carries |C1,2 -- 100% rigid to the head
 # bone, so the brim tracks every head nod exactly, with no flexi swim.
 hat_paths = [
@@ -306,10 +306,13 @@ add_layer("Hat", -1, 0xFF8D6E63, extra="|C1,2")                                 
 
 def path_token(p):
     seg_count = len(p['anchors']) if p['closed'] else max(0, len(p['anchors'])-1)
+    fc = p['fill']
+    fill_color = fc if (isinstance(fc, int) and not isinstance(fc, bool) and (fc > 1 or fc < 0)) else (
+        STYLES[p['style']][1] if p.get('style', -1) >= 0 else argb(0xFF000000))
     head = "|".join([str(1 if p['closed'] else 0),
                      str(1 if p.get('fill',0) else 0),
                      str(1 if p.get('hasOutline',True) else 0),
-                     str(p['fill']), str(p['stroke']), fmt(p['width']),
+                     str(fill_color), str(p['stroke']), fmt(p['width']),
                      str(len(p['anchors'])), str(seg_count), str(p['layerId']),
                      "0", "1", str(p.get('style',-1))])
     tok = "V" + head

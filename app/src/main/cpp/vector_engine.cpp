@@ -5433,6 +5433,13 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorOverlay(
     g.showHandles = enabled == JNI_TRUE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_layerVisibleAt(
+        JNIEnv*, jclass, jint id, jint frame) {
+    ensureLayers();
+    return layerVisibleAt(id, frame) == JNI_TRUE ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_mantis_animation_nativebridge_NativeEngine_vectorPathCount(JNIEnv*, jclass) {
     return static_cast<jint>(currentFrame().paths.size());

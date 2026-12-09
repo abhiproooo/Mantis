@@ -19,7 +19,7 @@ object ProjectStore {
 
     fun ensureSamples(ctx: Context, force: Boolean = false) {
         val prefs = ctx.getSharedPreferences("mantis_samples", Context.MODE_PRIVATE)
-        if (!force && prefs.getBoolean("seeded_v2", false)) return
+        if (!force && prefs.getBoolean("seeded_v3", false)) return
         val dir = Paths.projects(ctx)
         for ((destName, assetPath) in SAMPLE_FILES) {
             try {
@@ -30,7 +30,7 @@ object ProjectStore {
                 android.util.Log.w("ProjectStore", "sample $assetPath missing: $e")
             }
         }
-        prefs.edit().putBoolean("seeded_v2", true).apply()
+        prefs.edit().putBoolean("seeded_v3", true).apply()
     }
 
     fun list(ctx: Context): List<File> =

@@ -486,9 +486,16 @@ class CanvasView @JvmOverloads constructor(
         selectionPaint.pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
 
         val pathCount = NativeEngine.vectorPathCount()
+        val activeLayer = NativeEngine.activeLayer()
         for (pathId in 0 until pathCount) {
             val pathSelected = NativeEngine.vectorPathSelected(pathId)
             val layerId = NativeEngine.vectorPathLayer(pathId)
+            // Hidden switch alternatives (the other mouths/eyes) are not drawn
+            // as art, so their anchors must not pile up on the visible ones.
+            // The active layer is exempt: pick it in the Layers panel to edit
+            // a hidden alternative's points.
+            if (layerId >= 0 && layerId != activeLayer &&
+                !NativeEngine.layerVisibleAt(layerId, frameIndex)) continue
             val lm = if (layerId >= 0)
                 NativeEngine.layerWorldMatrix(layerId, frameIndex) else FloatArray(0)
             val anchors = NativeEngine.vectorAnchorData(pathId)

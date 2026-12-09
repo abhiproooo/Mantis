@@ -199,6 +199,8 @@ object NativeEngine {
     external fun vectorMergeSelected(): Int
     external fun vectorImportSvg(svg: String): Int
     external fun vectorOverlay(enabled: Boolean)
+    /** Is this layer (incl. switch state) drawn at this frame? */
+    external fun layerVisibleAt(id: Int, frame: Int): Boolean
     external fun vectorPathCount(): Int
     /** Anchor ids of a path, in order (stable across frame copies). */
     external fun vectorAnchorUids(pathId: Int): IntArray
