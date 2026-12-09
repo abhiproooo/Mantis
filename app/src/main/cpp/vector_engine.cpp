@@ -1048,6 +1048,14 @@ void blendWithMode(uint32_t* px, uint32_t color, int mode) {
         static_cast<uint32_t>(rb * 255.0f + 0.5f);
 }
 
+// The engine packs pixels as ARGB integers (0xAARRGGBB), but locked Android
+// RGBA_8888 memory is byte order R,G,B,A: on little-endian that is the
+// integer 0xAABBGGRR. Swapping R/B at the bitmap boundary stops artwork
+// rendering with red/blue exchanged (orange hair came out blue).
+uint32_t toAndroidRGBA(uint32_t c) {
+    return (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
+}
+
 void putPixel(uint32_t* px, int w, int h, int x, int y, uint32_t color) {
     if (x < 0 || y < 0 || x >= w || y >= h) return;
     blend(&px[y * w + x], color);
@@ -4161,7 +4169,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_uploadImage(
         int stride = static_cast<int>(info.stride) / 4;
         for (int y = 0; y < img.h; ++y)
             for (int x = 0; x < img.w; ++x)
-                img.pixels[static_cast<size_t>(y) * img.w + x] = src[y * stride + x];
+                img.pixels[static_cast<size_t>(y) * img.w + x] =
+                    toAndroidRGBA(src[y * stride + x]);
     }
     AndroidBitmap_unlockPixels(env, bitmap);
 }
@@ -4498,7 +4507,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
         applyCameraToView(identity, g.camera, index), index);
     drawVectorOverlay(tmp.data(), w, h, g.frames[index]);
     for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
+        for (int x = 0; x < w; ++x)
+            px[y * stride + x] = toAndroidRGBA(tmp[static_cast<size_t>(y * w + x)]);
     AndroidBitmap_unlockPixels(env, bitmap);
 }
 
@@ -4541,7 +4551,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
         applyCameraToView(identity, g.camera, index), index);
     if (ss == 1) {
         for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
+            for (int x = 0; x < w; ++x)
+                px[y * stride + x] = toAndroidRGBA(tmp[static_cast<size_t>(y * w + x)]);
     } else {
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
@@ -4555,7 +4566,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
                                    ((c01 >> shift) & 0xFFu) + ((c11 >> shift) & 0xFFu);
                     out |= ((sum + 2u) / 4u) << shift;
                 }
-                px[y * stride + x] = out;
+                px[y * stride + x] = toAndroidRGBA(out);
             }
         }
     }
@@ -4659,7 +4670,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
     }
     drawFrameLayered(tmp.data(), w, h, g.frames[index], m, index);
     for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) px[y * stride + x] = tmp[static_cast<size_t>(y * w + x)];
+        for (int x = 0; x < w; ++x)
+            px[y * stride + x] = toAndroidRGBA(tmp[static_cast<size_t>(y * w + x)]);
     AndroidBitmap_unlockPixels(env, bitmap);
 }
 

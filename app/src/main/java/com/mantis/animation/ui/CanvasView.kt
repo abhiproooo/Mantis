@@ -304,8 +304,12 @@ class CanvasView @JvmOverloads constructor(
     }
 
     /** Paper point -> active layer's own coordinates (inverse world transform). */
-    private fun activeLayerToLocal(px: Float, py: Float): Pt {
-        val m = NativeEngine.layerWorldMatrix(NativeEngine.activeLayer(), frameIndex)
+    private fun activeLayerToLocal(px: Float, py: Float): Pt =
+        layerToLocal(NativeEngine.activeLayer(), px, py)
+
+    /** Paper point -> any layer's own coordinates (inverse world transform). */
+    private fun layerToLocal(layerId: Int, px: Float, py: Float): Pt {
+        val m = NativeEngine.layerWorldMatrix(layerId, frameIndex)
         if (m.size < 6) return Pt(px, py)
         val det = m[0] * m[3] - m[1] * m[2]
         if (kotlin.math.abs(det) < 1e-9f) return Pt(px, py)
@@ -478,23 +482,41 @@ class CanvasView @JvmOverloads constructor(
     private fun drawVectorEditorOverlay(canvas: Canvas) {
         if (tool !in vectorTools) return
         val density = resources.displayMetrics.density
-        val anchorOuter = 5.2f * density
-        val anchorInner = 3.2f * density
-        val handleRadius = 3.0f * density
-        pathOverlayPaint.strokeWidth = 1.2f * density
-        handleLinePaint.strokeWidth = 1.0f * density
-        selectionPaint.strokeWidth = 1.4f * density
+        // Moho-like scale: points and path lines are much smaller/thinner
+        // than the artwork stroke (hit tolerance is separate, so small
+        // dots stay tappable). Anchor radius ~2dp at any zoom.
+        val anchorOuter = 1.9f * density
+        val anchorInner = 1.1f * density
+        val handleRadius = 1.5f * density
+        pathOverlayPaint.strokeWidth = 0.7f * density
+        handleLinePaint.strokeWidth = 0.7f * density
+        selectionPaint.strokeWidth = 0.9f * density
         selectionPaint.pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
 
         val pathCount = NativeEngine.vectorPathCount()
         val activeLayer = NativeEngine.activeLayer()
+        // Points/path lines only for the active layer's subtree: drawing
+        // every layer at once buries the artwork under anchor dots.
+        val overlayLayers = HashSet<Int>()
+        overlayLayers.add(activeLayer)
+        for (lid in 0 until NativeEngine.layerCount()) {
+            var cur = NativeEngine.layerInfo(lid).split("|")
+                .getOrNull(3)?.toIntOrNull() ?: -1
+            var guard2 = 0
+            while (cur >= 0 && guard2++ < NativeEngine.layerCount()) {
+                if (cur == activeLayer) { overlayLayers.add(lid); break }
+                cur = NativeEngine.layerInfo(cur).split("|")
+                    .getOrNull(3)?.toIntOrNull() ?: -1
+            }
+        }
         for (pathId in 0 until pathCount) {
             val pathSelected = NativeEngine.vectorPathSelected(pathId)
             val layerId = NativeEngine.vectorPathLayer(pathId)
-            // Hidden switch alternatives (the other mouths/eyes) are not drawn
-            // as art, so their anchors must not pile up on the visible ones.
-            // The active layer is exempt: pick it in the Layers panel to edit
-            // a hidden alternative's points.
+            // Only the active subtree's points are shown (see above), and
+            // hidden switch alternatives are not drawn as art, so their
+            // anchors must not pile up on the visible ones either. The
+            // active layer itself is exempt in both rules.
+            if (layerId >= 0 && layerId !in overlayLayers) continue
             if (layerId >= 0 && layerId != activeLayer &&
                 !NativeEngine.layerVisibleAt(layerId, frameIndex)) continue
             val lm = if (layerId >= 0)
@@ -587,7 +609,7 @@ class CanvasView @JvmOverloads constructor(
                     box.close()
                     canvas.drawPath(box, selectionPaint)
                     if (tool == Tool.TRANSFORM_POINTS) {
-                        val hs = 4.5f * density
+                        val hs = 2.4f * density
                         anchorFillPaint.color = Color.WHITE
                         for (c in listOf(tl, tr, br, bl))
                             canvas.drawRect(c.x - hs, c.y - hs, c.x + hs, c.y + hs,
@@ -667,6 +689,36 @@ class CanvasView @JvmOverloads constructor(
         return if (best >= 0 && bestDist < tolerance() * 2.5f) best else -1
     }
 
+    /**
+     * Nearest bone on ANY bone layer, for bone tools: a rig's bones usually
+     * live on a bone layer that is not the active artwork layer (in the
+     * bundled samples the Head layer), and picking must find them anyway.
+     * Coordinates arrive in active-layer space and are converted per layer.
+     * Returns (layerId, boneIndex), boneIndex -1 when nothing is in reach.
+     */
+    private fun nearestBoneAny(x: Float, y: Float): Pair<Int, Int> {
+        val paper = layerPoint(NativeEngine.activeLayer(), x, y)
+        var bestLayer = -1
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for (lid in 0 until NativeEngine.layerCount()) {
+            val count = NativeEngine.boneCount(lid)
+            if (count == 0) continue
+            val data = NativeEngine.boneData(lid, frameIndex)
+            val lp = layerToLocal(lid, paper.x, paper.y)
+            for (i in 0 until count) {
+                val o = i * 12
+                if (o + 8 >= data.size) break
+                val info = boneInfosCached(lid, count).getOrNull(i)
+                    ?: NativeEngine.boneInfo(lid, i).split("|")
+                if ((info.getOrNull(10) ?: "0") == "1") continue
+                val d = segmentDistance(lp.x, lp.y, data[o + 5], data[o + 6], data[o + 7], data[o + 8])
+                if (d < bestDist) { bestDist = d; bestLayer = lid; best = i }
+            }
+        }
+        return if (best >= 0 && bestDist < tolerance() * 2.5f) bestLayer to best else -1 to -1
+    }
+
     /** Distance from a point to a segment, for bone picking. */
     private fun segmentDistance(px: Float, py: Float, ax: Float, ay: Float,
                                 bx: Float, by: Float): Float {
@@ -683,12 +735,16 @@ class CanvasView @JvmOverloads constructor(
         // and weight work happens against a visible rig.
         if (!showBoneOverlay && tool != Tool.BONE_ADD && tool != Tool.BONE_ROTATE &&
             tool != Tool.BIND_POINTS) return
-        val layer = NativeEngine.activeLayer()
+        // Every bone layer's skeleton is drawn (active layer full, others
+        // faint): rigs keep bones on a dedicated Head layer while artwork
+        // layers are active, and the bones must stay visible then too.
+        val activeLayerId = NativeEngine.activeLayer()
+        for (layer in 0 until NativeEngine.layerCount()) {
         val count = NativeEngine.boneCount(layer)
-        if (count == 0) return
+        if (count == 0) continue
         val data = NativeEngine.boneData(layer, frameIndex)
         val world = NativeEngine.layerWorldMatrix(layer, frameIndex)
-        if (world.size < 6) return
+        if (world.size < 6) continue
         fun toView(x: Float, y: Float): Pt {
             val px = world[0] * x + world[2] * y + world[4]
             val py = world[1] * x + world[3] * y + world[5]
@@ -722,12 +778,15 @@ class CanvasView @JvmOverloads constructor(
             bonePaint.color = Color.parseColor("#55FFFFFF")
             bonePaint.strokeWidth = 1f * density
             canvas.drawLine(restH.x, restH.y, restT.x, restT.y, bonePaint)
-            val poseColor = when {
+            var poseColor = when {
                 !inSet -> Color.parseColor("#33FFFFFF")
                 active -> Color.parseColor("#FFFF6D00")
                 boneColor != 0 -> boneColor
                 else -> Color.parseColor("#FF90A4AE")
             }
+            if (layer != activeLayerId && inSet)
+                poseColor = Color.argb(85, Color.red(poseColor),
+                    Color.green(poseColor), Color.blue(poseColor))
             bonePaint.color = poseColor
             bonePaint.strokeWidth = 2f * density
             if (!inSet) {
@@ -780,13 +839,14 @@ class CanvasView @JvmOverloads constructor(
                 }
             }
             // Label bones flagged to show their name, plus the selected one.
-            if (active || (boneInfo.getOrNull(18) ?: "0") == "1") {
+            if (layer == activeLayerId &&
+                (active || (boneInfo.getOrNull(18) ?: "0") == "1")) {
                 boneLabelPaint.color = Color.parseColor(
                     if (active) "#FFFFB74D" else "#E0FFFFFF")
                 canvas.drawText(boneInfo.getOrNull(0) ?: "",
                     poseH.x + 6f * density, poseH.y - 6f * density, boneLabelPaint)
             }
-            if (active) {
+            if (active && layer == activeLayerId) {
                 // Influence radius: points inside it follow this bone.
                 bonePaint.color = Color.parseColor("#33FF6D00")
                 bonePaint.strokeWidth = 1f * density
@@ -796,6 +856,7 @@ class CanvasView @JvmOverloads constructor(
                 canvas.drawCircle(poseH.x, poseH.y, radius, bonePaint)
             }
         }
+        } // bone layers loop
     }
 
     private fun refreshCamera() {
@@ -1285,42 +1346,53 @@ class CanvasView @JvmOverloads constructor(
                         camDragAngle = atan2(y - 0.5f, x - 0.5f)
                     }
                     Tool.BONE_ROTATE -> {
-                        val layer = NativeEngine.activeLayer()
-                        if (warnIfNoBones(layer)) return true
-                        val best = nearestBone(x, y)
+                        val origLayer = NativeEngine.activeLayer()
+                        var bestLayer = origLayer
+                        var best = nearestBone(x, y)
+                        if (best < 0) {
+                            val pick = nearestBoneAny(x, y)
+                            bestLayer = pick.first; best = pick.second
+                        }
                         if (best >= 0) {
-                            NativeEngine.selectBone(layer, best)
-                            val data = NativeEngine.boneData(layer, frameIndex)
+                            NativeEngine.selectBone(bestLayer, best)
+                            val data = NativeEngine.boneData(bestLayer, frameIndex)
                             boneDragIndex = best
-                            boneDragValue = NativeEngine.boneChannelValue(layer, best, 0, frameIndex)
+                            val lp = layerToLocal(bestLayer,
+                                layerPoint(origLayer, x, y).x,
+                                layerPoint(origLayer, x, y).y)
+                            boneDragValue = NativeEngine.boneChannelValue(bestLayer, best, 0, frameIndex)
                             // Rotate from the previous sample, like Moho's
                             // transform bone tool: an absolute angle would
                             // snap a full turn whenever the finger crosses
                             // the -pi/pi seam around the bone head.
                             boneDragLastAngle =
-                                atan2(y - data[best * 12 + 6], x - data[best * 12 + 5])
+                                atan2(lp.y - data[best * 12 + 6], lp.x - data[best * 12 + 5])
                         } else {
                             boneDragIndex = -1
-                            NativeEngine.selectBone(layer, -1)
+                            NativeEngine.selectBone(origLayer, -1)
                         }
                     }
                     Tool.BONE_MOVE -> {
-                        val layer = NativeEngine.activeLayer()
-                        if (warnIfNoBones(layer)) return true
+                        var layer = NativeEngine.activeLayer()
                         var bone = NativeEngine.selectedBone()
-                        if (bone < 0) bone = nearestBone(x, y)
-                        if (bone >= 0) {
+                        if (bone < 0 || bone >= NativeEngine.boneCount(layer)) {
+                            val pick = nearestBoneAny(x, y)
+                            layer = pick.first; bone = pick.second
+                        }
+                        if (bone >= 0 && layer >= 0) {
                             NativeEngine.selectBone(layer, bone)
                             boneMoveStartX = NativeEngine.boneChannelValue(layer, bone, 1, frameIndex)
                             boneMoveStartY = NativeEngine.boneChannelValue(layer, bone, 2, frameIndex)
                         }
                     }
                     Tool.BONE_SCALE -> {
-                        val layer = NativeEngine.activeLayer()
-                        if (warnIfNoBones(layer)) return true
+                        var layer = NativeEngine.activeLayer()
                         var bone = NativeEngine.selectedBone()
-                        if (bone < 0) bone = nearestBone(x, y)
-                        if (bone >= 0) {
+                        if (bone < 0 || bone >= NativeEngine.boneCount(layer)) {
+                            val pick = nearestBoneAny(x, y)
+                            layer = pick.first; bone = pick.second
+                        }
+                        if (bone >= 0 && layer >= 0) {
                             NativeEngine.selectBone(layer, bone)
                             boneScaleStart = NativeEngine.boneChannelValue(layer, bone, 3, frameIndex)
                         }
@@ -1887,9 +1959,14 @@ class CanvasView @JvmOverloads constructor(
                                 // leaving the mode.
                                 if (tool == Tool.BIND_POINTS &&
                                     NativeEngine.vectorSelectedAnchor() < 0) {
-                                    val layer = NativeEngine.activeLayer()
-                                    val best = nearestBone(x, y)
-                                    if (best >= 0) NativeEngine.selectBone(layer, best)
+                                    var pick = nearestBone(x, y)
+                                    var pickLayer = NativeEngine.activeLayer()
+                                    if (pick < 0) {
+                                        val any = nearestBoneAny(x, y)
+                                        pickLayer = any.first; pick = any.second
+                                    }
+                                    if (pick >= 0 && pickLayer >= 0)
+                                        NativeEngine.selectBone(pickLayer, pick)
                                 }
                             }
                             refreshVectorSelection()
