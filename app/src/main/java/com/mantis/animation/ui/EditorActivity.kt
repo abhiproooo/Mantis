@@ -272,7 +272,7 @@ class EditorActivity : Activity() {
         actions.addView(icon(IconButton.Icon.REDO) { redo() })
         actions.addView(icon(IconButton.Icon.COPY) { canvas.copySelected(); toast("Copied") })
         actions.addView(icon(IconButton.Icon.PASTE) { NativeEngine.pushUndo(); canvas.pasteSelected() })
-        actions.addView(icon(IconButton.Icon.IMAGE) { toast("Media import arrives in a later phase") })
+        actions.addView(icon(IconButton.Icon.IMAGE) { pickImage() })
         actions.addView(icon(IconButton.Icon.SELECT) { selectTool(CanvasView.Tool.LASSO) })
         // These lived in the old side palette; keep them reachable now that
         // the top toolbar is Draw-only.
@@ -280,7 +280,7 @@ class EditorActivity : Activity() {
         actions.addView(icon(IconButton.Icon.OPTIONS) { showToolOptions() })
         // Back to the original viewport size after panning/zooming.
         actions.addView(icon(IconButton.Icon.FIT_VIEW) { canvas.fitView() })
-        actions.addView(icon(IconButton.Icon.FADE) { canvas.toggleOnionSkin() })
+        actions.addView(icon(IconButton.Icon.ONION) { canvas.toggleOnionSkin() })
         guidesIcon = icon(IconButton.Icon.HANDLE, true) { toggleGuides() }
         actions.addView(guidesIcon)
         actions.addView(icon(IconButton.Icon.MORE) { showMoreMenu() })
@@ -308,6 +308,23 @@ class EditorActivity : Activity() {
         IconButton(this).apply {
             icon = type
             active = selected
+            // Name every bottom-bar icon for accessibility and clarity.
+            contentDescription = when (type) {
+                IconButton.Icon.UNDO -> "Undo"
+                IconButton.Icon.REDO -> "Redo"
+                IconButton.Icon.COPY -> "Copy"
+                IconButton.Icon.PASTE -> "Paste"
+                IconButton.Icon.IMAGE -> "Import image"
+                IconButton.Icon.SELECT -> "Lasso select"
+                IconButton.Icon.TEXT -> "Text tool"
+                IconButton.Icon.OPTIONS -> "Tool options"
+                IconButton.Icon.FIT_VIEW -> "Fit view"
+                IconButton.Icon.ONION -> "Onion skin"
+                IconButton.Icon.HANDLE -> "Guides"
+                IconButton.Icon.MORE -> "More"
+                else -> type.name.lowercase().replace('_', ' ')
+                    .replaceFirstChar { it.titlecase() }
+            }
             this.onClick = onClick
             layoutParams = LinearLayout.LayoutParams(Ui.dp(this@EditorActivity, 44), Ui.dp(this@EditorActivity, 44))
         }
@@ -661,7 +678,7 @@ class EditorActivity : Activity() {
             ToolsPanel.Action.CAMERA_ROTATE -> selectTool(CanvasView.Tool.CAMERA_ROTATE)
             ToolsPanel.Action.CAMERA_PAN_TILT -> selectTool(CanvasView.Tool.CAMERA_PAN_TILT)
             ToolsPanel.Action.CAMERA_RESET -> resetCamera()
-            ToolsPanel.Action.FOLLOW_CURVE -> toast("Follow path arrives with constraints")
+            ToolsPanel.Action.FOLLOW_CURVE -> showFollowCurveDialog(NativeEngine.activeLayer())
         }
     }
 
@@ -3373,6 +3390,59 @@ class EditorActivity : Activity() {
                     }
                 }
             }
+            .show()
+    }
+
+    /**
+     * Follow-curve constraint: pin this layer's pivot to a point along
+     * another layer's first path, optionally aligned to its tangent.
+     */
+    private fun showFollowCurveDialog(index: Int) {
+        val info = NativeEngine.layerInfo(index).split("|")
+        val current = info.getOrNull(26)?.toIntOrNull() ?: -1
+        val names = ArrayList<String>()
+        val ids = ArrayList<Int>()
+        names.add("None (unconstrained)"); ids.add(-1)
+        for (i in 0 until NativeEngine.layerCount()) {
+            if (i == index) continue
+            names.add(NativeEngine.layerInfo(i).split("|").getOrNull(0)
+                ?: "Layer ${i + 1}")
+            ids.add(i)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 16), 0,
+                Ui.dp(this@EditorActivity, 16), 0)
+        }
+        box.addView(TextView(this).apply { text = "Follow path of layer" })
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, names)
+            setSelection(ids.indexOf(current).coerceAtLeast(0))
+        }
+        box.addView(spinner)
+        val uEdit = EditText(this).apply {
+            hint = "Position along path (0-100%)"
+            setText("${((info.getOrNull(27)?.toFloatOrNull() ?: 0.5f) * 100).toInt()}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        box.addView(uEdit)
+        val rotateBox = CheckBox(this).apply {
+            text = "Rotate to follow tangent"
+            isChecked = (info.getOrNull(28) ?: "0") == "1"
+        }
+        box.addView(rotateBox)
+        AlertDialog.Builder(this).setTitle("Follow curve")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Apply") { _, _ ->
+                NativeEngine.pushUndo()
+                NativeEngine.setLayerFollow(index,
+                    ids[spinner.selectedItemPosition],
+                    (uEdit.text.toString().toFloatOrNull() ?: 50f).coerceIn(0f, 100f) / 100f,
+                    rotateBox.isChecked)
+                canvas.invalidate(); renderLayers()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 

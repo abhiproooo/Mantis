@@ -292,6 +292,8 @@ object NativeEngine {
     external fun setLayerOutline(id: Int, width: Float, color: Int)
     /** Sort this layer's children far-to-near by depth. */
     external fun setLayerDepthSort(id: Int, depth: Boolean, distance: Boolean)
+    /** Pin this layer's pivot to a point along another layer's first path. */
+    external fun setLayerFollow(id: Int, layer: Int, u: Float, rotate: Boolean)
     external fun setLayerShading(
         id: Int, angle: Float, offset: Float, blur: Float, color: Int
     )

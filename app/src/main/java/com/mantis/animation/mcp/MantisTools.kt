@@ -97,6 +97,9 @@ class MantisTools(private val context: Context) {
             .put("depthSort", (info.getOrNull(23) ?: "0") == "1")
             .put("distanceSort", (info.getOrNull(24) ?: "0") == "1")
             .put("shading", info.getOrNull(25) ?: "")
+            .put("followLayer", info.getOrNull(26)?.toIntOrNull() ?: -1)
+            .put("followU", info.getOrNull(27)?.toFloatOrNull() ?: 0.5f)
+            .put("followRotate", (info.getOrNull(28) ?: "0") == "1")
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -216,6 +219,10 @@ class MantisTools(private val context: Context) {
                     "Sort this layer's children far-to-near by Z"),
                 "distanceSort" to prop("boolean",
                     "Sort this layer's children by camera distance"),
+                "followLayer" to prop("integer",
+                    "Layer whose first path this layer follows, -1 none"),
+                "followU" to prop("number", "Position along the path, 0..1"),
+                "followRotate" to prop("boolean", "Align to the path tangent"),
                 "shadingAngle" to prop("number", "Inner shading angle in radians"),
                 "shadingOffset" to prop("number",
                     "Inner shading inset in paper units, 0 off"),
@@ -252,6 +259,17 @@ class MantisTools(private val context: Context) {
                     NativeEngine.setLayerDepthSort(id,
                         args.optBoolean("depthSort", (info.getOrNull(23) ?: "0") == "1"),
                         args.optBoolean("distanceSort", (info.getOrNull(24) ?: "0") == "1"))
+                }
+                if (args.has("followLayer") || args.has("followU") ||
+                    args.has("followRotate")) {
+                    val info = NativeEngine.layerInfo(id).split("|")
+                    NativeEngine.setLayerFollow(id,
+                        args.optInt("followLayer",
+                            info.getOrNull(26)?.toIntOrNull() ?: -1),
+                        args.optDouble("followU",
+                            info.getOrNull(27)?.toFloatOrNull()?.toDouble() ?: 0.5).toFloat(),
+                        args.optBoolean("followRotate",
+                            (info.getOrNull(28) ?: "0") == "1"))
                 }
                 if (args.has("shadingAngle") || args.has("shadingOffset") ||
                     args.has("shadingBlur") || args.has("shadingColor")) {

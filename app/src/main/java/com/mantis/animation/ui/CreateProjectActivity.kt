@@ -13,6 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import com.mantis.animation.Paths
 import com.mantis.animation.nativebridge.NativeEngine
 import com.mantis.animation.storage.ProjectStore
@@ -42,6 +43,7 @@ class CreateProjectActivity : Activity() {
     private var sizeIndex = 0
     private var fps = 25
     private var backgroundUri: Uri? = null
+    private var cameraPhoto: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,7 +88,21 @@ class CreateProjectActivity : Activity() {
             startActivityForResult(Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI), 10)
         })
         bgRow.addView(Ui.button(this, "Camera") {
-            Toast.makeText(this, "Camera import arrives in a later phase", Toast.LENGTH_SHORT).show()
+            // Delegate the shot to the camera app, writing into our cache so
+            // the picture becomes the project background like a gallery pick.
+            try {
+                val photo = File(cacheDir, "bg_camera_${System.currentTimeMillis()}.jpg")
+                cameraPhoto = photo
+                val uri = FileProvider.getUriForFile(
+                    this, "$packageName.fileprovider", photo)
+                val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                    putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                    addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                }
+                startActivityForResult(intent, 12)
+            } catch (t: Throwable) {
+                Toast.makeText(this, "No camera app available", Toast.LENGTH_SHORT).show()
+            }
         })
         box.addView(bgRow)
 
@@ -130,6 +146,17 @@ class CreateProjectActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 12) {
+            // Camera results carry no data intent; the shot is in our file.
+            val photo = cameraPhoto
+            if (resultCode == RESULT_OK && photo != null && photo.exists() &&
+                photo.length() > 0) {
+                backgroundUri = Uri.fromFile(photo)
+                preview.setImageURI(backgroundUri)
+                backgroundButton.text = "Camera photo"
+            }
+            return
+        }
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
             10 -> { backgroundUri = data.data; preview.setImageURI(backgroundUri); backgroundButton.text = "Gallery image" }

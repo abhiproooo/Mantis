@@ -210,11 +210,33 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawLine(cx, cy - s * 0.4f, cx, cy + s * 0.4f, paint)
             }
             Icon.UNDO, Icon.REDO -> {
-                val a = if (icon == Icon.UNDO) 180f else 0f
-                canvas.save(); canvas.rotate(a, cx, cy)
-                canvas.drawArc(RectF(cx - s, cy - s, cx + s, cy + s), 210f, 240f, false, paint)
-                canvas.drawLine(cx - s * 0.8f, cy + s * 0.2f, cx - s * 0.2f, cy + s * 0.75f, paint)
-                canvas.restore()
+                // Circular arrow: sampled arc with a two-barb head aligned
+                // to the tangent at its end (redo clockwise, undo mirrored).
+                val redo = icon == Icon.REDO
+                val dir = if (redo) 1.0 else -1.0
+                val start = Math.toRadians(if (redo) 150.0 else 30.0)
+                val sweep = dir * Math.toRadians(210.0)
+                val arc = Path()
+                val steps = 24
+                for (i in 0..steps) {
+                    val ang = start + sweep * i / steps
+                    val px = cx + (kotlin.math.cos(ang) * s).toFloat()
+                    val py = cy + (kotlin.math.sin(ang) * s).toFloat()
+                    if (i == 0) arc.moveTo(px, py) else arc.lineTo(px, py)
+                }
+                canvas.drawPath(arc, paint)
+                val endAng = start + sweep
+                val ex = cx + (kotlin.math.cos(endAng) * s).toFloat()
+                val ey = cy + (kotlin.math.sin(endAng) * s).toFloat()
+                val tx = (-kotlin.math.sin(endAng) * dir).toFloat()
+                val ty = (kotlin.math.cos(endAng) * dir).toFloat()
+                val rx = kotlin.math.cos(endAng).toFloat()
+                val ry = kotlin.math.sin(endAng).toFloat()
+                val l = s * 0.52f
+                canvas.drawLine(ex, ey, ex - tx * l + rx * l * 0.55f,
+                    ey - ty * l + ry * l * 0.55f, paint)
+                canvas.drawLine(ex, ey, ex - tx * l - rx * l * 0.55f,
+                    ey - ty * l - ry * l * 0.55f, paint)
             }
             Icon.COPY -> {
                 canvas.drawRect(RectF(cx - s * 0.8f, cy - s * 0.8f, cx + s * 0.2f, cy + s * 0.2f), paint)

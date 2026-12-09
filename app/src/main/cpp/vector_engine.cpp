@@ -224,6 +224,12 @@ struct Layer {
     // layer expanded by this many paper units, drawn beneath the art.
     float outlineWidth = 0.0f;
     int outlineColor = 0xFF000000;
+    // Follow-curve constraint: this layer's pivot rides a point at
+    // parameter u along the first path of another layer, optionally
+    // aligning its X axis with the curve tangent.
+    int followLayer = -1;
+    float followU = 0.5f;
+    bool followRotate = false;
     // Layer shading (Moho layer_shading): an inner shadow along [angle],
     // inset by [offset], softened by [blur]. Offset 0 disables it.
     float shadingAngle = 5.497787f;
@@ -1382,6 +1388,8 @@ float layerDepthZ(int id, int frame) {
 }
 
 float cameraValue(const Camera& cam, int ch, int frame);
+void rotateAffBasis(Aff& m, float angle);
+Aff layerWorldAff(int id, int frame);
 float particleRand(int seed, int k, int salt);
 
 // Perspective projection about the paper centre, the way a camera at Z = 0
@@ -1412,6 +1420,53 @@ Aff perspectiveAff(float z, float pan, float tilt) {
 
 // World transform of a layer: its own transform composed with every parent's,
 // then the perspective projection for its depth.
+int g_followDepth = 0;
+
+// World point + tangent angle at parameter u along the first path of the
+// target layer at this frame. Returns false when the target has no path.
+bool followCurvePoint(int targetId, int frame, float u, V2& outPoint, float& outAngle) {
+    if (targetId < 0 || targetId >= static_cast<int>(g.layers.size())) return false;
+    if (frame < 0 || frame >= static_cast<int>(g.frames.size())) return false;
+    const Frame& fr = g.frames[frame];
+    const Path* path = nullptr;
+    for (const Path& p : fr.paths) {
+        if (p.layerId != targetId || p.anchors.size() < 2) continue;
+        path = &p;
+        break;
+    }
+    if (!path) return false;
+    std::vector<V2> pts = samplePath(*path);
+    if (pts.size() < 2) return false;
+    float total = 0.0f;
+    for (size_t i = 1; i < pts.size(); ++i) total += std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (total < 1e-9f) return false;
+    float want = std::max(0.0f, std::min(1.0f, u)) * total;
+    V2 local = pts.front();
+    V2 tangent{1.0f, 0.0f};
+    float walked = 0.0f;
+    for (size_t i = 1; i < pts.size(); ++i) {
+        float seg = std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+        if (walked + seg >= want && seg > 1e-9f) {
+            float t = (want - walked) / seg;
+            local = V2{pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+                       pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t};
+            tangent = V2{pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y};
+            break;
+        }
+        walked += seg;
+        local = pts[i];
+        tangent = V2{pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y};
+    }
+    if (g_followDepth > 6) return false;
+    ++g_followDepth;
+    Aff tw = layerWorldAff(targetId, frame);
+    --g_followDepth;
+    outPoint = tw.apply(local);
+    V2 ahead = tw.apply(V2{local.x + tangent.x, local.y + tangent.y});
+    outAngle = std::atan2(ahead.y - outPoint.y, ahead.x - outPoint.x);
+    return true;
+}
+
 Aff layerWorldAff(int id, int frame) {
     Aff m;
     int cur = id;
@@ -1420,6 +1475,44 @@ Aff layerWorldAff(int id, int frame) {
     bool first = true;
     while (cur >= 0 && cur < static_cast<int>(g.layers.size()) && guard++ < limit) {
         Aff own = layerLocalAff(g.layers[cur], frame, smartOffsetsFor(cur, frame));
+        // Follow-curve: pin this layer's pivot to its curve point (in parent
+        // space), aligning to the tangent when requested.
+        if (cur == id && g.layers[cur].followLayer >= 0 &&
+            g.layers[cur].followLayer != id) {
+            const Layer& self = g.layers[cur];
+            V2 worldPt; float worldAng = 0.0f;
+            if (followCurvePoint(self.followLayer, frame, self.followU,
+                                 worldPt, worldAng)) {
+                Aff chain;
+                int c2 = self.parent;
+                int guard2 = 0;
+                bool first2 = true;
+                while (c2 >= 0 && c2 < static_cast<int>(g.layers.size()) &&
+                       guard2++ < limit) {
+                    Aff own2 = layerLocalAff(g.layers[c2], frame,
+                        smartOffsetsFor(c2, frame));
+                    chain = first2 ? own2 : affCompose(own2, chain);
+                    first2 = false;
+                    c2 = g.layers[c2].parent;
+                }
+                ChannelOffsets off = smartOffsetsFor(cur, frame);
+                V2 pivot{layerChannel(self, CH_ORIGIN_X, frame) + off.add[CH_ORIGIN_X],
+                         layerChannel(self, CH_ORIGIN_Y, frame) + off.add[CH_ORIGIN_Y]};
+                if (self.followRotate && !first2) {
+                    float have = std::atan2(own.b, own.a);
+                    float want = worldAng - std::atan2(chain.b, chain.a);
+                    float delta = want - have;
+                    const float pi = 3.14159265f;
+                    while (delta > pi) delta -= 2.0f * pi;
+                    while (delta < -pi) delta += 2.0f * pi;
+                    rotateAffBasis(own, delta);
+                }
+                V2 pivotNow = own.apply(pivot);
+                V2 inParent = first2 ? worldPt : affInverse(chain).apply(worldPt);
+                own.e += inParent.x - pivotNow.x;
+                own.f += inParent.y - pivotNow.y;
+            }
+        }
         m = first ? own : affCompose(own, m);
         first = false;
         cur = g.layers[cur].parent;
@@ -2751,6 +2844,9 @@ std::string serialize() {
         if (l.frameByFrame) o << "|Y1";
         if (l.depthSort || l.distanceSort)
             o << "|S" << (l.depthSort ? 1 : 0) << "," << (l.distanceSort ? 1 : 0);
+        if (l.followLayer >= 0)
+            o << "|U" << l.followLayer << "," << l.followU
+              << "," << (l.followRotate ? 1 : 0);
         if (l.shadingOffset > 0.0f)
             o << "|T" << l.shadingAngle << "," << l.shadingOffset << ","
               << l.shadingBlur << "," << l.shadingColor;
@@ -2965,6 +3061,13 @@ void load(const std::string& data) {
                     std::vector<std::string> sp = split(kv.substr(1), ',');
                     if (sp.size() > 0) l.depthSort = std::atoi(sp[0].c_str()) != 0;
                     if (sp.size() > 1) l.distanceSort = std::atoi(sp[1].c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'U') {
+                    std::vector<std::string> up = split(kv.substr(1), ',');
+                    if (up.size() > 0) l.followLayer = std::atoi(up[0].c_str());
+                    if (up.size() > 1) l.followU = static_cast<float>(std::atof(up[1].c_str()));
+                    if (up.size() > 2) l.followRotate = std::atoi(up[2].c_str()) != 0;
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'T') {
@@ -6986,7 +7089,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << "|" << l.outlineWidth << "|" << l.outlineColor
       << "|" << (l.depthSort ? 1 : 0) << "|" << (l.distanceSort ? 1 : 0)
       << "|" << l.shadingAngle << "," << l.shadingOffset << ","
-      << l.shadingBlur << "," << l.shadingColor;
+      << l.shadingBlur << "," << l.shadingColor
+      << "|" << l.followLayer << "|" << l.followU
+      << "|" << (l.followRotate ? 1 : 0);
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -7028,6 +7133,18 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerShading(
     l.shadingOffset = std::max(0.0f, std::min(0.5f, offset));
     l.shadingBlur = std::max(0.0f, std::min(0.5f, blur));
     l.shadingColor = color;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollow(
+        JNIEnv*, jclass, jint id, jint layer, jfloat u, jboolean rotate) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Layer& l = g.layers[id];
+    l.followLayer = (layer == id || layer < 0 ||
+        layer >= static_cast<int>(g.layers.size())) ? -1 : layer;
+    l.followU = std::max(0.0f, std::min(1.0f, u));
+    l.followRotate = rotate == JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
