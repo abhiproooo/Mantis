@@ -101,6 +101,8 @@ class MantisTools(private val context: Context) {
             .put("followU", info.getOrNull(27)?.toFloatOrNull() ?: 0.5f)
             .put("followRotate", (info.getOrNull(28) ?: "0") == "1")
             .put("image", (info.getOrNull(29) ?: "0") == "1")
+            .put("followBoneLayer", info.getOrNull(30)?.toIntOrNull() ?: -1)
+            .put("followBone", info.getOrNull(31)?.toIntOrNull() ?: -1)
     }
 
     private fun requireLayer(args: JSONObject): Int {
@@ -221,6 +223,9 @@ class MantisTools(private val context: Context) {
                 "distanceSort" to prop("boolean",
                     "Sort this layer's children by camera distance"),
                 "image" to prop("boolean", "Bitmap/image layer (no vector drawing)"),
+                "followBoneLayer" to prop("integer",
+                    "Layer whose bone this layer follows, -1 none"),
+                "followBone" to prop("integer", "Bone index to follow"),
                 "followLayer" to prop("integer",
                     "Layer whose first path this layer follows, -1 none"),
                 "followU" to prop("number", "Position along the path, 0..1"),
@@ -264,6 +269,16 @@ class MantisTools(private val context: Context) {
                 }
                 if (args.has("image"))
                     NativeEngine.setLayerImage(id, args.getBoolean("image"))
+                if (args.has("followBoneLayer") || args.has("followBone")) {
+                    val info = NativeEngine.layerInfo(id).split("|")
+                    NativeEngine.setLayerFollowBone(id,
+                        args.optInt("followBoneLayer",
+                            info.getOrNull(30)?.toIntOrNull() ?: -1),
+                        args.optInt("followBone",
+                            info.getOrNull(31)?.toIntOrNull() ?: -1),
+                        args.optBoolean("followRotate",
+                            (info.getOrNull(28) ?: "0") == "1"))
+                }
                 if (args.has("followLayer") || args.has("followU") ||
                     args.has("followRotate")) {
                     val info = NativeEngine.layerInfo(id).split("|")
@@ -800,6 +815,33 @@ class MantisTools(private val context: Context) {
                     args.optInt("chain", 2).coerceIn(1, 8), frame)
                 JSONObject().put("layer", id).put("bone", bone)
                     .put("frame", frame).put("keyed", keyed)
+            }
+        },
+        Tool("bone.solveIKRange", "Bake IK solutions over a whole frame range (foot controls).",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "End bone index (must have a target)"),
+                "chain" to prop("integer", "Bones in the chain, default 2"),
+                "start" to prop("integer", "First frame, default the playhead"),
+                "end" to prop("integer", "Last frame, default the timeline end")
+            ), listOf("layer", "bone"))) { args ->
+            onUi {
+                val id = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
+                val chain = args.optInt("chain", 2)
+                val start = args.optInt("start", NativeEngine.currentFrame())
+                val end = args.optInt("end", NativeEngine.frameCount() - 1)
+                require(end >= start) { "end frame is before the start frame" }
+                NativeEngine.pushUndo()
+                var solved = 0
+                var frame = start
+                while (frame <= end && solved < 2000) {
+                    if (NativeEngine.solveIK(id, bone, chain, frame) > 0) solved++
+                    frame++
+                }
+                JSONObject().put("layer", id).put("bone", bone)
+                    .put("start", start).put("end", end).put("solved", solved)
             }
         },
         Tool("bone.dynamics", "Bake spring dynamics into a bone channel.",

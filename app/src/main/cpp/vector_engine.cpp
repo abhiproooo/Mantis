@@ -234,6 +234,11 @@ struct Layer {
     int followLayer = -1;
     float followU = 0.5f;
     bool followRotate = false;
+    // Follow-bone constraint: pin this layer's pivot to a bone's posed head
+    // on another layer (Moho's fly/shadow rigs). Mutually exclusive with
+    // followLayer; setting one clears the other.
+    int followBoneLayer = -1;
+    int followBone = -1;
     // Layer shading (Moho layer_shading): an inner shadow along [angle],
     // inset by [offset], softened by [blur]. Offset 0 disables it.
     float shadingAngle = 5.497787f;
@@ -1482,12 +1487,34 @@ Aff layerWorldAff(int id, int frame) {
         Aff own = layerLocalAff(g.layers[cur], frame, smartOffsetsFor(cur, frame));
         // Follow-curve: pin this layer's pivot to its curve point (in parent
         // space), aligning to the tangent when requested.
-        if (cur == id && g.layers[cur].followLayer >= 0 &&
-            g.layers[cur].followLayer != id) {
+        if (cur == id && ((g.layers[cur].followLayer >= 0 &&
+                g.layers[cur].followLayer != id) ||
+               (g.layers[cur].followBone >= 0 &&
+                g.layers[cur].followBoneLayer != id))) {
             const Layer& self = g.layers[cur];
             V2 worldPt; float worldAng = 0.0f;
-            if (followCurvePoint(self.followLayer, frame, self.followU,
+            bool haveFollow = false;
+            if (self.followBone >= 0) {
+                int ol = self.followBoneLayer;
+                if (ol >= 0 && ol < static_cast<int>(g.layers.size()) &&
+                    self.followBone <
+                        static_cast<int>(g.layers[ol].bones.size()) &&
+                    g_followDepth <= 6) {
+                    ++g_followDepth;
+                    Aff bp = bonePoseWorld(g.layers[ol].bones, self.followBone, frame);
+                    Aff ow = layerWorldAff(ol, frame);
+                    --g_followDepth;
+                    V2 lp = bp.apply(V2{0.0f, 0.0f});
+                    worldPt = ow.apply(lp);
+                    V2 ahead = ow.apply(bp.apply(V2{1.0f, 0.0f}));
+                    worldAng = std::atan2(ahead.y - worldPt.y, ahead.x - worldPt.x);
+                    haveFollow = true;
+                }
+            } else if (followCurvePoint(self.followLayer, frame, self.followU,
                                  worldPt, worldAng)) {
+                haveFollow = true;
+            }
+            if (haveFollow) {
                 Aff chain;
                 int c2 = self.parent;
                 int guard2 = 0;
@@ -2950,6 +2977,8 @@ std::string serialize() {
         if (l.followLayer >= 0)
             o << "|U" << l.followLayer << "," << l.followU
               << "," << (l.followRotate ? 1 : 0);
+        if (l.followBone >= 0)
+            o << "|Q" << l.followBoneLayer << "," << l.followBone;
         if (l.shadingOffset > 0.0f)
             o << "|T" << l.shadingAngle << "," << l.shadingOffset << ","
               << l.shadingBlur << "," << l.shadingColor;
@@ -3168,6 +3197,12 @@ void load(const std::string& data) {
                 }
                 if (kv.size() > 1 && kv[0] == 'I') {
                     l.isImage = std::atoi(kv.substr(1).c_str()) != 0;
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'Q') {
+                    std::vector<std::string> qp = split(kv.substr(1), ',');
+                    if (qp.size() > 0) l.followBoneLayer = std::atoi(qp[0].c_str());
+                    if (qp.size() > 1) l.followBone = std::atoi(qp[1].c_str());
                     continue;
                 }
                 if (kv.size() > 1 && kv[0] == 'U') {
@@ -7213,7 +7248,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerInfo(
       << l.shadingBlur << "," << l.shadingColor
       << "|" << l.followLayer << "|" << l.followU
       << "|" << (l.followRotate ? 1 : 0)
-      << "|" << (l.isImage ? 1 : 0);
+      << "|" << (l.isImage ? 1 : 0)
+      << "|" << l.followBoneLayer << "|" << l.followBone;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -7275,6 +7311,27 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollow(
         layer >= static_cast<int>(g.layers.size())) ? -1 : layer;
     l.followU = std::max(0.0f, std::min(1.0f, u));
     l.followRotate = rotate == JNI_TRUE;
+    l.followBoneLayer = -1;
+    l.followBone = -1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerFollowBone(
+        JNIEnv*, jclass, jint id, jint layer, jint bone, jboolean rotate) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (layer < 0 || layer >= static_cast<int>(g.layers.size()) ||
+        layer == id) {
+        g.layers[id].followBoneLayer = -1;
+        g.layers[id].followBone = -1;
+        return;
+    }
+    if (bone < 0 || bone >= static_cast<int>(g.layers[layer].bones.size())) return;
+    Layer& l = g.layers[id];
+    l.followBoneLayer = layer;
+    l.followBone = bone;
+    l.followRotate = rotate == JNI_TRUE;
+    l.followLayer = -1;
 }
 
 JNIEXPORT void JNICALL

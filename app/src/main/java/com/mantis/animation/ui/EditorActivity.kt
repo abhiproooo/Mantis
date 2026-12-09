@@ -3521,14 +3521,63 @@ class EditorActivity : Activity() {
             isChecked = (info.getOrNull(28) ?: "0") == "1"
         }
         box.addView(rotateBox)
+        // Follow-bone mode (Moho's fly/shadow rigs): pin to a bone's head.
+        val boneBox = CheckBox(this).apply {
+            text = "Follow a bone instead of the path"
+            isChecked = (info.getOrNull(31)?.toIntOrNull() ?: -1) >= 0
+        }
+        box.addView(boneBox)
+        box.addView(TextView(this).apply { text = "Bone on the follow layer" })
+        val boneSpinner = Spinner(this)
+        fun refreshBones() {
+            val lid = ids[spinner.selectedItemPosition]
+            val bnames = ArrayList<String>()
+            val bids = ArrayList<Int>()
+            if (lid >= 0) {
+                for (bi in 0 until NativeEngine.boneCount(lid)) {
+                    bnames.add(NativeEngine.boneInfo(lid, bi).split("|")
+                        .getOrNull(0) ?: "Bone ${bi + 1}")
+                    bids.add(bi)
+                }
+            }
+            if (bnames.isEmpty()) bnames.add("(no bones on that layer)")
+            boneSpinner.adapter = ArrayAdapter(this@EditorActivity,
+                android.R.layout.simple_spinner_dropdown_item, bnames)
+            boneSpinner.tag = bids
+            val curBone = info.getOrNull(31)?.toIntOrNull() ?: -1
+            val curLayer = info.getOrNull(30)?.toIntOrNull() ?: -1
+            if (curLayer == lid && curBone >= 0)
+                boneSpinner.setSelection(bids.indexOf(curBone).coerceAtLeast(0))
+        }
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?,
+                                        position: Int, id: Long) = refreshBones()
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        refreshBones()
+        box.addView(boneSpinner)
         AlertDialog.Builder(this).setTitle("Follow curve")
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Apply") { _, _ ->
                 NativeEngine.pushUndo()
-                NativeEngine.setLayerFollow(index,
-                    ids[spinner.selectedItemPosition],
-                    (uEdit.text.toString().toFloatOrNull() ?: 50f).coerceIn(0f, 100f) / 100f,
-                    rotateBox.isChecked)
+                val lid = ids[spinner.selectedItemPosition]
+                if (boneBox.isChecked && lid >= 0) {
+                    val bids = boneSpinner.tag as? List<Int> ?: emptyList()
+                    val bone = bids.getOrNull(boneSpinner.selectedItemPosition) ?: -1
+                    if (bone >= 0) {
+                        NativeEngine.setLayerFollowBone(index, lid, bone,
+                            rotateBox.isChecked)
+                    } else {
+                        toast("That layer has no bones to follow")
+                        NativeEngine.setLayerFollow(index, lid,
+                            (uEdit.text.toString().toFloatOrNull() ?: 50f)
+                                .coerceIn(0f, 100f) / 100f, rotateBox.isChecked)
+                    }
+                } else {
+                    NativeEngine.setLayerFollow(index, lid,
+                        (uEdit.text.toString().toFloatOrNull() ?: 50f)
+                            .coerceIn(0f, 100f) / 100f, rotateBox.isChecked)
+                }
                 canvas.invalidate(); renderLayers()
             }
             .setNegativeButton("Cancel", null)
