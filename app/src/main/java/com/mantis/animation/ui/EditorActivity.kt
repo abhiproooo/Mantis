@@ -299,7 +299,7 @@ class EditorActivity : Activity() {
     private var canvasAspect: Float = 16f / 9f
     // Timeline cells kept so playback can move the playhead without rebuilding
     // every row: (frame, view, isRuler).
-    private val playheadCells = ArrayList<Triple<Int, TextView, Boolean>>()
+    private val playheadCells = ArrayList<Triple<Int, View, Boolean>>()
     // Timeline body: 0 channels/tracks, 1 motion graph.
     private var timelineMode = 0
     private var graphView: GraphView? = null
@@ -2207,16 +2207,23 @@ class EditorActivity : Activity() {
                 })
                 for (fi in 0 until displayCount) {
                     val mask = keyFrames[fi] ?: 0
-                    addView(TextView(this@EditorActivity).apply {
-                        text = when {
-                            mask == 0 -> ""
-                            keyModes[fi] == 2 -> "\u25AE"
-                            keyModes[fi] == 1 -> "\u25C7"
-                            else -> "\u25C6"
+                    // Empty cells are plain Views: a TextView per cell times
+                    // hundreds of layers was a major timeline rebuild cost.
+                    val cellView: View = if (mask == 0) {
+                        View(this@EditorActivity)
+                    } else {
+                        TextView(this@EditorActivity).apply {
+                            text = when (keyModes[fi]) {
+                                2 -> "\u25AE"
+                                1 -> "\u25C7"
+                                else -> "\u25C6"
+                            }
+                            textSize = 8f
+                            gravity = Gravity.CENTER
+                            setTextColor(Color.parseColor("#FFFFB74D"))
                         }
-                        textSize = 8f
-                        gravity = Gravity.CENTER
-                        setTextColor(if (mask != 0) Color.parseColor("#FFFFB74D") else Color.WHITE)
+                    }
+                    cellView.apply {
                         setBackgroundColor(if (fi == canvas.frameIndex)
                             Color.parseColor("#33FF6D00") else Color.TRANSPARENT)
                         layoutParams = LinearLayout.LayoutParams(
@@ -2234,7 +2241,8 @@ class EditorActivity : Activity() {
                             showKeyMenu(li, fi)
                             true
                         }
-                    })
+                    }
+                    addView(cellView)
                 }
             })
         }

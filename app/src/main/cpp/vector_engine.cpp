@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -1899,6 +1900,9 @@ struct BoneRig {
     int activeSet = 0;
     std::vector<Aff> skin;
     std::vector<V2> headRest, tailRest;
+    // Sin/cos of each skin matrix angle, computed once per build so the
+    // per-anchor scale compensation needs no atan2/sin/cos calls.
+    std::vector<float> skinSin, skinCos;
 
     void build(const std::vector<Bone>& list, int frame, int set) {
         bones = &list;
@@ -1907,12 +1911,88 @@ struct BoneRig {
         skin.assign(n, Aff());
         headRest.assign(n, V2());
         tailRest.assign(n, V2());
+        skinSin.assign(n, 0.0f);
+        skinCos.assign(n, 1.0f);
+        if (n == 0) return;
+        // Memoised rest/pose worlds: the recursive helpers recompute every
+        // ancestor for every bone (O(n^2)-O(n^3) on deep chains, per layer,
+        // per frame). Each world is now composed exactly once per build.
+        std::vector<Aff> restMemo(static_cast<size_t>(n));
+        std::vector<Aff> poseMemo(static_cast<size_t>(n));
+        std::vector<char> restState(static_cast<size_t>(n), 0);
+        std::vector<char> poseState(static_cast<size_t>(n), 0);
+        std::function<Aff(int)> restFor = [&](int i) -> Aff {
+            if (i < 0 || i >= n) return Aff();
+            if (restState[i] == 2) return restMemo[i];
+            if (restState[i] == 1) return Aff();
+            restState[i] = 1;
+            const Bone& b = list[i];
+            Aff res = boneRestLocal(b);
+            if (b.parent >= 0 && b.parent < n && b.parent != i)
+                res = affCompose(restFor(b.parent), res);
+            restMemo[i] = res;
+            restState[i] = 2;
+            return res;
+        };
+        std::function<Aff(int)> poseFor = [&](int i) -> Aff {
+            if (i < 0 || i >= n) return Aff();
+            if (poseState[i] == 2) return poseMemo[i];
+            if (poseState[i] == 1) return restFor(i);
+            poseState[i] = 1;
+            const Bone& b = list[i];
+            Aff local = bonePoseLocal(b, frame);
+            if (b.angleControlParent >= 0 && b.angleControlParent < n &&
+                b.angleControlParent != i) {
+                int sample = std::max(0, frame - b.angleControlDelay);
+                float adj = (boneValue(list[b.angleControlParent], 0, sample) -
+                             boneValue(list[b.angleControlParent], 0, 0)) *
+                            b.angleControlScale;
+                if (std::abs(adj) > 1e-9f) rotateAffBasis(local, adj);
+            }
+            bool hasParent = b.parent >= 0 && b.parent < n && b.parent != i;
+            Aff parent;
+            if (hasParent) parent = poseFor(b.parent);
+            if (b.fixedAngle && hasParent) {
+                Aff restParent = restFor(b.parent);
+                float adj = std::atan2(parent.b, parent.a) -
+                            std::atan2(restParent.b, restParent.a);
+                const float pi = 3.14159265f;
+                while (adj > pi) adj -= 2.0f * pi;
+                while (adj < -pi) adj += 2.0f * pi;
+                if (std::abs(adj) > 1e-9f) rotateAffBasis(local, -adj);
+            }
+            if (b.targetBone >= 0 && b.targetBone < n && b.targetBone != i &&
+                poseState[b.targetBone] != 1) {
+                Aff target = poseFor(b.targetBone);
+                V2 head = parent.apply(V2{local.e, local.f});
+                float dx = target.e - head.x, dy = target.f - head.y;
+                if (std::hypot(dx, dy) > 1e-6f) {
+                    float worldAngle = std::atan2(dy, dx);
+                    float parentAngle = std::atan2(parent.b, parent.a);
+                    float scale = std::sqrt(std::abs(
+                        local.a * local.d - local.b * local.c));
+                    if (!(scale > 1e-6f)) scale = 1.0f;
+                    float c = std::cos(worldAngle - parentAngle) * scale;
+                    float sn = std::sin(worldAngle - parentAngle) * scale;
+                    local.a = c; local.b = sn; local.c = -sn; local.d = c;
+                }
+            }
+            Aff res = affCompose(parent, local);
+            poseMemo[i] = res;
+            poseState[i] = 2;
+            return res;
+        };
         for (int i = 0; i < n; ++i) {
-            Aff rest = boneRestWorld(list, i);
-            Aff pose = bonePoseWorld(list, i, frame);
+            Aff rest = restFor(i);
+            Aff pose = poseFor(i);
             skin[i] = affCompose(pose, affInverse(rest));
             headRest[i] = V2{rest.e, rest.f};
             tailRest[i] = rest.apply(V2{list[i].length, 0.0f});
+            float len = std::hypot(skin[i].a, skin[i].b);
+            if (len > 1e-9f) {
+                skinSin[i] = skin[i].b / len;
+                skinCos[i] = skin[i].a / len;
+            }
         }
     }
 
@@ -1930,8 +2010,18 @@ struct BoneRig {
             if (!isActive(i)) { out[i] = 0.0f; continue; }
             float strength = (*bones)[i].strength;
             if (!(strength > 1e-4f)) { out[i] = 0.0f; continue; }
-            float d = distanceToSegmentV2(p, headRest[i], tailRest[i]);
-            float w = std::max(0.0f, 1.0f - d / strength);
+            // Squared segment distance first: most bones are outside most
+            // points' influence, and those never need the square root.
+            V2 a = headRest[i], b = tailRest[i];
+            float dx = b.x - a.x, dy = b.y - a.y;
+            float len2 = dx * dx + dy * dy;
+            float t = len2 > 1e-12f
+                ? std::max(0.0f, std::min(1.0f,
+                    ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0.0f;
+            float ex = a.x + t * dx - p.x, ey = a.y + t * dy - p.y;
+            float d2 = ex * ex + ey * ey;
+            if (d2 >= strength * strength) { out[i] = 0.0f; continue; }
+            float w = 1.0f - std::sqrt(d2) / strength;
             w *= w;
             out[i] = w;
             total += w;
@@ -1958,9 +2048,15 @@ struct Skin {
         return it == pointAdd.end() ? 0.0f : it->second;
     }
 
-    std::vector<float> weights(V2 p,
+    // Reused across anchors: allocating a fresh weight vector per point
+    // (thousands per frame) was a major source of GC-free but malloc-heavy
+    // churn in the native renderer. Callers use it immediately.
+    mutable std::vector<float> weightScratch;
+
+    const std::vector<float>& weights(V2 p,
             const std::vector<std::pair<int, float>>* bindings = nullptr) const {
-        std::vector<float> w(static_cast<size_t>(rig.count()), 0.0f);
+        weightScratch.assign(static_cast<size_t>(rig.count()), 0.0f);
+        std::vector<float>& w = weightScratch;
         if (!active || w.empty()) return w;
         if (bindings && !bindings->empty()) {
             // Manual weights override the automatic bind.
@@ -2012,10 +2108,12 @@ struct Skin {
         bool haveFirst = false;
         for (size_t i = 0; i < w.size(); ++i) {
             if (w[i] <= 0.0f) continue;
-            float ang = std::atan2(rig.skin[i].b, rig.skin[i].a);
-            if (!haveFirst) { firstAngle = ang; haveFirst = true; }
-            sinSum += std::sin(ang) * w[i];
-            cosSum += std::cos(ang) * w[i];
+            if (!haveFirst) {
+                firstAngle = std::atan2(rig.skinSin[i], rig.skinCos[i]);
+                haveFirst = true;
+            }
+            sinSum += rig.skinSin[i] * w[i];
+            cosSum += rig.skinCos[i] * w[i];
         }
         float angle = (std::hypot(sinSum, cosSum) > 1e-6f)
             ? std::atan2(sinSum, cosSum) : firstAngle;
@@ -2151,7 +2249,7 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
         V2 ih{a.inHandle.x, a.inHandle.y};
         V2 oh{a.outHandle.x, a.outHandle.y};
         if (skin && skin->active) {
-            std::vector<float> w = skin->weights(p, bindings);
+            const std::vector<float>& w = skin->weights(p, bindings);
             p = skin->pointWith(p, w);
             ih = skin->vectorWith(ih, w);
             oh = skin->vectorWith(oh, w);

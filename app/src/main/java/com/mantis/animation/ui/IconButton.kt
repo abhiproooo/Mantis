@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -28,7 +29,8 @@ class IconButton @JvmOverloads constructor(
         FILL_ADD, STROKE_ADD, ZOOM_IN, ZOOM_OUT, FIT_VIEW, RESET_VIEW, SAVE,
         PENCIL, EYEDROPPER, SHAPES, Z_AXIS, BONE, BONE_ROTATE,
         X_DELETE, LINE_W, EXPOSURE, COLOR_POINTS, ONION, STYLES,
-        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_TILT
+        CAMERA_TRACK, CAMERA_ZOOM, CAMERA_ROTATE, CAMERA_TILT,
+        BONE_SELECT, BONE_BIND, BONE_UNBIND, BONE_SCALE, BONE_REST
     }
 
     var icon: Icon = Icon.MORE
@@ -656,6 +658,81 @@ class IconButton @JvmOverloads constructor(
                 canvas.drawRect(box, paint)
                 canvas.drawRect(RectF(cx - s * 0.45f, cy - s * 0.85f, cx + s * 0.45f, cy - s * 0.25f), paint)
                 canvas.drawRect(RectF(cx - s * 0.55f, cy + s * 0.15f, cx + s * 0.55f, cy + s * 0.85f), paint)
+            }
+            Icon.BONE_SELECT -> {
+                // Bone with a cursor arrow at its head.
+                canvas.drawLine(cx - s * 0.5f, cy + s * 0.6f,
+                    cx + s * 0.55f, cy - s * 0.3f, paint)
+                canvas.drawCircle(cx + s * 0.62f, cy - s * 0.38f, s * 0.2f, paint)
+                val cursor = Path().apply {
+                    moveTo(cx - s * 0.85f, cy + s * 0.25f)
+                    lineTo(cx - s * 0.15f, cy + s * 0.5f)
+                    lineTo(cx - s * 0.45f, cy + s * 0.55f)
+                    lineTo(cx - s * 0.32f, cy + s * 0.92f)
+                    lineTo(cx - s * 0.55f, cy + s * 1.0f)
+                    lineTo(cx - s * 0.68f, cy + s * 0.62f)
+                    lineTo(cx - s * 0.88f, cy + s * 0.82f)
+                    close()
+                }
+                canvas.drawPath(cursor, paint)
+            }
+            Icon.BONE_BIND -> {
+                // Points bound to a bone: dots converging on the bone knob.
+                val knob = PointF(cx + s * 0.45f, cy + s * 0.05f)
+                val dots = listOf(
+                    PointF(cx - s * 0.85f, cy - s * 0.5f),
+                    PointF(cx - s * 0.8f, cy + s * 0.1f),
+                    PointF(cx - s * 0.55f, cy + s * 0.65f))
+                for (d in dots) {
+                    canvas.drawLine(d.x, d.y, knob.x, knob.y, paint)
+                    canvas.drawCircle(d.x, d.y, s * 0.13f, fillPaint)
+                }
+                canvas.drawCircle(knob.x, knob.y, s * 0.24f, paint)
+                canvas.drawLine(knob.x, knob.y, cx + s * 0.95f, cy - s * 0.45f, paint)
+            }
+            Icon.BONE_UNBIND -> {
+                // Same dots, but the links are broken (short stubs + x).
+                val mid = PointF(cx + s * 0.1f, cy + s * 0.05f)
+                val dots = listOf(
+                    PointF(cx - s * 0.85f, cy - s * 0.5f),
+                    PointF(cx - s * 0.8f, cy + s * 0.1f),
+                    PointF(cx - s * 0.55f, cy + s * 0.65f))
+                for (d in dots) {
+                    canvas.drawLine(d.x, d.y,
+                        d.x + (mid.x - d.x) * 0.45f,
+                        d.y + (mid.y - d.y) * 0.45f, paint)
+                    canvas.drawCircle(d.x, d.y, s * 0.13f, fillPaint)
+                }
+                val q = s * 0.16f
+                canvas.drawLine(mid.x - q, mid.y - q, mid.x + q, mid.y + q, paint)
+                canvas.drawLine(mid.x + q, mid.y - q, mid.x - q, mid.y + q, paint)
+                canvas.drawCircle(cx + s * 0.62f, cy - s * 0.3f, s * 0.2f, paint)
+                canvas.drawLine(cx + s * 0.45f, cy - s * 0.12f,
+                    cx + s * 0.2f, cy + s * 0.3f, paint)
+            }
+            Icon.BONE_SCALE -> {
+                // Bone with a stretch double-arrow at its tail.
+                canvas.drawLine(cx - s * 0.75f, cy + s * 0.55f,
+                    cx + s * 0.35f, cy - s * 0.25f, paint)
+                canvas.drawCircle(cx - s * 0.8f, cy + s * 0.6f, s * 0.19f, fillPaint)
+                canvas.drawCircle(cx + s * 0.42f, cy - s * 0.3f, s * 0.19f, fillPaint)
+                val x = cx + s * 0.72f
+                canvas.drawLine(x, cy - s * 0.75f, x, cy + s * 0.55f, paint)
+                canvas.drawLine(x, cy - s * 0.75f, x - s * 0.2f, cy - s * 0.45f, paint)
+                canvas.drawLine(x, cy - s * 0.75f, x + s * 0.2f, cy - s * 0.45f, paint)
+                canvas.drawLine(x, cy + s * 0.55f, x - s * 0.2f, cy + s * 0.25f, paint)
+                canvas.drawLine(x, cy + s * 0.55f, x + s * 0.2f, cy + s * 0.25f, paint)
+            }
+            Icon.BONE_REST -> {
+                // Dashed bone: the rest skeleton.
+                val dash = android.graphics.DashPathEffect(
+                    floatArrayOf(s * 0.28f, s * 0.18f), 0f)
+                paint.pathEffect = dash
+                canvas.drawLine(cx - s * 0.6f, cy + s * 0.6f,
+                    cx + s * 0.6f, cy - s * 0.6f, paint)
+                paint.pathEffect = null
+                canvas.drawCircle(cx - s * 0.65f, cy + s * 0.65f, s * 0.2f, paint)
+                canvas.drawCircle(cx + s * 0.65f, cy - s * 0.65f, s * 0.2f, paint)
             }
             Icon.X_DELETE -> {
                 canvas.drawLine(cx - s * 0.85f, cy - s * 0.85f, cx + s * 0.85f, cy + s * 0.85f, paint)

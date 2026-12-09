@@ -615,6 +615,32 @@ class CanvasView @JvmOverloads constructor(
      * orange and shows its influence radius.
      */
     /** Bone under the finger (whole segment), or -1. */
+    // boneInfo JNI strings are rebuilt per bone; the overlay used to split
+    // one per bone per frame. Cache for a short TTL (settings edits are
+    // picked up within a quarter second).
+    private var boneInfoCacheLayer = -1
+    private var boneInfoCacheAt = 0L
+    private var boneInfoCache: List<List<String>> = emptyList()
+
+    private fun boneInfosCached(layer: Int, count: Int): List<List<String>> {
+        val now = System.currentTimeMillis()
+        if (layer != boneInfoCacheLayer || boneInfoCache.size != count ||
+            now - boneInfoCacheAt > 250) {
+            boneInfoCache = (0 until count).map {
+                NativeEngine.boneInfo(layer, it).split("|")
+            }
+            boneInfoCacheLayer = layer
+            boneInfoCacheAt = now
+        }
+        return boneInfoCache
+    }
+
+    private fun warnIfNoBones(layer: Int): Boolean {
+        if (NativeEngine.boneCount(layer) > 0) return false
+        toast("No bones on this layer — use Add Bone first")
+        return true
+    }
+
     private fun nearestBone(x: Float, y: Float): Int {
         val layer = NativeEngine.activeLayer()
         val count = NativeEngine.boneCount(layer)
@@ -624,7 +650,8 @@ class CanvasView @JvmOverloads constructor(
         for (i in 0 until count) {
             val o = i * 12
             if (o + 8 >= data.size) break
-            val info = NativeEngine.boneInfo(layer, i).split("|")
+            val info = boneInfosCached(layer, count).getOrNull(i)
+                ?: NativeEngine.boneInfo(layer, i).split("|")
             if ((info.getOrNull(10) ?: "0") == "1") continue
             val d = segmentDistance(x, y, data[o + 5], data[o + 6], data[o + 7], data[o + 8])
             if (d < bestDist) { bestDist = d; best = i }
@@ -673,7 +700,8 @@ class CanvasView @JvmOverloads constructor(
             val restT = toView(data[o + 3], data[o + 4])
             val active = i == selected
             val isPin = data[o + 11] < 1e-5f
-            val boneInfo = NativeEngine.boneInfo(layer, i).split("|")
+            val boneInfo = boneInfosCached(layer, count).getOrNull(i)
+                ?: NativeEngine.boneInfo(layer, i).split("|")
             // Hidden bones still deform; shy bones are also out of the way of
             // picking, which is how rigs keep control bones from being grabbed.
             if ((boneInfo.getOrNull(9) ?: "0") == "1") continue
@@ -1226,6 +1254,7 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.BONE_ROTATE -> {
                         val layer = NativeEngine.activeLayer()
+                        if (warnIfNoBones(layer)) return true
                         val best = nearestBone(x, y)
                         if (best >= 0) {
                             NativeEngine.selectBone(layer, best)
@@ -1245,6 +1274,7 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.BONE_MOVE -> {
                         val layer = NativeEngine.activeLayer()
+                        if (warnIfNoBones(layer)) return true
                         var bone = NativeEngine.selectedBone()
                         if (bone < 0) bone = nearestBone(x, y)
                         if (bone >= 0) {
@@ -1255,6 +1285,7 @@ class CanvasView @JvmOverloads constructor(
                     }
                     Tool.BONE_SCALE -> {
                         val layer = NativeEngine.activeLayer()
+                        if (warnIfNoBones(layer)) return true
                         var bone = NativeEngine.selectedBone()
                         if (bone < 0) bone = nearestBone(x, y)
                         if (bone >= 0) {
