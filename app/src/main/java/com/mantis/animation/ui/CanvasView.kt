@@ -519,11 +519,17 @@ class CanvasView @JvmOverloads constructor(
                     // handles on every anchor makes a normal stroke look like it
                     // has twice as many points as it really does.
                     if (showHandles && anchorSelected) {
-                        canvas.drawLine(p.x, p.y, inP.x, inP.y, handleLinePaint)
-                        canvas.drawLine(p.x, p.y, outP.x, outP.y, handleLinePaint)
+                        // Zero-length handles sit exactly on the anchor; drawing
+                        // them puts phantom yellow dots on every peak point.
                         anchorFillPaint.color = Color.parseColor("#FFFFEB3B")
-                        canvas.drawCircle(inP.x, inP.y, handleRadius, anchorFillPaint)
-                        canvas.drawCircle(outP.x, outP.y, handleRadius, anchorFillPaint)
+                        if (hypot(inX, inY) > 0.0012f) {
+                            canvas.drawLine(p.x, p.y, inP.x, inP.y, handleLinePaint)
+                            canvas.drawCircle(inP.x, inP.y, handleRadius, anchorFillPaint)
+                        }
+                        if (hypot(outX, outY) > 0.0012f) {
+                            canvas.drawLine(p.x, p.y, outP.x, outP.y, handleLinePaint)
+                            canvas.drawCircle(outP.x, outP.y, handleRadius, anchorFillPaint)
+                        }
                     }
                     anchorFillPaint.color = Color.WHITE
                     canvas.drawCircle(p.x, p.y, anchorOuter, anchorFillPaint)
@@ -917,6 +923,9 @@ class CanvasView @JvmOverloads constructor(
 
     private fun setPointHandles(pathId: Int, anchorId: Int, dx: Float, dy: Float) {
         if (pathId < 0 || anchorId < 0) return
+        // Peak points have no handles by definition; dragging after placing
+        // one must not grow a one-sided Bezier handle.
+        if (vectorCurvature == 0) return
         if (vectorCurvature == 1)
             NativeEngine.vectorSetHandle(pathId, anchorId, 0, -dx, -dy, linkHandles)
         NativeEngine.vectorSetHandle(pathId, anchorId, 1, dx, dy, linkHandles)
@@ -1085,9 +1094,16 @@ class CanvasView @JvmOverloads constructor(
                         if (i + 7 < d.size) {
                             val ax = d[i]; val ay = d[i + 1]
                             val r = tolerance() * 1.2f
+                            // A zero-length handle coincides with the anchor, so
+                            // grabbing it would turn a point drag into a handle
+                            // drag and grow phantom handles. Skip empty handles.
+                            val inLen = hypot(d[i + 2], d[i + 3])
+                            val outLen = hypot(d[i + 4], d[i + 5])
                             handleDragWhich = when {
-                                hypot(x - (ax + d[i + 2]), y - (ay + d[i + 3])) <= r -> 0
-                                hypot(x - (ax + d[i + 4]), y - (ay + d[i + 5])) <= r -> 1
+                                inLen > 0.0012f &&
+                                    hypot(x - (ax + d[i + 2]), y - (ay + d[i + 3])) <= r -> 0
+                                outLen > 0.0012f &&
+                                    hypot(x - (ax + d[i + 4]), y - (ay + d[i + 5])) <= r -> 1
                                 else -> -1
                             }
                             if (handleDragWhich >= 0) {
@@ -1515,8 +1531,21 @@ class CanvasView @JvmOverloads constructor(
                     Tool.VECTOR_TRIANGLE, Tool.VECTOR_DIAMOND -> vectorPreviewEnd = Pt(x, y)
                     Tool.BRUSH, Tool.SMUDGE, Tool.BLUR -> draft.add(Pt(x, y))
                     Tool.FREEHAND, Tool.BLOB_BRUSH -> addDraftPoint(x, y)
-                    Tool.INSERT_POINT, Tool.CURVE -> setPointHandles(activeVectorPath, activeAnchor,
-                        x - start.x, y - start.y)
+                    Tool.INSERT_POINT, Tool.CURVE -> {
+                        // Handles are pulled from the anchor itself, and only
+                        // once the drag is deliberate: a tap or tiny jitter
+                        // after inserting must not reshape the point.
+                        if (activeVectorPath >= 0 && activeAnchor >= 0) {
+                            val data = NativeEngine.vectorAnchorData(activeVectorPath)
+                            val ai = activeAnchor * 8
+                            if (ai + 1 < data.size) {
+                                val ax = data[ai]; val ay = data[ai + 1]
+                                if (hypot(x - ax, y - ay) > tolerance() * 0.6f)
+                                    setPointHandles(activeVectorPath, activeAnchor,
+                                        x - ax, y - ay)
+                            }
+                        }
+                    }
                     // Select Points only selects. Transform Points and Magnet
                     // move the selected point(s); this is the LK_SelectPoints /
                     // AE_TransformPoints split in the Lua tools.

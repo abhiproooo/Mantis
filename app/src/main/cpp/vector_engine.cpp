@@ -4697,10 +4697,10 @@ Java_com_mantis_animation_nativebridge_NativeEngine_vectorInsertAnchor(
         if (inserted >= 0) {
             Anchor& a = p.anchors[inserted];
             a.curvature = curvature;
-            if (fixedHandles != JNI_TRUE) {
-                if (curvature == 0) { a.inHandle = V2{}; a.outHandle = V2{}; }
-                else correctAnchorHandles(a, true);
-            }
+            // A peak point never keeps Bezier handles, even when the split
+            // preserved the curve's handles for a smooth insert.
+            if (curvature == 0) { a.inHandle = V2{}; a.outHandle = V2{}; }
+            else if (fixedHandles != JNI_TRUE) correctAnchorHandles(a, true);
             a.selected = true;
             p.selected = true;
             g.selectedPath = bestPath;

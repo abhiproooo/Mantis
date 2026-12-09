@@ -321,6 +321,55 @@ class EditorActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@EditorActivity, 46), 1f)
         }
 
+    private fun toolDisplayName(tool: CanvasView.Tool): String = when (tool) {
+        CanvasView.Tool.BRUSH -> "Brush"
+        CanvasView.Tool.ERASER -> "Eraser"
+        CanvasView.Tool.LASSO -> "Lasso"
+        CanvasView.Tool.FILL -> "Fill"
+        CanvasView.Tool.TEXT -> "Text"
+        CanvasView.Tool.SMUDGE -> "Smudge"
+        CanvasView.Tool.BLUR -> "Blur"
+        CanvasView.Tool.LINE -> "Line"
+        CanvasView.Tool.RECT -> "Rectangle"
+        CanvasView.Tool.ELLIPSE -> "Ellipse"
+        CanvasView.Tool.VECTOR_LINE -> "Line"
+        CanvasView.Tool.VECTOR_RECT -> "Rectangle"
+        CanvasView.Tool.VECTOR_ELLIPSE -> "Ellipse"
+        CanvasView.Tool.VECTOR_TRIANGLE -> "Triangle"
+        CanvasView.Tool.VECTOR_DIAMOND -> "Diamond"
+        CanvasView.Tool.FREEHAND -> "Freehand"
+        CanvasView.Tool.BLOB_BRUSH -> "Blob Brush"
+        CanvasView.Tool.INSERT_POINT -> "Add Point"
+        CanvasView.Tool.CURVE -> "Curve"
+        CanvasView.Tool.SELECT_POINT -> "Select Points"
+        CanvasView.Tool.TRANSFORM_POINTS -> "Transform Points"
+        CanvasView.Tool.CURVATURE -> "Curvature"
+        CanvasView.Tool.ERASE_EDGE -> "Erase Edge"
+        CanvasView.Tool.PAINT_BUCKET -> "Paint Bucket"
+        CanvasView.Tool.MAGNET -> "Magnet"
+        CanvasView.Tool.POINT_REDUCTION -> "Point Reduction"
+        CanvasView.Tool.SCATTER_BRUSH -> "Scatter Brush"
+        CanvasView.Tool.PERSPECTIVE_POINTS -> "Perspective Points"
+        CanvasView.Tool.SHEAR_POINTS -> "Shear Points"
+        CanvasView.Tool.BEND_POINTS -> "Bend Points"
+        CanvasView.Tool.NOISE -> "Noise"
+        CanvasView.Tool.LAYER_TRANSFORM -> "Transform Layer"
+        CanvasView.Tool.LAYER_ORIGIN -> "Set Origin"
+        CanvasView.Tool.LAYER_ROTATE -> "Rotate Layer"
+        CanvasView.Tool.LAYER_SHEAR -> "Shear Layer"
+        CanvasView.Tool.LAYER_Z -> "Translate Z"
+        CanvasView.Tool.BONE_ADD -> "Add Bone"
+        CanvasView.Tool.BONE_ROTATE -> "Rotate Bone"
+        CanvasView.Tool.BONE_SCALE -> "Scale Bone"
+        CanvasView.Tool.BONE_MOVE -> "Move Bone"
+        CanvasView.Tool.LINE_WIDTH -> "Line Width"
+        CanvasView.Tool.STROKE_EXPOSURE -> "Stroke Exposure"
+        CanvasView.Tool.CAMERA_TRACK -> "Camera Track"
+        CanvasView.Tool.CAMERA_ZOOM -> "Camera Zoom"
+        CanvasView.Tool.CAMERA_ROTATE -> "Camera Rotate"
+        CanvasView.Tool.CAMERA_PAN_TILT -> "Camera Pan/Tilt"
+    }
+
     private fun toolIcon(tool: CanvasView.Tool): IconButton.Icon = when (tool) {
         CanvasView.Tool.BRUSH -> IconButton.Icon.BRUSH
         CanvasView.Tool.ERASER -> IconButton.Icon.ERASER
@@ -416,6 +465,9 @@ class EditorActivity : Activity() {
             row.addView(optionChip(label, active, action))
         }
         fun refresh() { updateToolOptions(canvas.tool) }
+        // Always announce the active tool so a tap on an icon tool (Add Bone
+        // and friends) does not look like nothing happened.
+        chip("${toolDisplayName(tool)} tool selected", active = true)
         when (tool) {
             CanvasView.Tool.SELECT_POINT -> {
                 chip("Marquee")
@@ -712,13 +764,32 @@ class EditorActivity : Activity() {
                     NativeEngine.recordPointKeys(canvas.frameIndex, canvas.autoKey)
                     canvas.invalidate()
                 }
-                add("Width") { NativeEngine.pushUndo(); seekDialog("Point width", 1, 100, canvas.strokeWidth.toInt()) { canvas.applySelectedPointWidth(it / 1000f) } }
+                add("Width (px)") {
+                    NativeEngine.pushUndo()
+                    val pth = NativeEngine.vectorSelectedPath()
+                    val anch = NativeEngine.vectorSelectedAnchor()
+                    val stored = if (pth >= 0 && anch >= 0)
+                        NativeEngine.vectorPointWidth(pth, anch) else 0f
+                    val curPx = if (stored > 0f)
+                        (stored * NativeEngine.projectWidth()).toInt()
+                        .coerceIn(1, 200) else canvas.strokeWidth.toInt()
+                    seekDialog("Point width (px)", 1, 200, curPx) {
+                        canvas.applySelectedPointWidth(
+                            it.toFloat() / NativeEngine.projectWidth().coerceAtLeast(1))
+                    }
+                }
                 add("Color") { NativeEngine.pushUndo(); colorDialog { canvas.applySelectedPointColor(it) } }
                 add("Hide") { NativeEngine.pushUndo(); canvas.hideSelectedPoints() }
                 add("Show all") { NativeEngine.pushUndo(); canvas.showAllPoints() }
                 add("Delete") { NativeEngine.pushUndo(); canvas.deleteSelectedPoints() }
                 add("Split") { NativeEngine.pushUndo(); canvas.splitSelectedSegment() }
-                add("Round") { NativeEngine.pushUndo(); seekDialog("Round radius", 1, 50, 8) { canvas.roundSelectedCorners(it / 1000f) } }
+                add("Round (px)") {
+                    NativeEngine.pushUndo()
+                    seekDialog("Round radius (px)", 1, 100, 8) {
+                        canvas.roundSelectedCorners(
+                            it.toFloat() / NativeEngine.projectWidth().coerceAtLeast(1))
+                    }
+                }
                 add("Merge") { NativeEngine.pushUndo(); canvas.mergeSelectedPaths() }
                 add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate() }
             }
@@ -942,7 +1013,7 @@ class EditorActivity : Activity() {
         bar.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(label("Width", 36))
+            addView(label("Width px", 48))
             val field = EditText(this@EditorActivity).apply {
                 setText("%.2f".format(canvas.strokeWidth))
                 setTextColor(Color.WHITE)
@@ -1448,14 +1519,63 @@ class EditorActivity : Activity() {
         toast("Tap the canvas to pick the ${if (target == 0) "fill" else "stroke"} color")
     }
 
+    /**
+     * Moho-style value editor: a compact slider with a synced numeric box,
+     * instead of a bare full-width slider. Applies live as before.
+     */
     private fun seekDialog(title: String, min: Int, max: Int, start: Int, onchange: (Int) -> Unit) {
-        val seek = SeekBar(this).apply { this.max = max - min; progress = (start - min).coerceIn(0, max - min) }
+        var syncing = false
+        val field = EditText(this).apply {
+            setText("$start")
+            textSize = 12f
+            gravity = Gravity.CENTER
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@EditorActivity, 62), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val seek = SeekBar(this).apply {
+            this.max = max - min
+            progress = (start - min).coerceIn(0, max - min)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { onchange(p + min) }
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                onchange(p + min)
+                if (!syncing && field.text.toString().toIntOrNull() != p + min) {
+                    syncing = true
+                    field.setText("${p + min}")
+                    field.setSelection(field.text.length)
+                    syncing = false
+                }
+            }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
-        AlertDialog.Builder(this).setTitle(title).setView(seek).setPositiveButton("OK", null).show()
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (syncing) return
+                val v = s?.toString()?.toIntOrNull() ?: return
+                if (v in min..max && seek.progress != v - min) {
+                    syncing = true
+                    seek.progress = v - min
+                    syncing = false
+                }
+            }
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@EditorActivity, 12), 0,
+                Ui.dp(this@EditorActivity, 12), 0)
+            addView(seek)
+            addView(field)
+        }
+        AlertDialog.Builder(this).setTitle(title).setView(row)
+            .setPositiveButton("OK", null).show()
     }
 
     private fun showMoreMenu() {
@@ -3327,13 +3447,14 @@ class EditorActivity : Activity() {
                         (info.getOrNull(4) ?: "0") == "1", true)
                     canvas.invalidate()
                 }
-                4 -> seekDialog("Line width", 1, 40,
-                    ((info.getOrNull(3)?.toFloatOrNull() ?: 0.002f) * 1000).toInt()) {
+                4 -> seekDialog("Line width (px)", 1, 200,
+                    ((info.getOrNull(3)?.toFloatOrNull() ?: 0.002f) *
+                        NativeEngine.projectWidth()).toInt().coerceIn(1, 200)) {
                     NativeEngine.pushUndo()
                     NativeEngine.setStyle(index,
                         info.getOrNull(1)?.toIntOrNull() ?: Color.BLACK,
                         info.getOrNull(2)?.toIntOrNull() ?: Color.BLACK,
-                        it / 1000f,
+                        it.toFloat() / NativeEngine.projectWidth().coerceAtLeast(1),
                         (info.getOrNull(4) ?: "0") == "1",
                         (info.getOrNull(5) ?: "1") == "1")
                     canvas.invalidate()
