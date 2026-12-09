@@ -90,87 +90,83 @@ def style_index(name):
 # ---------- character drawing (tutorial: Drawing the character) ----------
 # Layers: 0 Shadow, 1 Body(bone layer), 2 EyesSwitch, 3 EyesOpen, 4 EyesClosed,
 #         5 MouthSwitch, 6 MouthClosed, 7 MouthOpen, 8 MouthO
+# ---------- character drawing (human v2: layered shapes, back-to-front) ----------
+# Draw order in body_paths is paint order: legs/shoes and arms first (behind),
+# then neck, torso over the hip tops, head, ears, hair, nose.
 body_paths = []
-# torso (shirt)
-body_paths.append(make_path(closed_smooth([
-    (0.420,0.350),(0.580,0.350),(0.600,0.400),(0.620,0.520),(0.580,0.580),
-    (0.500,0.590),(0.420,0.590),(0.360,0.560),(0.340,0.500),(0.360,0.420)]),
-    True, True, 0, 3.0, 1, style_index("Shirt")))
-# neck
-body_paths.append(make_path(closed_smooth([
-    (0.490,0.330),(0.510,0.330),(0.510,0.380),(0.490,0.380)]),
-    True, True, 0, 3.0, 1, style_index("Skin")))
-# head
-body_paths.append(make_path(oval(0.500,0.260,0.085,0.100), True,True,0,3.0,1,style_index("Skin")))
-# hair cap
-body_paths.append(make_path(closed_smooth([
-    (0.380,0.250),(0.395,0.180),(0.440,0.130),(0.495,0.120),(0.540,0.150),
-    (0.560,0.200),(0.560,0.260),(0.530,0.240),(0.480,0.220),(0.440,0.210),
-    (0.410,0.230)]), True,True,0,3.0,1,style_index("Hair")))
-# arm L (sleeve + arm as one shape), hand
-body_paths.append(make_path(closed_smooth([
-    (0.410,0.380),(0.370,0.430),(0.360,0.510),(0.380,0.580),(0.415,0.590),
-    (0.425,0.515)]), True,True,0,3.0,1,style_index("Shirt")))
-body_paths.append(make_path(oval(0.380,0.600,0.022,0.030,n=10), True,True,0,3.0,1,style_index("Skin")))
-# arm R
-body_paths.append(make_path(closed_smooth([
-    (0.590,0.380),(0.630,0.430),(0.640,0.510),(0.620,0.580),(0.585,0.590),
-    (0.575,0.515)]), True,True,0,3.0,1,style_index("Shirt")))
-body_paths.append(make_path(oval(0.620,0.600,0.022,0.030,n=10), True,True,0,3.0,1,style_index("Skin")))
-# leg L (pants), shoe L
-body_paths.append(make_path(closed_smooth([
-    (0.430,0.560),(0.490,0.560),(0.485,0.720),(0.480,0.880),(0.445,0.880),
-    (0.435,0.720)]), True,True,0,3.0,1,style_index("Pants")))
-body_paths.append(make_path(oval(0.465,0.895,0.032,0.015,n=10), True,True,0,3.0,1,style_index("Pants")))
-# leg R
-body_paths.append(make_path(closed_smooth([
-    (0.510,0.560),(0.570,0.560),(0.575,0.720),(0.570,0.880),(0.525,0.880),
-    (0.515,0.720)]), True,True,0,3.0,1,style_index("Pants")))
-body_paths.append(make_path(oval(0.535,0.895,0.032,0.015,n=10), True,True,0,3.0,1,style_index("Pants")))
+def B(pts, style, layer=1):
+    body_paths.append(make_path(closed_smooth(pts), True, True, 0, 3.0, layer, style_index(style)))
+
+# legs (pants), behind torso
+B([(0.428,0.500),(0.497,0.500),(0.488,0.705),(0.482,0.855),(0.440,0.855),(0.433,0.705)], "Pants")
+B([(0.572,0.500),(0.503,0.500),(0.512,0.705),(0.518,0.855),(0.560,0.855),(0.567,0.705)], "Pants")
+# shoes, toes pointing outward
+B([(0.440,0.852),(0.485,0.852),(0.488,0.878),(0.470,0.895),(0.420,0.895),(0.415,0.875)], "Hair")
+B([(0.560,0.852),(0.515,0.852),(0.512,0.878),(0.530,0.895),(0.580,0.895),(0.585,0.875)], "Hair")
+# arms: shirt sleeve to the elbow, skin forearm below it, mitten hand
+B([(0.390,0.335),(0.345,0.365),(0.330,0.430),(0.335,0.475),(0.375,0.475),(0.380,0.410),(0.395,0.360)], "Shirt")
+B([(0.340,0.470),(0.375,0.470),(0.380,0.545),(0.360,0.575),(0.335,0.560),(0.330,0.510)], "Skin")
+B([(0.345,0.560),(0.375,0.560),(0.380,0.600),(0.360,0.625),(0.335,0.620),(0.330,0.585)], "Skin")
+B([(0.610,0.335),(0.655,0.365),(0.670,0.430),(0.665,0.475),(0.625,0.475),(0.620,0.410),(0.605,0.360)], "Shirt")
+B([(0.660,0.470),(0.625,0.470),(0.620,0.545),(0.640,0.575),(0.665,0.560),(0.670,0.510)], "Skin")
+B([(0.655,0.560),(0.625,0.560),(0.620,0.600),(0.640,0.625),(0.665,0.620),(0.670,0.585)], "Skin")
+# neck, then torso over the hip tops, then a collar band outline
+B([(0.482,0.285),(0.518,0.285),(0.518,0.345),(0.482,0.345)], "Skin")
+B([(0.395,0.330),(0.605,0.330),(0.620,0.420),(0.600,0.520),(0.560,0.555),
+   (0.440,0.555),(0.400,0.520),(0.380,0.420)], "Shirt")
+# head, ears, hair cap (bottom edge clear of the eyes), nose stroke
+body_paths.append(make_path(oval(0.500,0.225,0.088,0.098), True,True,0,3.0,1,style_index("Skin")))
+body_paths.append(make_path(oval(0.414,0.240,0.016,0.024,n=8), True,True,0,3.0,1,style_index("Skin")))
+body_paths.append(make_path(oval(0.586,0.240,0.016,0.024,n=8), True,True,0,3.0,1,style_index("Skin")))
+B([(0.418,0.245),(0.420,0.180),(0.445,0.135),(0.480,0.112),(0.520,0.112),
+   (0.555,0.135),(0.580,0.180),(0.582,0.245),(0.560,0.215),(0.535,0.195),
+   (0.500,0.188),(0.465,0.195),(0.440,0.215)], "Hair")
+body_paths.append(make_path(open_smooth([(0.496,0.248),(0.504,0.262),(0.498,0.268)]),
+                            False, 0, STROKE, 2.0, 1))
 
 shadow_path = make_path(oval(0.500,0.910,0.135,0.022), True,
                         argb(0x66000000), argb(0x66000000), 0.0, 0)
 shadow_path['hasOutline'] = False
 
 eyes_open = [
-    make_path(oval(0.470,0.260,0.016,0.020), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
-    make_path(oval(0.470,0.262,0.007,0.009), True, argb(0xFF262626), argb(0xFF262626), 0.0, 3),
-    make_path(oval(0.530,0.260,0.016,0.020), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
-    make_path(oval(0.530,0.262,0.007,0.009), True, argb(0xFF262626), argb(0xFF262626), 0.0, 3),
+    make_path(oval(0.465,0.235,0.017,0.024,n=8), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
+    make_path(oval(0.465,0.238,0.008,0.011,n=8), True, argb(0xFF262626), argb(0xFF262626), 0.0, 3),
+    make_path(oval(0.535,0.235,0.017,0.024,n=8), True, argb(0xFFFFFFFF), STROKE, 2.0, 3),
+    make_path(oval(0.535,0.238,0.008,0.011,n=8), True, argb(0xFF262626), argb(0xFF262626), 0.0, 3),
 ]
 for p in eyes_open: p['hasOutline'] = (p['width'] > 0)
 eyes_closed = [
-    make_path(open_smooth([(0.454,0.252),(0.470,0.272),(0.486,0.252)]),
+    make_path(open_smooth([(0.448,0.235),(0.465,0.245),(0.482,0.235)]),
               False, 0, STROKE, 2.5, 4),
-    make_path(open_smooth([(0.514,0.252),(0.532,0.272),(0.546,0.252)]),
+    make_path(open_smooth([(0.518,0.235),(0.535,0.245),(0.552,0.235)]),
               False, 0, STROKE, 2.5, 4),
 ]
-mouth_closed = [make_path(open_smooth([(0.482,0.300),(0.500,0.308),(0.518,0.300)]),
+mouth_closed = [make_path(open_smooth([(0.478,0.278),(0.500,0.287),(0.522,0.278)]),
                           False, 0, STROKE, 2.5, 6)]
-mouth_open = [make_path(oval(0.500,0.310,0.016,0.014,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 7)]
-mouth_o = [make_path(oval(0.500,0.310,0.009,0.012,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 8)]
+mouth_open = [make_path(oval(0.500,0.285,0.017,0.014,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 7)]
+mouth_o = [make_path(oval(0.500,0.285,0.010,0.012,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 8)]
 # Extra visemes as real children of MouthSwitch (indices 3,4,5): A wide-open,
 # E tall, I side-shifted. Starter shapes -- redraw in app to taste.
-mouth_A = [make_path(oval(0.500,0.310,0.018,0.016,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 9)]
-mouth_E = [make_path(oval(0.500,0.310,0.014,0.017,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 10)]
-mouth_I = [make_path(oval(0.492,0.314,0.013,0.018,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 11)]
+mouth_A = [make_path(oval(0.500,0.285,0.019,0.016,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 9)]
+mouth_E = [make_path(oval(0.500,0.285,0.015,0.018,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 10)]
+mouth_I = [make_path(oval(0.492,0.288,0.013,0.018,n=8), True, argb(0xFF7A3B2E), STROKE, 2.0, 11)]
 # Rigid prop: a cap. Its layer (12) carries |C1,2 -- 100% rigid to the head
 # bone, so the brim tracks every head nod exactly, with no flexi swim.
 hat_paths = [
     make_path(closed_smooth([
-        (0.420,0.205),(0.440,0.145),(0.480,0.118),(0.520,0.118),(0.560,0.145),
-        (0.580,0.205)]), True,True,0,3.0,12,style_index("Hair")),
-    make_path(oval(0.500,0.208,0.095,0.014), True,True,0,3.0,12,style_index("Hair")),
+        (0.410,0.190),(0.425,0.130),(0.460,0.100),(0.500,0.092),(0.540,0.100),
+        (0.575,0.130),(0.590,0.190)]), True,True,0,3.0,12,style_index("Hair")),
+    make_path(oval(0.500,0.192,0.108,0.015,n=10), True,True,0,3.0,12,style_index("Hair")),
 ]
 
 # ---------- bones (tutorial: Basic rigging / Parenting / Foot controls / Link bones) ----------
 # world joints at rest
 J = dict(
-    pelvis=(0.500,0.525), spineTop=(0.500,0.380), neck=(0.500,0.300),
-    shL=(0.420,0.340), elL=(0.380,0.460), haL=(0.395,0.540),
-    shR=(0.580,0.340), elR=(0.620,0.460), haR=(0.605,0.540),
-    hipL=(0.460,0.530), kneeL=(0.440,0.720), footL=(0.455,0.895),
-    hipR=(0.540,0.530), kneeR=(0.560,0.720), footR=(0.545,0.895),
+    pelvis=(0.500,0.500), spineTop=(0.500,0.360), neck=(0.500,0.300),
+    shL=(0.385,0.350), elL=(0.355,0.465), haL=(0.355,0.565),
+    shR=(0.615,0.350), elR=(0.645,0.465), haR=(0.645,0.565),
+    hipL=(0.465,0.505), kneeL=(0.460,0.700), footL=(0.460,0.865),
+    hipR=(0.535,0.505), kneeR=(0.540,0.700), footR=(0.540,0.865),
 )
 def ang(a,b): return math.atan2(b[1]-a[1], b[0]-a[0])
 def dist(a,b): return math.hypot(b[0]-a[0], b[1]-a[1])
@@ -179,7 +175,7 @@ def dist(a,b): return math.hypot(b[0]-a[0], b[1]-a[1])
 BONE_SPECS = [
     ("pelvis",    -1, J['pelvis'],   J['spineTop'], 0.16, dict(show=True)),
     ("spine",      0, J['spineTop'], J['neck'],     0.16, dict()),
-    ("head",       1, J['neck'],     (0.500,0.210), 0.13,
+    ("head",       1, J['neck'],     (0.500,0.215), 0.13,
      dict(show=True, smart=0, posctrl=(13,1.0), scalectrl=(13,1.0))),
     ("upperArmL",  1, J['shL'],      J['elL'],      0.11, dict()),
     ("foreArmL",   3, J['elL'],      J['haL'],      0.09, dict(link=(3,0.35), show=True)),

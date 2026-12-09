@@ -53,3 +53,9 @@ follow-bone (`|Q1,0,0,1`), Body line boil (`|A0.004,2`), baked-IK crouch.
 Both this and the dog character ship inside the APK (assets/samples) and are
 copied into the projects folder on first launch (Home → SAMPLES restores
 them after a delete).
+
+Human drawing was redrawn after a rendered review (v1 paths were blobby and
+the torso was unfilled): legs/shoes and arms now paint behind the torso,
+sleeves break to skin at the elbow, ears/nose added, bigger eyes/mouth,
+hat aligned to the hairline. Rest-frame renders were checked with a local
+rasterizer before shipping.
