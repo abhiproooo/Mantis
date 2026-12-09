@@ -1502,7 +1502,7 @@ Aff layerWorldAff(int id, int frame) {
                         static_cast<int>(g.layers[ol].bones.size()) &&
                     g_followDepth <= 6) {
                     ++g_followDepth;
-                    Aff bp = bonePoseWorld(g.layers[ol].bones, self.followBone, frame);
+                    Aff bp = bonePoseWorld(g.layers[ol].bones, self.followBone, frame, 0);
                     Aff ow = layerWorldAff(ol, frame);
                     --g_followDepth;
                     V2 lp = bp.apply(V2{0.0f, 0.0f});
