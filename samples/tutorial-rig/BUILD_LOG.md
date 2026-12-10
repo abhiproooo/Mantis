@@ -89,3 +89,13 @@ is traced by eye from the video frames, not the artist's source file.
   another tool -- unusable from the Bone panel. It is now a real tool mode
   (points visible/selectable, bones underneath, tap bone to retarget,
   "Bind selected" in the options bar; +Weight/Unbind enter the mode first).
+
+### Smooth turn (v2, build_head_turn_v2.py)
+v1 switched between 6 stage drawings, so the head visibly teleported at
+stage cuts. v2 morphs continuously: face contour blends front -> profile
+-> back(nape) -> profile -> front, features slide/squash around the head
+with far-side features collapsing at the profile seam, blink and talk
+pulses baked into the morph, neck/head/jaw/hair bones + pupil/brow smart
+bones riding on top. 26 layers, point-track keys every 5 frames.
+Hair still switches shapes at the profile/back extremes (silhouettes
+overlap there, so the cut is not readable in motion).
