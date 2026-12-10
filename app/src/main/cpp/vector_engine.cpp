@@ -1689,7 +1689,10 @@ void remapSwitchChildKeys(int parentId, const std::vector<std::string>& before) 
     };
     for (Key& k : sw.switchKeys) k.value = follow(k.value);
     sw.switchBase = static_cast<int>(std::lround(follow(static_cast<float>(sw.switchBase))));
-    sw.base[CH_SWITCH] = static_cast<float>(sw.switchBase);
+    // NOTE: no base[CH_SWITCH] write -- base[] has CH_COUNT slots and
+    // channelBase() returns switchBase directly for CH_SWITCH (the old
+    // write overflowed into the adjacent keys array: native crashes
+    // when switch layers were reordered or deleted).
 }
 
 bool layerVisibleAt(int id, int frame) {

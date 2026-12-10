@@ -70,7 +70,11 @@ class HomeActivity : Activity() {
         render()
     }
 
+    private var thumbGeneration = 0
+
     private fun render() {
+        thumbGeneration++
+        val gen = thumbGeneration
         list.removeAllViews()
         val files = ProjectStore.list(this)
         if (files.isEmpty()) {
@@ -78,23 +82,11 @@ class HomeActivity : Activity() {
                 "No projects yet. Tap + to create one, or SAMPLES for the bundled characters.", 18f))
             return
         }
+        // Rows appear instantly from the file head; thumbnails render one
+        // project per posted task so a long list (or a 5 MB sample) never
+        // freezes the UI thread all at once.
         files.forEach { file ->
-            val data = ProjectStore.read(file)
-            val meta = ProjectStore.meta(data) ?: return@forEach
-            NativeEngine.loadProject(data)
-            // Thumbnails show image layers and the background too; the cache
-            // is dropped right after so a long project list stays light.
-            ImageCache.reload(this)
-            val bmp = Bitmap.createBitmap(180, 110, Bitmap.Config.ARGB_8888)
-            NativeEngine.render(bmp, 0)
-            ImageCache.clear()
-            FrameText.draw(Canvas(bmp), FrameText.parse(NativeEngine.frameTexts(0)), 0,
-                Matrix().apply { setScale(bmp.width.toFloat(), bmp.height.toFloat()) },
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.FILL
-                    typeface = android.graphics.Typeface.DEFAULT
-                })
-
+            val meta = ProjectStore.metaPrefix(file) ?: return@forEach
             val card = Ui.row(this).apply {
                 setBackgroundColor(Color.parseColor("#FF2C2C2C"))
                 setPadding(8, 8, 8, 8)
@@ -102,17 +94,42 @@ class HomeActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(8, 8, 8, 8) }
             }
-            card.addView(ImageView(this).apply {
-                setImageBitmap(bmp)
+            val thumb = ImageView(this).apply {
+                setImageBitmap(Bitmap.createBitmap(180, 110, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(Color.parseColor("#FF424242"))
+                })
                 layoutParams = LinearLayout.LayoutParams(180, 110)
-            })
+            }
+            card.addView(thumb)
             val info = Ui.column(this)
             info.addView(Ui.label(this, meta.name, 20f, true))
-            info.addView(Ui.label(this, "${NativeEngine.frameCount()} frames · ${meta.fps} FPS · ${meta.width}x${meta.height}", 14f))
+            val framesLabel = Ui.label(this, "…", 14f)
+            info.addView(framesLabel)
             card.addView(info)
             card.setOnClickListener { open(file) }
-            card.setOnLongClickListener { projectMenu(file, data, meta); true }
+            card.setOnLongClickListener {
+                projectMenu(file, ProjectStore.read(file), meta); true
+            }
             list.addView(card)
+            list.post {
+                if (gen != thumbGeneration) return@post
+                val data = ProjectStore.read(file)
+                NativeEngine.loadProject(data)
+                ImageCache.reload(this)
+                val bmp = Bitmap.createBitmap(180, 110, Bitmap.Config.ARGB_8888)
+                NativeEngine.render(bmp, 0)
+                ImageCache.clear()
+                FrameText.draw(Canvas(bmp), FrameText.parse(NativeEngine.frameTexts(0)), 0,
+                    Matrix().apply { setScale(bmp.width.toFloat(), bmp.height.toFloat()) },
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        typeface = android.graphics.Typeface.DEFAULT
+                    })
+                if (gen != thumbGeneration) return@post
+                thumb.setImageBitmap(bmp)
+                framesLabel.text =
+                    "${NativeEngine.frameCount()} frames · ${meta.fps} FPS · ${meta.width}x${meta.height}"
+            }
         }
     }
 

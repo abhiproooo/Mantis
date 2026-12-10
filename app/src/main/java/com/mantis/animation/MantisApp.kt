@@ -12,7 +12,10 @@ class MantisApp : Application() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
-                val dir = File(Environment.getExternalStorageDirectory(), "Download/Mantis")
+                // App-specific external dir: always writable under scoped
+                // storage (the old Download/Mantis path silently failed on
+                // newer Android, losing crash reports).
+                val dir = getExternalFilesDir(null) ?: filesDir
                 dir.mkdirs()
                 val report = buildString {
                     append("Thread: ").append(thread.name).append('\n')

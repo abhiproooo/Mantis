@@ -47,6 +47,21 @@ object ProjectStore {
 
     fun read(file: File): String = file.readText()
 
+    /** Metadata from just the file head (name/size/fps are field 1-4). */
+    fun metaPrefix(file: File): ProjectMeta? {
+        val head = try {
+            file.inputStream().use { input ->
+                val buf = ByteArray(1024)
+                val n = input.read(buf)
+                if (n <= 0) return null
+                String(buf, 0, n, Charsets.UTF_8)
+            }
+        } catch (_: Exception) {
+            return null
+        }
+        return meta(head)
+    }
+
     fun meta(data: String): ProjectMeta? {
         val p = data.split(';')
         if (p.size < 5 || (p[0] != "MANTIS1" && p[0] != "MANTIS2")) return null
