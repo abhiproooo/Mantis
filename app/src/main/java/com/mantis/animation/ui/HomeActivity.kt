@@ -134,7 +134,15 @@ class HomeActivity : Activity() {
     }
 
     private fun open(file: File) {
+        // Stop queued thumbnail tasks: they call loadProject on the shared
+        // engine and must never run over the Editor's project.
+        thumbGeneration++
         startActivity(Intent(this, EditorActivity::class.java).putExtra("projectPath", file.absolutePath))
+    }
+
+    override fun onPause() {
+        thumbGeneration++
+        super.onPause()
     }
 
     private fun projectMenu(file: File, data: String, meta: com.mantis.animation.storage.ProjectMeta) {

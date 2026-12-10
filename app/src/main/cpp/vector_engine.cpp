@@ -4662,7 +4662,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_render(
         for (int x = 0; x < w; ++x) px[y * stride + x] = static_cast<uint32_t>(g.background);
 
     int index = std::max(0, std::min(static_cast<int>(frameIndex), static_cast<int>(g.frames.size()) - 1));
-    std::vector<uint32_t> tmp(static_cast<size_t>(w * h), static_cast<uint32_t>(g.background));
+    static thread_local std::vector<uint32_t> tmp;
+    tmp.assign(static_cast<size_t>(w * h), static_cast<uint32_t>(g.background));
     if (g.ruler) {
         for (int i = 1; i < 10; ++i) {
             int x = w * i / 10, y = h * i / 10;
@@ -4709,8 +4710,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderClean(
     // buffers stay bounded on large canvases.
     int ss = (static_cast<long long>(w) * h * 4 <= 4194304LL) ? 2 : 1;
     int sw = w * ss, sh = h * ss;
-    std::vector<uint32_t> tmp(static_cast<size_t>(sw * sh),
-        static_cast<uint32_t>(g.background));
+    static thread_local std::vector<uint32_t> tmp;
+    tmp.assign(static_cast<size_t>(sw * sh), static_cast<uint32_t>(g.background));
     ViewMap identity{static_cast<float>(sw), 0.0f, 0.0f, static_cast<float>(sh),
                      0.0f, 0.0f, 1.0f, sw, sh};
     // Export asks for frames other than the playhead, so animated points have
@@ -4822,8 +4823,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_renderWorkspace(
         static_cast<int>(g.frames.size()) - 1));
     // The workspace is canvas everywhere: outside the paper is drawable, so
     // it uses the same background instead of looking like a black void.
-    std::vector<uint32_t> tmp(static_cast<size_t>(w * h),
-        static_cast<uint32_t>(g.background));
+    static thread_local std::vector<uint32_t> tmp;
+    tmp.assign(static_cast<size_t>(w * h), static_cast<uint32_t>(g.background));
     ViewMap m{a, b, c, d, e, f, strokeScale, w, h};
     if (g.onionSkin) {
         if (index > 0) {

@@ -399,6 +399,10 @@ class CanvasView @JvmOverloads constructor(
         updateRect(aspect)
         rebuildViewMatrix()
         refreshCamera()
+        val fc = NativeEngine.frameCount()
+        if (fc > 0 && frameIndex >= fc) {
+            frameIndex = NativeEngine.currentFrame().coerceIn(0, fc - 1)
+        }
         paper?.let { bmp ->
             if (gestureActive) {
                 // Cheap path: reuse the last render and just move/scale it.
