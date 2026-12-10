@@ -105,7 +105,7 @@ class EditorActivity : Activity() {
             if (NativeEngine.frameCount() > 0) {
                 canvas.frameIndex = (canvas.frameIndex + 1) % NativeEngine.frameCount()
                 NativeEngine.selectFrame(canvas.frameIndex)
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
                 updatePlayhead(); updateTime()
             }
             handler.postDelayed(this, (1000L / fps.coerceAtLeast(1)).coerceAtLeast(16L))
@@ -510,7 +510,7 @@ class EditorActivity : Activity() {
                     }
                 }
                 chip("Show all") {
-                    NativeEngine.vectorShowAll(); canvas.invalidate(); refresh()
+                    NativeEngine.vectorShowAll(); canvas.invalidate(); canvas.bumpArtCache(); refresh()
                 }
                 chip("Link handles", canvas.linkHandles) {
                     canvas.linkHandles = !canvas.linkHandles; refresh()
@@ -575,7 +575,7 @@ class EditorActivity : Activity() {
             CanvasView.Tool.ERASE_EDGE -> {
                 chip("Hides edge")
                 chip("Show all") {
-                    NativeEngine.vectorShowAll(); canvas.invalidate()
+                    NativeEngine.vectorShowAll(); canvas.invalidate(); canvas.bumpArtCache()
                 }
             }
             CanvasView.Tool.PERSPECTIVE_POINTS -> chip("Horizontal")
@@ -612,7 +612,7 @@ class EditorActivity : Activity() {
                 chip("Set key") { keyActiveLayer(); refresh() }
                 chip("Clear keys") {
                     NativeEngine.clearLayerKeys(NativeEngine.activeLayer())
-                    renderTimeline(); renderTracks(); canvas.invalidate(); refresh()
+                    renderTimeline(); renderTracks(); canvas.invalidate(); canvas.bumpArtCache(); refresh()
                 }
                 chip("Reset") {
                     val layer = NativeEngine.activeLayer()
@@ -626,7 +626,7 @@ class EditorActivity : Activity() {
                             NativeEngine.setLayerChannelKey(layer, ch, canvas.frameIndex, v)
                         else NativeEngine.setLayerBaseValue(layer, ch, v)
                     }
-                    canvas.invalidate(); renderTimeline(); renderTracks()
+                    canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks()
                 }
             }
             else -> chip(tool.name.lowercase().replace('_', ' '))
@@ -664,7 +664,7 @@ class EditorActivity : Activity() {
             }
             ToolsPanel.Action.DESELECT_BONE -> {
                 NativeEngine.selectBone(NativeEngine.activeLayer(), -1)
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
             }
             ToolsPanel.Action.CREATE_SHAPE -> canvas.createShapeFromSelection()
             ToolsPanel.Action.DELETE_SHAPE -> {
@@ -750,7 +750,7 @@ class EditorActivity : Activity() {
                 add("Fill on/off") { canvas.setFillEnabled(!canvas.autoFill) }
                 add("Outline on/off") { canvas.setStrokeEnabled(!canvas.autoOutline) }
                 add("Apply style") { NativeEngine.pushUndo(); canvas.applySelectedStyle(canvas.autoFill, canvas.autoOutline) }
-                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
+                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate(); canvas.bumpArtCache() }
             }
             CanvasView.Tool.FREEHAND, CanvasView.Tool.BLOB_BRUSH -> {
                 add("Style…") { showStylePanel() }
@@ -762,7 +762,7 @@ class EditorActivity : Activity() {
                 add("Outline on/off") { canvas.setStrokeEnabled(!canvas.autoOutline) }
                 add("Fill color") { colorDialog("Fill color") { canvas.setFillColorValue(it) } }
                 add("Outline color") { colorDialog("Outline color") { canvas.setStrokeColorValue(it) } }
-                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
+                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate(); canvas.bumpArtCache() }
             }
             CanvasView.Tool.INSERT_POINT, CanvasView.Tool.CURVE -> {
                 add("Peak") { canvas.vectorCurvature = 0; toast("Curvature: peak") }
@@ -772,23 +772,23 @@ class EditorActivity : Activity() {
                 add("Cancel") { canvas.cancelVectorPath() }
             }
             CanvasView.Tool.SELECT_POINT, CanvasView.Tool.TRANSFORM_POINTS -> {
-                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate() }
-                add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate() }
+                add("Show path") { canvas.showPathOverlay = !canvas.showPathOverlay; canvas.invalidate(); canvas.bumpArtCache() }
+                add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate(); canvas.bumpArtCache() }
                 add("Connect") { canvas.selectConnectedPoints() }
                 add("Scale up") {
                     NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(1.1f)
                     NativeEngine.recordPointKeys(canvas.frameIndex, canvas.autoKey)
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 add("Scale down") {
                     NativeEngine.pushUndo(); NativeEngine.vectorScaleSelected(0.9f)
                     NativeEngine.recordPointKeys(canvas.frameIndex, canvas.autoKey)
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 add("Rotate") {
                     NativeEngine.pushUndo(); NativeEngine.vectorRotateSelected(15f)
                     NativeEngine.recordPointKeys(canvas.frameIndex, canvas.autoKey)
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 add("Width (px)") {
                     NativeEngine.pushUndo()
@@ -817,14 +817,14 @@ class EditorActivity : Activity() {
                     }
                 }
                 add("Merge") { NativeEngine.pushUndo(); canvas.mergeSelectedPaths() }
-                add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate() }
+                add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate(); canvas.bumpArtCache() }
             }
             CanvasView.Tool.CURVATURE -> {
-                add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate() }
+                add("Show handles") { canvas.showHandles = !canvas.showHandles; canvas.invalidate(); canvas.bumpArtCache() }
                 add("Peak") { NativeEngine.pushUndo(); applyCurvature(0) }
                 add("Smooth") { NativeEngine.pushUndo(); applyCurvature(1) }
                 add("Correct") { NativeEngine.pushUndo(); applyCurvature(1) }
-                add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate() }
+                add("Clear selection") { NativeEngine.vectorClearSelection(); canvas.invalidate(); canvas.bumpArtCache() }
             }
             CanvasView.Tool.ERASE_EDGE -> {
                 add("Radius") { seekDialog("Erase radius", 1, 100, canvas.brushSize.toInt()) { canvas.brushSize = it.toFloat() } }
@@ -856,7 +856,7 @@ class EditorActivity : Activity() {
                     else {
                         NativeEngine.pushUndo()
                         NativeEngine.setVectorExposure(path, 0f, 1f)
-                        canvas.invalidate()
+                        canvas.invalidate(); canvas.bumpArtCache()
                     }
                 }
             }
@@ -867,12 +867,12 @@ class EditorActivity : Activity() {
                     for (ch in 0 until 6)
                         NativeEngine.setCameraKey(ch, canvas.frameIndex,
                             NativeEngine.cameraValue(ch, canvas.frameIndex))
-                    canvas.invalidate(); renderTimeline()
+                    canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
                 }
                 add("Clear camera keys at frame") {
                     NativeEngine.pushUndo()
                     NativeEngine.removeCameraKeysAt(canvas.frameIndex)
-                    canvas.invalidate(); renderTimeline()
+                    canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
                 }
                 add("Reset camera") { resetCamera() }
             }
@@ -929,7 +929,7 @@ class EditorActivity : Activity() {
             val count = NativeEngine.vectorAnchorData(path).size / 8
             for (i in 0 until count) NativeEngine.vectorSetCurvature(path, i, value)
         }
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         toast(if (value == 0) "Peaked" else "Smooth")
     }
 
@@ -1517,7 +1517,7 @@ class EditorActivity : Activity() {
         canvas.setStrokeWidthValue(clipWidth)
         canvas.setFillEnabled(clipAutoFill)
         canvas.setStrokeEnabled(clipAutoOutline)
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
     }
 
     private fun resetStyle() {
@@ -1526,7 +1526,7 @@ class EditorActivity : Activity() {
         canvas.setStrokeWidthValue(2.67f)
         canvas.setFillEnabled(false)
         canvas.setStrokeEnabled(true)
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
     }
 
     private fun startEyedropper(target: Int) {
@@ -1534,7 +1534,7 @@ class EditorActivity : Activity() {
         canvas.pickColorMode = true
         canvas.onColorPicked = { c ->
             if (target == 0) canvas.setFillColorValue(c) else canvas.setStrokeColorValue(c)
-            canvas.invalidate()
+            canvas.invalidate(); canvas.bumpArtCache()
             toast(if (target == 0) "Fill color picked" else "Stroke color picked")
             // Bring the Style panel back after the sample so Fill/Stroke can
             // be adjusted without reopening the menu.
@@ -1667,7 +1667,7 @@ class EditorActivity : Activity() {
                             NativeEngine.pushUndo()
                             NativeEngine.captureLayerComp(
                                 input.text.toString().ifBlank { "Comp" })
-                            canvas.invalidate(); renderLayers()
+                            canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                             toast("Layer comp captured")
                         }
                         .setNegativeButton("Cancel", null)
@@ -1681,7 +1681,7 @@ class EditorActivity : Activity() {
                             NativeEngine.pushUndo()
                             if (pick == 0) {
                                 val applied = NativeEngine.applyLayerComp(index)
-                                canvas.invalidate(); renderLayers()
+                                canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                                 toast("Applied to $applied layer(s)")
                             } else {
                                 NativeEngine.removeLayerComp(index)
@@ -1718,7 +1718,7 @@ class EditorActivity : Activity() {
                     (which - 1) % 5 == 0 -> {
                         NativeEngine.pushUndo()
                         NativeEngine.applyAction((which - 1) / 5, canvas.frameIndex)
-                        canvas.invalidate(); renderLayers(); renderTimeline()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
                         toast("Action applied")
                     }
                     (which - 1) % 5 == 1 -> loopActionDialog((which - 1) / 5)
@@ -1733,7 +1733,7 @@ class EditorActivity : Activity() {
                         NativeEngine.pushUndo()
                         NativeEngine.applyAction(index, start)
                         NativeEngine.replaceAction(index, start, start + length)
-                        canvas.invalidate(); renderLayers(); renderTimeline()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
                         toast("Action updated in place")
                     }
                     (which - 1) % 5 == 3 -> renameActionDialog((which - 1) / 5)
@@ -1811,7 +1811,7 @@ class EditorActivity : Activity() {
                     frame += step
                     repeats++
                 }
-                canvas.invalidate(); renderLayers(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
                 toast("Looped $repeats times")
             }
             .setNegativeButton("Cancel", null)
@@ -1908,7 +1908,7 @@ class EditorActivity : Activity() {
                                             toast("No part SVGs found for $view")
                                         } else {
                                             val placed = CharacterLibrary.spawn(sources)
-                                            canvas.invalidate()
+                                            canvas.invalidate(); canvas.bumpArtCache()
                                             renderLayers(); renderTimeline()
                                             toast("Spawned $placed part(s)" +
                                                 if (missing.isNotEmpty())
@@ -1949,7 +1949,7 @@ class EditorActivity : Activity() {
         if (count <= 0) return
         canvas.frameIndex = (canvas.frameIndex + delta + count) % count
         NativeEngine.selectFrame(canvas.frameIndex)
-        canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+        canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks(); updateTime()
         seekAudio()
     }
 
@@ -1957,14 +1957,14 @@ class EditorActivity : Activity() {
         NativeEngine.pushUndo()
         NativeEngine.addFrame()
         canvas.frameIndex = NativeEngine.currentFrame()
-        canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+        canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks(); updateTime()
     }
 
     private fun duplicateFrame() {
         NativeEngine.pushUndo()
         NativeEngine.duplicateFrame()
         canvas.frameIndex = NativeEngine.currentFrame()
-        canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+        canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks(); updateTime()
     }
 
     private fun deleteFrame() {
@@ -1977,7 +1977,7 @@ class EditorActivity : Activity() {
         val count = NativeEngine.frameCount().coerceAtLeast(1)
         canvas.frameIndex = NativeEngine.currentFrame().coerceIn(0, count - 1)
         NativeEngine.selectFrame(canvas.frameIndex)
-        canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+        canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks(); updateTime()
     }
 
     /** Moho-style timeline: channel tabs, frame ruler, playhead, keyed tracks. */
@@ -2537,7 +2537,7 @@ class EditorActivity : Activity() {
                     1 -> NativeEngine.setBoneChannelKey(layer, source.a, source.b, frame, value)
                     else -> NativeEngine.setPointChannelKey(layer, source.a, source.b, frame, value)
                 }
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
             }
             onDragEnd = {
                 // Rebuilding the row from inside its own touch handler is not
@@ -2623,7 +2623,7 @@ class EditorActivity : Activity() {
                 if (delta == 0) return@setPositiveButton
                 NativeEngine.pushUndo()
                 NativeEngine.shiftLayerKeys(layer, delta)
-                canvas.invalidate(); renderTimeline(); renderTracks()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -2648,7 +2648,7 @@ class EditorActivity : Activity() {
                     if (fr == frame) NativeEngine.setPointKeyInterp(layer, uid, ch, frame, which - 1)
                 }
             }
-            canvas.invalidate(); renderTimeline()
+            canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
         }.show()
     }
 
@@ -2674,7 +2674,7 @@ class EditorActivity : Activity() {
                         NativeEngine.setBoneKeyInterp(layer, bone, channel, frame, which - 2)
                     }
                 }
-                canvas.invalidate(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
             }.show()
     }
 
@@ -2697,7 +2697,7 @@ class EditorActivity : Activity() {
                         NativeEngine.setCameraKeyInterp(ch, frame, which - 2)
                 }
             }
-            canvas.invalidate(); renderTimeline()
+            canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
         }.show()
     }
 
@@ -2728,7 +2728,7 @@ class EditorActivity : Activity() {
                     NativeEngine.setCameraKey(ch, to, value)
                     NativeEngine.setCameraKeyInterp(ch, to, interp)
                 }
-                canvas.invalidate(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -2750,7 +2750,7 @@ class EditorActivity : Activity() {
                 NativeEngine.pushUndo()
                 NativeEngine.removeBoneChannelKey(layer, bone, channel, frame)
                 NativeEngine.setBoneChannelKey(layer, bone, channel, to, value)
-                canvas.invalidate(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -2775,7 +2775,7 @@ class EditorActivity : Activity() {
                     1 -> moveKeysDialog(layer, frame, channel)
                     else -> NativeEngine.setLayerKeyInterp(layer, channel, frame, which - 2)
                 }
-                renderTimeline(); renderTracks(); canvas.invalidate()
+                renderTimeline(); renderTracks(); canvas.invalidate(); canvas.bumpArtCache()
             }.show()
     }
 
@@ -2814,7 +2814,7 @@ class EditorActivity : Activity() {
                     NativeEngine.setLayerChannelKey(layer, ch, to, value)
                     NativeEngine.setLayerKeyInterp(layer, ch, to, interp)
                 }
-                renderTimeline(); renderTracks(); canvas.invalidate()
+                renderTimeline(); renderTracks(); canvas.invalidate(); canvas.bumpArtCache()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -2832,7 +2832,7 @@ class EditorActivity : Activity() {
                 NativeEngine.pushUndo()
                 repeat(n) { NativeEngine.addFrame() }
                 canvas.frameIndex = NativeEngine.currentFrame()
-                canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks(); updateTime()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -2859,7 +2859,7 @@ class EditorActivity : Activity() {
     private fun clearKeysAtPlayhead() {
         NativeEngine.pushUndo()
         NativeEngine.removeLayerKeysAt(NativeEngine.activeLayer(), canvas.frameIndex)
-        renderTimeline(); renderTracks(); canvas.invalidate()
+        renderTimeline(); renderTracks(); canvas.invalidate(); canvas.bumpArtCache()
         toast("Keys removed at frame ${canvas.frameIndex}")
     }
 
@@ -2919,7 +2919,7 @@ class EditorActivity : Activity() {
                     }
                 }
             }
-            renderTimeline(); renderTracks(); canvas.invalidate()
+            renderTimeline(); renderTracks(); canvas.invalidate(); canvas.bumpArtCache()
         }.show()
     }
 
@@ -2980,7 +2980,7 @@ class EditorActivity : Activity() {
         if (index >= NativeEngine.frameCount()) NativeEngine.setFrameCount(index + 1)
         canvas.frameIndex = index
         NativeEngine.selectFrame(index)
-        canvas.invalidate(); updatePlayhead(); updateTime()
+        canvas.invalidate(); canvas.bumpArtCache(); updatePlayhead(); updateTime()
         seekAudio()
     }
 
@@ -3015,7 +3015,7 @@ class EditorActivity : Activity() {
             setOnClickListener {
                 canvas.frameIndex = index
                 NativeEngine.selectFrame(index)
-                canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks(); updateTime()
             }
         }
     }
@@ -3054,7 +3054,7 @@ class EditorActivity : Activity() {
         NativeEngine.selectLayer(group)
         multiSelectedLayers.clear()
         layerMultiMode = false
-        canvas.invalidate(); renderLayers(); renderTimeline()
+        canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
         toast("Grouped ${selected.size} layers")
     }
 
@@ -3156,7 +3156,7 @@ class EditorActivity : Activity() {
                 toast("Grouped ${layerName(dragged)} + ${layerName(target)}")
             }
         }
-        canvas.invalidate(); renderLayers(); renderTimeline()
+        canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
     }
 
     private fun onLayerNameTouch(ev: MotionEvent, layer: Int, row: View): Boolean {
@@ -3305,7 +3305,7 @@ class EditorActivity : Activity() {
             }
             row.addView(layerCell(if (visible) "◉" else "○") {
                 setLayerVisible(i, !visible)
-                canvas.invalidate(); renderLayers()
+                canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
             })
             row.addView(layerCell(if (locked) "▣" else "□") {
                 NativeEngine.setLayerLocked(i, !locked); renderLayers()
@@ -3465,7 +3465,7 @@ class EditorActivity : Activity() {
                 1 -> renameLayerDialog(index, name)
                 2 -> seekDialog("Layer opacity", 0, 100, (opacity * 100).toInt()) {
                     setLayerOpacity(index, it / 100f)
-                    canvas.invalidate(); renderLayers()
+                    canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                 }
                 3 -> { NativeEngine.pushUndo(); NativeEngine.moveLayer(index, 1) }
                 4 -> { NativeEngine.pushUndo(); NativeEngine.moveLayer(index, -1) }
@@ -3495,7 +3495,7 @@ class EditorActivity : Activity() {
                 18 -> showFollowCurveDialog(index)
                 19 -> { NativeEngine.pushUndo(); NativeEngine.deleteLayer(index) }
             }
-            canvas.invalidate()
+            canvas.invalidate(); canvas.bumpArtCache()
             renderLayers()
         }.show()
     }
@@ -3581,7 +3581,7 @@ class EditorActivity : Activity() {
                     v.getOrElse(2) { 0.2f }, v.getOrElse(3) { -1.5708f },
                     v.getOrElse(4) { 0.6f }, v.getOrElse(5) { 0.2f },
                     v.getOrElse(6) { 0.01f }, color)
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -3599,18 +3599,18 @@ class EditorActivity : Activity() {
                         (width * 1000).toInt().coerceIn(0, 50)) {
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerOutline(index, it / 1000f, color)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     1 -> colorDialog("Outline colour") { picked ->
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerOutline(index,
                             if (width > 0f) width else 0.004f, picked)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     else -> {
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerOutline(index, 0f, color)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                 }
             }
@@ -3634,14 +3634,14 @@ class EditorActivity : Activity() {
                         NativeEngine.setLayerShading(index,
                             Math.toRadians(it.toDouble()).toFloat(),
                             at(1, 0.033f), at(2, 0.0667f), color)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     1 -> seekDialog("Shading offset", 0, 50,
                         (at(1, 0.033f) * 1000).toInt().coerceIn(0, 50)) {
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerShading(index, at(0, 5.497787f),
                             it / 1000f, at(2, 0.0667f), color)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     2 -> seekDialog("Shading blur", 0, 100,
                         (at(2, 0.0667f) * 1000).toInt().coerceIn(0, 100)) {
@@ -3649,20 +3649,20 @@ class EditorActivity : Activity() {
                         NativeEngine.setLayerShading(index, at(0, 5.497787f),
                             if (at(1, 0f) > 0f) at(1, 0.033f) else 0.033f,
                             it / 1000f, color)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     3 -> colorDialog("Shading colour") { picked ->
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerShading(index, at(0, 5.497787f),
                             if (at(1, 0f) > 0f) at(1, 0.033f) else 0.033f,
                             at(2, 0.0667f), picked)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     else -> {
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerShading(index, at(0, 5.497787f),
                             0f, at(2, 0.0667f), color)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                 }
             }
@@ -3795,7 +3795,7 @@ class EditorActivity : Activity() {
                 }
                 NativeEngine.setLayerFollowLocks(index,
                     lockXbox.isChecked, lockYBox.isChecked)
-                canvas.invalidate(); renderLayers()
+                canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -3815,18 +3815,18 @@ class EditorActivity : Activity() {
                         NativeEngine.setLayerNoise(index,
                             it.toFloat() / NativeEngine.projectWidth()
                                 .coerceAtLeast(1), interval)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     1 -> seekDialog("Refresh every N frames", 1, 12, interval) {
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerNoise(index,
                             (info.getOrNull(34)?.toFloatOrNull() ?: 0f), it)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                     else -> {
                         NativeEngine.pushUndo()
                         NativeEngine.setLayerNoise(index, 0f, interval)
-                        canvas.invalidate(); renderLayers()
+                        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
                     }
                 }
             }
@@ -3853,7 +3853,7 @@ class EditorActivity : Activity() {
             if (which == 0) {
                 NativeEngine.pushUndo()
                 NativeEngine.addStyle("Style ${NativeEngine.styleCount() + 1}")
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
                 showStylesDialog()
             } else {
                 showStyleActions(which - 1)
@@ -3880,13 +3880,13 @@ class EditorActivity : Activity() {
                     if (path < 0) { toast("Select a shape first"); return@setItems }
                     NativeEngine.pushUndo()
                     NativeEngine.setPathStyle(path, index)
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 1 -> {
                     if (path < 0) { toast("Select a shape first"); return@setItems }
                     NativeEngine.pushUndo()
                     NativeEngine.setPathStyle(path, -1)
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 2 -> colorDialog("Fill colour") { picked ->
                     NativeEngine.pushUndo()
@@ -3894,7 +3894,7 @@ class EditorActivity : Activity() {
                         info.getOrNull(2)?.toIntOrNull() ?: Color.BLACK,
                         info.getOrNull(3)?.toFloatOrNull() ?: 0.002f,
                         true, (info.getOrNull(5) ?: "1") == "1")
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 3 -> colorDialog("Stroke colour") { picked ->
                     NativeEngine.pushUndo()
@@ -3902,7 +3902,7 @@ class EditorActivity : Activity() {
                         info.getOrNull(1)?.toIntOrNull() ?: Color.BLACK, picked,
                         info.getOrNull(3)?.toFloatOrNull() ?: 0.002f,
                         (info.getOrNull(4) ?: "0") == "1", true)
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 4 -> seekDialog("Line width (px)", 1, 200,
                     ((info.getOrNull(3)?.toFloatOrNull() ?: 0.002f) *
@@ -3914,7 +3914,7 @@ class EditorActivity : Activity() {
                         it.toFloat() / NativeEngine.projectWidth().coerceAtLeast(1),
                         (info.getOrNull(4) ?: "0") == "1",
                         (info.getOrNull(5) ?: "1") == "1")
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
                 5 -> {
                     val fillBox = CheckBox(this).apply {
@@ -3941,7 +3941,7 @@ class EditorActivity : Activity() {
                             NativeEngine.pushUndo()
                             NativeEngine.setStyleDefines(index, fillBox.isChecked,
                                 strokeBox.isChecked, widthBox.isChecked)
-                            canvas.invalidate()
+                            canvas.invalidate(); canvas.bumpArtCache()
                         }
                         .setNegativeButton("Cancel", null)
                         .show()
@@ -3949,7 +3949,7 @@ class EditorActivity : Activity() {
                 6 -> {
                     NativeEngine.pushUndo()
                     NativeEngine.removeStyle(index)
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                 }
             }
         }.show()
@@ -3965,7 +3965,7 @@ class EditorActivity : Activity() {
                 NativeEngine.pushUndo()
                 NativeEngine.setLayerBlend(index, which)
                 dialog.dismiss()
-                canvas.invalidate(); renderLayers()
+                canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -3996,7 +3996,7 @@ class EditorActivity : Activity() {
             .setItems(names.toTypedArray()) { _, which ->
                 NativeEngine.pushUndo()
                 NativeEngine.setBoneSmartAction(layer, bone, ids[which])
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
                 if (ids[which] >= 0 && NativeEngine.actionBoneKeyCount(ids[which], layer, bone) == 0)
                     toast("This action has no angle keys for the bone")
             }.show()
@@ -4010,7 +4010,7 @@ class EditorActivity : Activity() {
         NativeEngine.pushUndo()
         val report = NativeEngine.repairProject()
         canvas.frameIndex = NativeEngine.currentFrame()
-        canvas.invalidate(); renderTimeline(); renderTracks()
+        canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks()
         AlertDialog.Builder(this)
             .setTitle("Repair project")
             .setMessage(report)
@@ -4083,7 +4083,7 @@ class EditorActivity : Activity() {
                     focusRange.text.toString().toFloatOrNull() ?: 1f,
                     focusBlur.text.toString().toFloatOrNull() ?: 0.03f)
                 canvas.frameIndex = NativeEngine.currentFrame()
-                canvas.invalidate(); renderTimeline(); renderTracks(); updateTime()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline(); renderTracks(); updateTime()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -4097,7 +4097,7 @@ class EditorActivity : Activity() {
         guidesVisible = !guidesVisible
         canvas.showPathOverlay = guidesVisible
         canvas.showHandles = guidesVisible
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         guidesIcon.active = guidesVisible
         guidesIcon.invalidate()
     }
@@ -4200,7 +4200,7 @@ class EditorActivity : Activity() {
                     NativeEngine.setBackgroundImage(dest.name)
                     if (argb !== bmp) argb.recycle()
                     bmp.recycle()
-                    canvas.invalidate()
+                    canvas.invalidate(); canvas.bumpArtCache()
                     toast("Background set")
                 }
             } catch (t: Throwable) {
@@ -4212,7 +4212,7 @@ class EditorActivity : Activity() {
     private fun removeBackgroundImage() {
         NativeEngine.pushUndo()
         NativeEngine.setBackgroundImage("")
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
     }
 
     private fun pickImage() {
@@ -4255,7 +4255,7 @@ class EditorActivity : Activity() {
                     NativeEngine.addImage(dest.name, 0.5f - w / 2f, 0.5f - h / 2f, w, h)
                     if (argb !== bmp) argb.recycle()
                     bmp.recycle()
-                    canvas.invalidate(); renderLayers(); renderTimeline()
+                    canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
                     toast("Imported $display")
                 }
             } catch (t: Throwable) {
@@ -4325,7 +4325,7 @@ class EditorActivity : Activity() {
             else
                 NativeEngine.setCameraBaseValue(ch, defaults[ch])
         }
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         renderTimeline()
     }
 
@@ -4352,7 +4352,7 @@ class EditorActivity : Activity() {
         if (bone < 0) { toast("Select a bone first"); return }
         NativeEngine.pushUndo()
         NativeEngine.bindSelectedPoints(bone)
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         toast("Bound selected points to the bone")
     }
 
@@ -4362,14 +4362,14 @@ class EditorActivity : Activity() {
         if (bone < 0) { toast("Select a bone first"); return }
         NativeEngine.pushUndo()
         NativeEngine.addSelectedWeight(bone)
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         toast("Added this bone's weight to the selected points")
     }
 
     private fun unbindSelectedPoints() {
         NativeEngine.pushUndo()
         NativeEngine.unbindSelectedPoints()
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         toast("Automatic weights restored")
     }
 
@@ -4595,6 +4595,25 @@ class EditorActivity : Activity() {
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
         }
         box.addView(scaleScaleEdit)
+        box.addView(TextView(this).apply {
+            text = "Squash X/Y (turn-around: X 1 front -> 0.15 profile)"
+        })
+        val squashXEdit = EditText(this).apply {
+            hint = "squash X"
+            setText("${info.getOrNull(23)?.toFloatOrNull() ?: 1.0f}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        box.addView(squashXEdit)
+        val squashYEdit = EditText(this).apply {
+            hint = "squash Y"
+            setText("${info.getOrNull(24)?.toFloatOrNull() ?: 1.0f}")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        box.addView(squashYEdit)
 
         box.addView(TextView(this).apply { text = "Vitruvian set of this bone" })
         val setNames = (0 until 8).map { "Set $it" }.toTypedArray()
@@ -4642,6 +4661,14 @@ class EditorActivity : Activity() {
                     posScaleEdit.text.toString().toFloatOrNull() ?: 1.0f,
                     controlIds[scaleControlSpinner.selectedItemPosition],
                     scaleScaleEdit.text.toString().toFloatOrNull() ?: 1.0f)
+                val squashX = squashXEdit.text.toString().toFloatOrNull() ?: 1.0f
+                val squashY = squashYEdit.text.toString().toFloatOrNull() ?: 1.0f
+                NativeEngine.setBoneBaseValue(layer, bone, 4, squashX)
+                NativeEngine.setBoneBaseValue(layer, bone, 5, squashY)
+                if (canvas.autoKey) {
+                    NativeEngine.setBoneChannelKey(layer, bone, 4, canvas.frameIndex, squashX)
+                    NativeEngine.setBoneChannelKey(layer, bone, 5, canvas.frameIndex, squashY)
+                }
                 NativeEngine.setBoneSet(layer, bone, setSpinner.selectedItemPosition)
                 NativeEngine.setBoneParent(layer, bone,
                     parentBoneIds[parentBoneSpinner.selectedItemPosition])
@@ -4654,7 +4681,7 @@ class EditorActivity : Activity() {
                 } else {
                     NativeEngine.setLayerBaseValue(layer, NativeEngine.CH_BONE_SET, setValue)
                 }
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -4669,7 +4696,7 @@ class EditorActivity : Activity() {
         seekDialog("Bone influence", 0, 100, (strength * 100).toInt()) {
             NativeEngine.pushUndo()
             NativeEngine.setBoneStrength(layer, bone, it / 100f)
-            canvas.invalidate()
+            canvas.invalidate(); canvas.bumpArtCache()
         }
     }
 
@@ -4725,7 +4752,7 @@ class EditorActivity : Activity() {
                 val count = NativeEngine.bakeBoneDynamicsChannel(layer, bone,
                     channelSpinner.selectedItemPosition,
                     stiffSeek.progress / 100f * 0.5f, dampSeek.progress)
-                canvas.invalidate(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
                 toast("Baked $count frames")
             }
             .setNegativeButton("Cancel", null)
@@ -4739,7 +4766,7 @@ class EditorActivity : Activity() {
             .setItems(labels) { _, which ->
                 NativeEngine.pushUndo()
                 val keyed = NativeEngine.solveIK(layer, bone, which + 1, canvas.frameIndex)
-                canvas.invalidate(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderTimeline()
                 toast(if (keyed > 0) "IK solved: $keyed bone(s) keyed"
                     else "IK could not improve this pose")
             }.show()
@@ -4757,7 +4784,7 @@ class EditorActivity : Activity() {
         if (bone < 0) { toast("Select a bone first"); return }
         NativeEngine.pushUndo()
         NativeEngine.deleteBone(layer, bone)
-        canvas.invalidate(); renderLayers()
+        canvas.invalidate(); canvas.bumpArtCache(); renderLayers()
     }
 
     private fun clearSelectedBoneKeys() {
@@ -4766,7 +4793,7 @@ class EditorActivity : Activity() {
         if (bone < 0) { toast("Select a bone first"); return }
         NativeEngine.pushUndo()
         NativeEngine.removeBoneKeysAt(layer, bone, canvas.frameIndex)
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
     }
 
     private fun pickBone(layer: Int) {
@@ -4783,7 +4810,7 @@ class EditorActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Select bone")
             .setItems(names.toTypedArray()) { _, which ->
                 NativeEngine.selectBone(layer, which)
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
             }.show()
     }
 
@@ -4805,7 +4832,7 @@ class EditorActivity : Activity() {
     private fun toggleSwitchLayer(index: Int, enabled: Boolean) {
         NativeEngine.pushUndo()
         NativeEngine.setSwitchLayer(index, enabled)
-        canvas.invalidate(); renderLayers(); renderTimeline()
+        canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
         if (enabled) pickSwitchChild(index)
     }
 
@@ -4826,7 +4853,7 @@ class EditorActivity : Activity() {
                 } else {
                     NativeEngine.setLayerBaseValue(index, NativeEngine.CH_SWITCH, which.toFloat())
                 }
-                canvas.invalidate(); renderLayers(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
             }.show()
     }
 
@@ -4861,7 +4888,7 @@ class EditorActivity : Activity() {
                     NativeEngine.setGroupMaskBase(index, next)
                 }
             }
-            canvas.invalidate(); renderLayers(); showMaskDialog(index)
+            canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); showMaskDialog(index)
         }.show()
     }
 
@@ -4975,6 +5002,12 @@ class EditorActivity : Activity() {
         box.addView(opacitySeek)
         val flipHBox = check("Flip horizontal", flips.getOrNull(0) == "1")
         val flipVBox = check("Flip vertical", flips.getOrNull(1) == "1")
+        val squashXSeek = slider({ "Squash X ${(it - 100) / 100f}" }, 200,
+            (NativeEngine.layerChannelValue(index, NativeEngine.CH_SCALE_X,
+                canvas.frameIndex) * 100).toInt())
+        val squashYSeek = slider({ "Squash Y ${(it - 100) / 100f}" }, 200,
+            (NativeEngine.layerChannelValue(index, NativeEngine.CH_SCALE_Y,
+                canvas.frameIndex) * 100).toInt())
 
         header("Effects")
         val blurLabel = TextView(this).apply { text = "Blur $blur" }
@@ -5075,6 +5108,22 @@ class EditorActivity : Activity() {
                     maskExpandBox.isChecked)
                 NativeEngine.setGroupMaskBase(index, maskBaseSpinner.selectedItemPosition - 1)
                 NativeEngine.setSwitchLayer(index, switchBox.isChecked)
+                val squashX = (squashXSeek.progress - 100) / 100f
+                val squashY = (squashYSeek.progress - 100) / 100f
+                if (canvas.autoKey ||
+                    NativeEngine.layerChannelHasKeys(index, NativeEngine.CH_SCALE_X)) {
+                    NativeEngine.setLayerChannelKey(index, NativeEngine.CH_SCALE_X,
+                        canvas.frameIndex, squashX)
+                } else {
+                    NativeEngine.setLayerBaseValue(index, NativeEngine.CH_SCALE_X, squashX)
+                }
+                if (canvas.autoKey ||
+                    NativeEngine.layerChannelHasKeys(index, NativeEngine.CH_SCALE_Y)) {
+                    NativeEngine.setLayerChannelKey(index, NativeEngine.CH_SCALE_Y,
+                        canvas.frameIndex, squashY)
+                } else {
+                    NativeEngine.setLayerBaseValue(index, NativeEngine.CH_SCALE_Y, squashY)
+                }
                 if (switchBox.isChecked && children.isNotEmpty()) {
                     val shape = shapeSpinner.selectedItemPosition.toFloat()
                     if (canvas.autoKey ||
@@ -5086,14 +5135,14 @@ class EditorActivity : Activity() {
                         NativeEngine.setLayerBaseValue(index, NativeEngine.CH_SWITCH, shape)
                     }
                 }
-                canvas.invalidate()
+                canvas.invalidate(); canvas.bumpArtCache()
                 renderLayers(); renderTimeline(); renderTracks()
             }
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Delete") { _, _ ->
                 NativeEngine.pushUndo()
                 NativeEngine.deleteLayer(index)
-                canvas.invalidate(); renderLayers(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
             }
             .show()
     }
@@ -5115,7 +5164,7 @@ class EditorActivity : Activity() {
             .setItems(names.toTypedArray()) { _, which ->
                 NativeEngine.pushUndo()
                 NativeEngine.setLayerParent(index, ids[which])
-                canvas.invalidate(); renderLayers(); renderTimeline()
+                canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
             }
             .show()
     }
@@ -5157,7 +5206,7 @@ class EditorActivity : Activity() {
                 }
                 else -> NativeEngine.renameLayer(id, "Layer ${id + 1}")
             }
-            canvas.invalidate(); renderLayers(); renderTimeline()
+            canvas.invalidate(); canvas.bumpArtCache(); renderLayers(); renderTimeline()
         }.show()
     }
 
@@ -5202,7 +5251,7 @@ class EditorActivity : Activity() {
         // Path ids may have shifted with the restored document, so drop any
         // selection that points into the old state.
         NativeEngine.vectorClearSelection()
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         renderLayers(); renderTimeline(); renderTracks(); updateTime()
     }
 
@@ -5434,7 +5483,7 @@ class EditorActivity : Activity() {
         val count = NativeEngine.frameCount().coerceAtLeast(1)
         canvas.frameIndex = NativeEngine.currentFrame().coerceIn(0, count - 1)
         NativeEngine.selectFrame(canvas.frameIndex)
-        canvas.invalidate()
+        canvas.invalidate(); canvas.bumpArtCache()
         renderLayers(); renderTimeline(); renderTracks(); updateTime()
     }
 

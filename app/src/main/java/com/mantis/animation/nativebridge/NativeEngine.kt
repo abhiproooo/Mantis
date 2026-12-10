@@ -433,6 +433,10 @@ object NativeEngine {
     const val CH_SWITCH = 10
     /** Pseudo channel: active Vitruvian bone set (alternative rigs). */
     const val CH_BONE_SET = 11
+    /** Non-uniform squash channels (turn-around tool): key scaleX 1 -> 0.15
+     *  while sliding a layer/bone to turn a front view smoothly to profile. */
+    const val CH_SCALE_X = 12
+    const val CH_SCALE_Y = 13
 
     external fun setLayerChannelKey(id: Int, channel: Int, frame: Int, value: Float)
     external fun removeLayerChannelKey(id: Int, channel: Int, frame: Int)

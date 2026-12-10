@@ -93,6 +93,16 @@ class CanvasView @JvmOverloads constructor(
     // Editor overlay toggles. The vector workspace shows the editable
     // path/points; these control how much of that skeleton is visible.
     var showPathOverlay: Boolean = true
+    // Rendered-artwork cache: renderViewport re-rasterises the whole frame
+    // on every draw. When the frame/view are unchanged and no edit bumped
+    // the cache, the previous bitmap is reused and only overlays redraw.
+    private var artDirty = true
+    private var artCacheKey: Long = 0L
+    private var artCacheW = 0
+    private var artCacheH = 0
+    private val anchorDataCache = HashMap<Int, FloatArray>()
+    private val samplePathCache = HashMap<Int, FloatArray>()
+    fun bumpArtCache() { artDirty = true }
     var showHandles: Boolean = true
     // Eyedropper mode used by the Style panel: the next tap samples the paper.
     var pickColorMode: Boolean = false
@@ -451,7 +461,23 @@ class CanvasView @JvmOverloads constructor(
         val camZoom = kotlin.math.sqrt(
             kotlin.math.abs(ca * cd - cb * cc)).coerceIn(0.05f, 20f)
         val stroke = pw * viewScale * camZoom / bmp.width.coerceAtLeast(1)
+        var cacheKey = frameIndex.toLong()
+        for (v in floatArrayOf(a, b, c, d, e, f, stroke)) {
+            cacheKey = cacheKey * 31 + v.toRawBits().toLong()
+        }
+        cacheKey = cacheKey * 31 + (if (onionSkin) 1L else 0L)
+        cacheKey = cacheKey * 31 + (if (editRestPose) 1L else 0L)
+        if (!artDirty && cacheKey == artCacheKey &&
+            bmp.width == artCacheW && bmp.height == artCacheH) {
+            return
+        }
         NativeEngine.renderWorkspace(bmp, frameIndex, a, b, c, d, e, f, stroke)
+        artCacheKey = cacheKey
+        artCacheW = bmp.width
+        artCacheH = bmp.height
+        artDirty = false
+        anchorDataCache.clear()
+        samplePathCache.clear()
         // Text is painted by Android into the same bitmap with the same
         // matrix, so it lines up with the artwork and zooms crisply.
         val base = Matrix().apply {
@@ -521,10 +547,10 @@ class CanvasView @JvmOverloads constructor(
                 !NativeEngine.layerVisibleAt(layerId, frameIndex)) continue
             val lm = if (layerId >= 0)
                 NativeEngine.layerWorldMatrix(layerId, frameIndex) else FloatArray(0)
-            val anchors = NativeEngine.vectorAnchorData(pathId)
+            val anchors = anchorDataCache.getOrPut(pathId) { NativeEngine.vectorAnchorData(pathId) }
 
             if (showPathOverlay) {
-                val sample = NativeEngine.vectorSamplePath(pathId)
+                val sample = samplePathCache.getOrPut(pathId) { NativeEngine.vectorSamplePath(pathId) }
                 if (sample.size >= 4) {
                     val path = android.graphics.Path()
                     var first = true
@@ -1260,6 +1286,7 @@ class CanvasView @JvmOverloads constructor(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (tool != Tool.SELECT_POINT && tool != Tool.BIND_POINTS) artDirty = true
                 start = Pt(x, y); last = start
                 // One undo step per gesture: snapshot before the tool changes
                 // anything. Select Points only selects, so it is skipped.
@@ -1561,6 +1588,7 @@ class CanvasView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (tool != Tool.SELECT_POINT && tool != Tool.BIND_POINTS) artDirty = true
                 if (handleDragWhich >= 0) {
                     // Alt temporarily unlinks the opposite handle, like Moho's
                     // SetControlHandle(..., syncHandles).

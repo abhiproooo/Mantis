@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <cstdio>
+#include <charconv>
 #include <cstdlib>
 #include <map>
 #include <sstream>
@@ -84,6 +85,12 @@ enum Channel {
 // exactly CH_COUNT transform bases.
 const int CH_SWITCH = CH_COUNT;
 const int CH_BONE_SET = CH_COUNT + 1;
+// Non-uniform scale channels (squash): the turn-around toolkit. Keying
+// scaleX 1 -> 0.15 while sliding a layer/bone turns a front view into a
+// profile smoothly (Moho's "scale the bones" eye trick from the
+// Head Turn 360 tutorial), instead of teleporting between drawings.
+const int CH_SCALE_X = CH_BONE_SET + 1;
+const int CH_SCALE_Y = CH_BONE_SET + 2;
 
 // How a key eases into the next one. Moho's default is smooth; hold keeps the
 // value until the next key (used by visibility), linear is a straight ramp.
@@ -122,7 +129,7 @@ struct Bone {
     float baseY = 0;
     float baseScale = 1.0f;
     // 0 angle, 1 x offset, 2 y offset, 3 scale (squash/stretch)
-    std::vector<Key> keys[4];
+    std::vector<Key> keys[6];  // 0 angle, 1 x, 2 y, 3 scale, 4 scaleX, 5 scaleY
     // Action driven by this bone's angle (Moho smart bone); -1 is off.
     int smartAction = -1;
     // Constraints: the animated angle is clamped to these limits, a target
@@ -162,6 +169,8 @@ struct Bone {
     float posControlScale = 1.0f;
     int scaleControlParent = -1;
     float scaleControlScale = 1.0f;
+    float baseScaleX = 1.0f;  // bone-local X squash (turn-around tool)
+    float baseScaleY = 1.0f;  // bone-local Y squash
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -195,6 +204,10 @@ struct Layer {
     // Active Vitruvian bone set (a pseudo channel, like the switch index).
     int boneSetBase = 0;
     std::vector<Key> boneSetKeys;
+    std::vector<Key> scaleXKeys;
+    std::vector<Key> scaleYKeys;
+    float scaleXBase = 1.0f;
+    float scaleYBase = 1.0f;
     // Mirrors around the layer origin, like Moho's Flip Layer.
     bool flipH = false;
     bool flipV = false;
@@ -636,16 +649,22 @@ float smoothStep(float t) {
 std::vector<Key>& channelKeys(Layer& l, int ch) {
     if (ch == CH_SWITCH) return l.switchKeys;
     if (ch == CH_BONE_SET) return l.boneSetKeys;
+    if (ch == CH_SCALE_X) return l.scaleXKeys;
+    if (ch == CH_SCALE_Y) return l.scaleYKeys;
     return l.keys[ch];
 }
 const std::vector<Key>& channelKeys(const Layer& l, int ch) {
     if (ch == CH_SWITCH) return l.switchKeys;
     if (ch == CH_BONE_SET) return l.boneSetKeys;
+    if (ch == CH_SCALE_X) return l.scaleXKeys;
+    if (ch == CH_SCALE_Y) return l.scaleYKeys;
     return l.keys[ch];
 }
 float channelBase(const Layer& l, int ch) {
     if (ch == CH_SWITCH) return static_cast<float>(l.switchBase);
     if (ch == CH_BONE_SET) return static_cast<float>(l.boneSetBase);
+    if (ch == CH_SCALE_X) return l.scaleXBase;
+    if (ch == CH_SCALE_Y) return l.scaleYBase;
     return l.base[ch];
 }
 
@@ -687,7 +706,7 @@ void normalizeKeys(std::vector<Key>& keys) {
 }
 
 float layerChannel(const Layer& l, int ch, int frame) {
-    if (ch < 0 || ch > CH_BONE_SET) return 0.0f;
+    if (ch < 0 || ch > CH_SCALE_Y) return 0.0f;
     return evalKeyTrack(channelKeys(l, ch), channelBase(l, ch), frame,
         ch == CH_VISIBLE || ch == CH_SWITCH);
 }
@@ -755,7 +774,7 @@ void syncPointTracks(int frame) {
 }
 
 void setLayerKey(Layer& l, int ch, int frame, float value) {
-    if (ch < 0 || ch > CH_BONE_SET) return;
+    if (ch < 0 || ch > CH_SCALE_Y) return;
     std::vector<Key>& keys = channelKeys(l, ch);
     for (Key& k : keys) {
         if (k.frame == frame) { k.value = value; return; }
@@ -770,13 +789,13 @@ void setLayerKey(Layer& l, int ch, int frame, float value) {
 }
 
 bool layerKeyAt(const Layer& l, int ch, int frame) {
-    if (ch < 0 || ch > CH_BONE_SET) return false;
+    if (ch < 0 || ch > CH_SCALE_Y) return false;
     for (const Key& k : channelKeys(l, ch)) if (k.frame == frame) return true;
     return false;
 }
 
 void removeLayerKey(Layer& l, int ch, int frame) {
-    if (ch < 0 || ch > CH_BONE_SET) return;
+    if (ch < 0 || ch > CH_SCALE_Y) return;
     std::vector<Key>& keys = channelKeys(l, ch);
     keys.erase(std::remove_if(keys.begin(), keys.end(),
         [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -847,7 +866,7 @@ int captureActionInto(const std::string& name, int start, int end, int targetInd
     act.length = end - start;
     for (int li = 0; li < static_cast<int>(g.layers.size()); ++li) {
         const Layer& l = g.layers[li];
-        for (int ch = 0; ch <= CH_BONE_SET; ++ch) {
+        for (int ch = 0; ch <= CH_SCALE_Y; ++ch) {
             for (const Key& k : channelKeys(l, ch)) {
                 if (k.frame < start || k.frame > end) continue;
                 ActionKey ak;
@@ -857,7 +876,7 @@ int captureActionInto(const std::string& name, int start, int end, int targetInd
             }
         }
         for (int bi = 0; bi < static_cast<int>(l.bones.size()); ++bi) {
-            for (int ch = 0; ch < 4; ++ch) {
+            for (int ch = 0; ch < 6; ++ch) {
                 for (const Key& k : l.bones[bi].keys[ch]) {
                     if (k.frame < start || k.frame > end) continue;
                     ActionKey ak;
@@ -906,14 +925,14 @@ void applyAction(int index, int frame) {
             continue;
         }
         if (k.bone < 0) {
-            if (k.channel < 0 || k.channel > CH_BONE_SET) continue;
+            if (k.channel < 0 || k.channel > CH_SCALE_Y) continue;
             setLayerKey(g.layers[k.layer], k.channel, target, k.value);
             // setLayerKey keeps an existing key's easing; the action brings its own.
             for (Key& key : channelKeys(g.layers[k.layer], k.channel))
                 if (key.frame == target) key.interp = k.interp;
         } else {
             Layer& l = g.layers[k.layer];
-            if (k.bone >= static_cast<int>(l.bones.size()) || k.channel < 0 || k.channel > 3)
+            if (k.bone >= static_cast<int>(l.bones.size()) || k.channel < 0 || k.channel > 5)
                 continue;
             std::vector<Key>& keys = l.bones[k.bone].keys[k.channel];
             bool found = false;
@@ -1371,16 +1390,18 @@ Aff affCompose(const Aff& p, const Aff& q);
 
 // Values added on top of a layer's channels by smart-bone actions.
 struct ChannelOffsets {
-    // Sized for CH_BONE_SET: smartOffsetsFor loops ch <= CH_BONE_SET and
+    // Sized for CH_BONE_SET: smartOffsetsFor loops ch <= CH_SCALE_Y and
     // indexed one past the old CH_COUNT-sized array (UB, caught by the
     // host benchmark segfaulting where the phone build survived).
-    float add[CH_BONE_SET + 1] = {0.0f};
+    float add[CH_SCALE_Y + 1] = {0.0f};
 };
 
 ChannelOffsets smartOffsetsFor(int layerId, int frame);
 
 Aff layerLocalAff(const Layer& l, int frame, const ChannelOffsets& off) {
     float k = layerChannel(l, CH_SCALE, frame) + off.add[CH_SCALE];
+    float kx = k * (layerChannel(l, CH_SCALE_X, frame) + off.add[CH_SCALE_X]);
+    float ky = k * (layerChannel(l, CH_SCALE_Y, frame) + off.add[CH_SCALE_Y]);
     float rot = layerChannel(l, CH_ROT, frame) + off.add[CH_ROT];
     float shear = layerChannel(l, CH_SHEAR, frame) + off.add[CH_SHEAR];
     float ox = layerChannel(l, CH_ORIGIN_X, frame) + off.add[CH_ORIGIN_X];
@@ -1390,9 +1411,9 @@ Aff layerLocalAff(const Layer& l, int frame, const ChannelOffsets& off) {
     float c = std::cos(rot), s = std::sin(rot);
     Aff sh;                       // shear along x by y
     sh.c = shear;
-    Aff rs;                       // rotate then scale
-    rs.a = c * k; rs.b = s * k;
-    rs.c = -s * k; rs.d = c * k;
+    Aff rs;                       // rotate then scale (non-uniform allowed)
+    rs.a = c * kx; rs.b = s * kx;
+    rs.c = -s * ky; rs.d = c * ky;
     Aff fl;                       // mirror around the origin
     fl.a = l.flipH ? -1.0f : 1.0f;
     fl.d = l.flipV ? -1.0f : 1.0f;
@@ -1757,6 +1778,8 @@ float boneValue(const Bone& b, int ch, int frame) {
     if (ch == 0) return evalKeyTrack(b.keys[0], b.baseAngle, frame);
     if (ch == 1) return evalKeyTrack(b.keys[1], b.baseX, frame);
     if (ch == 2) return evalKeyTrack(b.keys[2], b.baseY, frame);
+    if (ch == 4) return evalKeyTrack(b.keys[4], b.baseScaleX, frame);
+    if (ch == 5) return evalKeyTrack(b.keys[5], b.baseScaleY, frame);
     return evalKeyTrack(b.keys[3], b.baseScale, frame);
 }
 
@@ -1843,7 +1866,7 @@ ChannelOffsets smartOffsetsFor(int layerId, int frame) {
             const Action& act = g.actions[b.smartAction];
             float af = smartActionFrame(act, cur, bi, boneValue(b, 0, frame));
             if (af < 0.0f) continue;
-            for (int ch = 0; ch <= CH_BONE_SET; ++ch)
+            for (int ch = 0; ch <= CH_SCALE_Y; ++ch)
                 out.add[ch] += actionChannelOffset(act, layerId, ch, af);
         }
         cur = g.layers[cur].parent;
@@ -1865,9 +1888,12 @@ Aff bonePoseLocal(const Bone& b, int frame) {
         delta = std::max(b.minAngle, std::min(b.maxAngle, delta));
     float angle = b.restAngle + delta;
     float scale = std::max(0.01f, boneValue(b, 3, frame));
+    // Non-uniform squash: scaleX scales along the bone, scaleY across it.
+    float sx = scale * boneValue(b, 4, frame);
+    float sy = scale * boneValue(b, 5, frame);
     Aff m;
-    float c = std::cos(angle) * scale, s = std::sin(angle) * scale;
-    m.a = c; m.b = s; m.c = -s; m.d = c;
+    float ca = std::cos(angle), sa = std::sin(angle);
+    m.a = ca * sx; m.b = sa * sx; m.c = -sa * sy; m.d = ca * sy;
     m.e = b.head.x + boneValue(b, 1, frame);
     m.f = b.head.y + boneValue(b, 2, frame);
     return m;
@@ -1990,6 +2016,7 @@ struct BoneRig {
     // Sin/cos of each skin matrix angle, computed once per build so the
     // per-anchor scale compensation needs no atan2/sin/cos calls.
     std::vector<float> skinSin, skinCos;
+    std::vector<float> skinScaleX, skinScaleY;
 
     void build(const std::vector<Bone>& list, int frame, int set) {
         bones = &list;
@@ -1999,6 +2026,8 @@ struct BoneRig {
         headRest.assign(n, V2());
         tailRest.assign(n, V2());
         skinSin.assign(n, 0.0f);
+        skinScaleX.assign(n, 1.0f);
+        skinScaleY.assign(n, 1.0f);
         skinCos.assign(n, 1.0f);
         if (n == 0) return;
         // Memoised rest/pose worlds: the recursive helpers recompute every
@@ -2072,6 +2101,10 @@ struct BoneRig {
             if (len > 1e-9f) {
                 skinSin[i] = skin[i].b / len;
                 skinCos[i] = skin[i].a / len;
+            }
+            if (static_cast<int>(skinScaleX.size()) == n) {
+                skinScaleX[i] = len;
+                skinScaleY[i] = std::hypot(skin[i].c, skin[i].d);
             }
         }
     }
@@ -2204,8 +2237,21 @@ struct Skin {
         }
         float angle = (std::hypot(sinSum, cosSum) > 1e-6f)
             ? std::atan2(sinSum, cosSum) : firstAngle;
-        blended.a = std::cos(angle); blended.b = std::sin(angle);
-        blended.c = -std::sin(angle); blended.d = std::cos(angle);
+        // Keep the weighted non-uniform scale too (bone/layer squash):
+        // the rotation is averaged, the scales are averaged separately.
+        float sxSum = 0.0f, sySum = 0.0f;
+        if (static_cast<int>(rig.skinScaleX.size()) == static_cast<int>(w.size())) {
+            for (size_t i = 0; i < w.size(); ++i) {
+                if (w[i] <= 0.0f) continue;
+                sxSum += rig.skinScaleX[i] * w[i];
+                sySum += rig.skinScaleY[i] * w[i];
+            }
+        } else {
+            sxSum = total; sySum = total;
+        }
+        float avgSx = sxSum / total, avgSy = sySum / total;
+        blended.a = std::cos(angle) * avgSx; blended.b = std::sin(angle) * avgSx;
+        blended.c = -std::sin(angle) * avgSy; blended.d = std::cos(angle) * avgSy;
         return fromOwner.apply(blended.apply(o));
     }
 
@@ -2232,8 +2278,19 @@ struct Skin {
         }
         float angle = std::atan2(sinSum, cosSum);
         if (std::hypot(sinSum, cosSum) > 1e-6f) {
-            ma = std::cos(angle); mb = std::sin(angle);
-            mc = -std::sin(angle); md = std::cos(angle);
+            float sxSum = 0.0f, sySum = 0.0f;
+            if (static_cast<int>(rig.skinScaleX.size()) == static_cast<int>(w.size())) {
+                for (size_t i = 0; i < w.size(); ++i) {
+                    if (w[i] <= 0.0f) continue;
+                    sxSum += rig.skinScaleX[i] * w[i];
+                    sySum += rig.skinScaleY[i] * w[i];
+                }
+            } else {
+                sxSum = total; sySum = total;
+            }
+            float avgSx = sxSum / total, avgSy = sySum / total;
+            ma = std::cos(angle) * avgSx; mb = std::sin(angle) * avgSx;
+            mc = -std::sin(angle) * avgSy; md = std::cos(angle) * avgSy;
         }
         V2 out{ma * o.x + mc * o.y, mb * o.x + md * o.y};
         return fromOwner.applyVector(out);
@@ -2947,22 +3004,65 @@ std::string frameSvg(const Frame& frame) {
     return o.str();
 }
 
+// Fast serialization helpers: whole-document snapshots for undo used to
+// cost ~150ms on a 150-frame project through ostringstream; plain string
+// appends with %.6g formatting (same precision the stream default used)
+// cut that several-fold. The parser accepts both forms identically.
+namespace serfmt {
+inline void num(std::string& o, double v) {
+    char buf[64];
+    auto r = std::to_chars(buf, buf + sizeof(buf), v);
+    if (r.ec == std::errc()) o.append(buf, r.ptr);
+}
+inline void numf(std::string& o, float v) {
+    char buf[64];
+    auto r = std::to_chars(buf, buf + sizeof(buf), v);
+    if (r.ec == std::errc()) o.append(buf, r.ptr);
+}
+inline void inum(std::string& o, long long v) {
+    char buf[32];
+    auto r = std::to_chars(buf, buf + sizeof(buf), v);
+    if (r.ec == std::errc()) o.append(buf, r.ptr);
+}
+}  // namespace serfmt
+
 std::string serializePath(const Path& p) {
-    std::ostringstream o;
-    o << "V" << (p.closed ? 1 : 0) << "|" << (p.hasFill ? 1 : 0) << "|" << (p.hasOutline ? 1 : 0)
-      << "|" << p.fillColor << "|" << p.strokeColor << "|" << p.strokeWidth << "|"
-      << p.anchors.size() << "|" << p.segments.size() << "|" << p.layerId
-      << "|" << p.exposureStart << "|" << p.exposureEnd
-      << "|" << p.style;
+    std::string o;
+    o.reserve(128 + p.anchors.size() * 80);
+    o += "V";
+    o += (p.closed ? "1|" : "0|");
+    o += (p.hasFill ? "1|" : "0|");
+    o += (p.hasOutline ? "1|" : "0|");
+    serfmt::inum(o, p.fillColor); o += "|";
+    serfmt::inum(o, p.strokeColor); o += "|";
+    serfmt::numf(o, p.strokeWidth); o += "|";
+    serfmt::inum(o, static_cast<long long>(p.anchors.size())); o += "|";
+    serfmt::inum(o, static_cast<long long>(p.segments.size())); o += "|";
+    serfmt::inum(o, p.layerId); o += "|";
+    serfmt::numf(o, p.exposureStart); o += "|";
+    serfmt::numf(o, p.exposureEnd); o += "|";
+    serfmt::inum(o, p.style);
     for (const Anchor& a : p.anchors) {
-        o << "/A" << a.pos.x << "," << a.pos.y << "," << a.inHandle.x << "," << a.inHandle.y
-          << "," << a.outHandle.x << "," << a.outHandle.y << "," << a.curvature << ","
-          << a.width << "," << (a.selected ? 1 : 0) << "," << (a.hidden ? 1 : 0)
-          << "," << a.color << "," << a.uid;
+        o += "/A";
+        serfmt::numf(o, a.pos.x); o += ",";
+        serfmt::numf(o, a.pos.y); o += ",";
+        serfmt::numf(o, a.inHandle.x); o += ",";
+        serfmt::numf(o, a.inHandle.y); o += ",";
+        serfmt::numf(o, a.outHandle.x); o += ",";
+        serfmt::numf(o, a.outHandle.y); o += ",";
+        serfmt::inum(o, a.curvature); o += ",";
+        serfmt::numf(o, a.width); o += ",";
+        o += (a.selected ? "1," : "0,");
+        o += (a.hidden ? "1," : "0,");
+        serfmt::inum(o, a.color); o += ",";
+        serfmt::inum(o, a.uid);
     }
-    o << "/S";
-    for (size_t i = 0; i < p.segments.size(); ++i) o << (i ? "," : "") << (p.segments[i].on ? 1 : 0);
-    return o.str();
+    o += "/S";
+    for (size_t i = 0; i < p.segments.size(); ++i) {
+        if (i) o += ",";
+        o += (p.segments[i].on ? "1" : "0");
+    }
+    return o;
 }
 
 bool parsePathToken(const std::string& token, Path& p) {
@@ -3017,170 +3117,219 @@ bool parsePathToken(const std::string& token, Path& p) {
 
 std::string serialize() {
     ensureLayers();
-    std::ostringstream o;
+    std::string o;
+    {
+        size_t est = 65536;
+        for (const Frame& f : g.frames) {
+            est += 4096 + f.paths.size() * 1600;
+            for (const Path& p : f.paths) est += p.anchors.size() * 96;
+        }
+        o.reserve(est);
+    }
+    auto IN = [&](long long v) { serfmt::inum(o, v); };
+    auto NU = [&](double v) { serfmt::num(o, v); };
+    auto FL = [&](float v) { serfmt::numf(o, v); };
+    auto BL = [&](bool b) { o += (b ? "1" : "0"); };
     // B<argb> is the paper background; older files simply start with F.
-    o << "MANTIS2;" << sanitize(g.name) << ";" << g.width << ";" << g.height << ";" << g.fps
-      << ";B" << g.background << ";F" << g.frames.size() << ";";
+    o += "MANTIS2;"; o += sanitize(g.name); o += ";";
+    IN(g.width); o += ";"; IN(g.height); o += ";"; IN(g.fps);
+    o += ";B"; IN(g.background); o += ";F"; IN(static_cast<long long>(g.frames.size())); o += ";";
     // Layer block: L<count>; then name|visible|opacity|parent per layer.
-    o << "L" << g.layers.size() << ";";
+    o += "L"; IN(static_cast<long long>(g.layers.size())); o += ";";
     for (const Layer& l : g.layers) {
-        o << "Z" << sanitize(l.name) << "|" << (l.visible ? 1 : 0) << "|" << l.opacity
-          << "|" << l.parent << "|" << (l.locked ? 1 : 0) << "|" << l.color;
-        for (int ch = 0; ch < CH_COUNT; ++ch) o << "|" << l.base[ch];
+        o += "Z"; o += sanitize(l.name); o += "|";
+        BL(l.visible); o += "|"; FL(l.opacity); o += "|";
+        IN(l.parent); o += "|"; BL(l.locked); o += "|"; IN(l.color);
+        for (int ch = 0; ch < CH_COUNT; ++ch) { o += "|"; FL(l.base[ch]); }
         size_t keyCount = 0;
         for (int ch = 0; ch < CH_COUNT; ++ch) keyCount += l.keys[ch].size();
         keyCount += l.switchKeys.size();
         keyCount += l.boneSetKeys.size();
-        o << "|" << keyCount;
+        keyCount += l.scaleXKeys.size();
+        keyCount += l.scaleYKeys.size();
+        o += "|"; IN(static_cast<long long>(keyCount));
         for (int ch = 0; ch < CH_COUNT; ++ch) {
-            for (const Key& k : l.keys[ch])
-                o << "|K" << ch << "," << k.frame << "," << k.value << "," << k.interp;
+            for (const Key& k : l.keys[ch]) {
+                o += "|K"; IN(ch); o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp);
+            }
         }
-        for (const Key& k : l.switchKeys)
-            o << "|K" << CH_SWITCH << "," << k.frame << "," << k.value << "," << k.interp;
-        for (const Key& k : l.boneSetKeys)
-            o << "|K" << CH_BONE_SET << "," << k.frame << "," << k.value << "," << k.interp;
+        for (const Key& k : l.switchKeys) {
+            o += "|K"; IN(CH_SWITCH); o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp);
+        }
+        for (const Key& k : l.boneSetKeys) {
+            o += "|K"; IN(CH_BONE_SET); o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp);
+        }
+        for (const Key& k : l.scaleXKeys) {
+            o += "|K"; IN(CH_SCALE_X); o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp);
+        }
+        for (const Key& k : l.scaleYKeys) {
+            o += "|K"; IN(CH_SCALE_Y); o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp);
+        }
         // Masking travels with the layer: role, invisible-mask flag, expand and
         // the group's base alpha.
-        o << "|M" << l.maskMode << "," << (l.maskInvisible ? 1 : 0) << ","
-          << (l.maskExpand ? 1 : 0) << "," << l.maskBase;
-        if (l.isSwitch || l.switchBase != 0)
-            o << "|W" << (l.isSwitch ? 1 : 0) << "," << l.switchBase;
-        if (l.boneSetBase != 0) o << "|V" << l.boneSetBase;
-        if (l.flipH || l.flipV)
-            o << "|X" << (l.flipH ? 1 : 0) << "," << (l.flipV ? 1 : 0);
-        if (l.blur > 0.0f) o << "|E" << l.blur;
-        if (l.smearFrames > 0) o << "|H" << l.smearFrames;
-        if (l.blend != 0) o << "|F" << l.blend;
-        if (l.dofImmune) o << "|D1";
-        if (l.frameByFrame) o << "|Y1";
-        if (l.depthSort || l.distanceSort)
-            o << "|S" << (l.depthSort ? 1 : 0) << "," << (l.distanceSort ? 1 : 0);
-        if (l.isImage) o << "|I1";
-        if (l.followLayer >= 0)
-            o << "|U" << l.followLayer << "," << l.followU
-              << "," << (l.followRotate ? 1 : 0)
-              << "," << (l.followLockX ? 1 : 0) << "," << (l.followLockY ? 1 : 0);
-        if (l.followBone >= 0)
-            o << "|Q" << l.followBoneLayer << "," << l.followBone
-              << "," << (l.followLockX ? 1 : 0) << "," << (l.followLockY ? 1 : 0);
-        if (l.rigidBone >= 0)
-            o << "|C" << l.rigidBoneLayer << "," << l.rigidBone;
-        if (l.noiseAmp > 0.0f)
-            o << "|A" << l.noiseAmp << "," << l.noiseInterval;
-        if (l.shadingOffset > 0.0f)
-            o << "|T" << l.shadingAngle << "," << l.shadingOffset << ","
-              << l.shadingBlur << "," << l.shadingColor;
-        if (l.outlineWidth > 0.0f)
-            o << "|O" << l.outlineWidth << "," << l.outlineColor;
-        if (l.isParticle)
-            o << "|P" << l.pRate << "," << l.pLifetime << "," << l.pSpeed
-              << "," << l.pAngle << "," << l.pSpread << "," << l.pGravity
-              << "," << l.pSize << "," << l.pColor << "," << l.pSeed;
-        if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f)
-            o << "|G" << l.shadowX << "," << l.shadowY << "," << l.shadowOpacity;
+        o += "|M"; IN(l.maskMode); o += ","; BL(l.maskInvisible); o += ",";
+        BL(l.maskExpand); o += ","; FL(l.maskBase);
+        if (l.isSwitch || l.switchBase != 0) {
+            o += "|W"; BL(l.isSwitch); o += ","; IN(l.switchBase);
+        }
+        if (l.boneSetBase != 0) { o += "|V"; IN(l.boneSetBase); }
+        if (l.flipH || l.flipV) {
+            o += "|X"; BL(l.flipH); o += ","; BL(l.flipV);
+        }
+        if (l.blur > 0.0f) { o += "|E"; FL(l.blur); }
+        if (l.smearFrames > 0) { o += "|H"; IN(l.smearFrames); }
+        if (l.blend != 0) { o += "|F"; IN(l.blend); }
+        if (l.dofImmune) o += "|D1";
+        if (l.frameByFrame) o += "|Y1";
+        if (l.depthSort || l.distanceSort) {
+            o += "|S"; BL(l.depthSort); o += ","; BL(l.distanceSort);
+        }
+        if (l.isImage) o += "|I1";
+        if (l.followLayer >= 0) {
+            o += "|U"; IN(l.followLayer); o += ","; FL(l.followU);
+            o += ","; BL(l.followRotate);
+            o += ","; BL(l.followLockX); o += ","; BL(l.followLockY);
+        }
+        if (l.followBone >= 0) {
+            o += "|Q"; IN(l.followBoneLayer); o += ","; IN(l.followBone);
+            o += ","; BL(l.followLockX); o += ","; BL(l.followLockY);
+        }
+        if (l.rigidBone >= 0) {
+            o += "|C"; IN(l.rigidBoneLayer); o += ","; IN(l.rigidBone);
+        }
+        if (l.scaleXBase != 1.0f || l.scaleYBase != 1.0f) {
+            o += "|z"; FL(l.scaleXBase); o += ","; FL(l.scaleYBase);
+        }
+        if (l.noiseAmp > 0.0f) {
+            o += "|A"; FL(l.noiseAmp); o += ","; IN(l.noiseInterval);
+        }
+        if (l.shadingOffset > 0.0f) {
+            o += "|T"; FL(l.shadingAngle); o += ","; FL(l.shadingOffset); o += ",";
+            FL(l.shadingBlur); o += ","; IN(l.shadingColor);
+        }
+        if (l.outlineWidth > 0.0f) {
+            o += "|O"; FL(l.outlineWidth); o += ","; IN(l.outlineColor);
+        }
+        if (l.isParticle) {
+            o += "|P"; FL(l.pRate); o += ","; FL(l.pLifetime); o += ","; FL(l.pSpeed);
+            o += ","; FL(l.pAngle); o += ","; FL(l.pSpread); o += ","; FL(l.pGravity);
+            o += ","; FL(l.pSize); o += ","; IN(l.pColor); o += ","; IN(l.pSeed);
+        }
+        if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f) {
+            o += "|G"; FL(l.shadowX); o += ","; FL(l.shadowY); o += ","; FL(l.shadowOpacity);
+        }
         for (const PointTrack& tr : l.pointTracks) {
             if (!tr.bindings.empty()) {
-                o << "|B" << tr.anchorUid;
-                for (const auto& bind : tr.bindings)
-                    o << "," << bind.first << "," << bind.second;
+                o += "|B"; IN(tr.anchorUid);
+                for (const auto& bind : tr.bindings) {
+                    o += ","; IN(bind.first); o += ","; FL(bind.second);
+                }
             }
             for (int ch = 0; ch < 3; ++ch) {
-                for (const Key& k : tr.keys[ch])
-                    o << "|R" << tr.anchorUid << "," << ch << "," << k.frame
-                      << "," << k.value << "," << k.interp;
+                for (const Key& k : tr.keys[ch]) {
+                    o += "|R"; IN(tr.anchorUid); o += ","; IN(ch); o += ","; IN(k.frame);
+                    o += ","; FL(k.value); o += ","; IN(k.interp);
+                }
             }
         }
         for (size_t bi = 0; bi < l.bones.size(); ++bi) {
             const Bone& b = l.bones[bi];
-            o << "|N" << sanitize(b.name) << "," << b.parent
-              << "," << b.head.x << "," << b.head.y << "," << b.restAngle
-              << "," << b.length << "," << b.strength
-              << "," << b.baseAngle << "," << b.baseX << "," << b.baseY
-              << "," << b.smartAction << "," << b.baseScale
-              << "," << b.targetBone << "," << b.minAngle << "," << b.maxAngle
-              << "," << (b.locked ? 1 : 0) << "," << b.set
-              << "," << (b.hidden ? 1 : 0) << "," << (b.shy ? 1 : 0)
-              << "," << b.color
-              << "," << (b.ignoredByIk ? 1 : 0) << "," << (b.fixedAngle ? 1 : 0)
-              << "," << b.angleControlParent << "," << b.angleControlScale
-              << "," << b.angleControlDelay << "," << (b.constraints ? 1 : 0)
-              << "," << (b.showLabel ? 1 : 0)
-              << "," << b.posControlParent << "," << b.posControlScale
-              << "," << b.scaleControlParent << "," << b.scaleControlScale;
-            for (int ch = 0; ch < 4; ++ch) {
-                for (const Key& k : b.keys[ch])
-                    o << "|J" << bi << "," << ch << "," << k.frame
-                      << "," << k.value << "," << k.interp;
+            o += "|N"; o += sanitize(b.name); o += ",";
+            IN(b.parent); o += ",";
+            FL(b.head.x); o += ","; FL(b.head.y); o += ","; FL(b.restAngle); o += ",";
+            FL(b.length); o += ","; FL(b.strength); o += ",";
+            FL(b.baseAngle); o += ","; FL(b.baseX); o += ","; FL(b.baseY); o += ",";
+            IN(b.smartAction); o += ","; FL(b.baseScale); o += ",";
+            IN(b.targetBone); o += ","; FL(b.minAngle); o += ","; FL(b.maxAngle); o += ",";
+            BL(b.locked); o += ","; IN(b.set); o += ",";
+            BL(b.hidden); o += ","; BL(b.shy); o += ","; IN(b.color); o += ",";
+            BL(b.ignoredByIk); o += ","; BL(b.fixedAngle); o += ",";
+            IN(b.angleControlParent); o += ","; FL(b.angleControlScale); o += ",";
+            IN(b.angleControlDelay); o += ","; BL(b.constraints); o += ",";
+            BL(b.showLabel); o += ",";
+            IN(b.posControlParent); o += ","; FL(b.posControlScale); o += ",";
+            IN(b.scaleControlParent); o += ","; FL(b.scaleControlScale); o += ",";
+            FL(b.baseScaleX); o += ","; FL(b.baseScaleY);
+            for (int ch = 0; ch < 6; ++ch) {
+                for (const Key& k : b.keys[ch]) {
+                    o += "|J"; IN(static_cast<long long>(bi)); o += ","; IN(ch); o += ",";
+                    IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp);
+                }
             }
         }
-        o << ";";
+        o += ";";
     }
     if (!g.actions.empty()) {
-        o << "A" << g.actions.size() << ";";
+        o += "A"; IN(static_cast<long long>(g.actions.size())); o += ";";
         for (const Action& act : g.actions) {
-            o << "G" << sanitize(act.name) << "," << act.length << ";";
+            o += "G"; o += sanitize(act.name); o += ","; IN(act.length); o += ";";
             for (const ActionKey& k : act.keys) {
-                if (k.pointUid > 0)
-                    o << "P" << k.layer << "," << k.pointUid << "," << k.channel
-                      << "," << k.frame << "," << k.value << "," << k.interp << ";";
-                else if (k.bone < 0)
-                    o << "T" << k.layer << "," << k.channel << "," << k.frame
-                      << "," << k.value << "," << k.interp << ";";
-                else
-                    o << "U" << k.layer << "," << k.bone << "," << k.channel
-                      << "," << k.frame << "," << k.value << "," << k.interp << ";";
+                if (k.pointUid > 0) {
+                    o += "P"; IN(k.layer); o += ","; IN(k.pointUid); o += ","; IN(k.channel);
+                    o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp); o += ";";
+                } else if (k.bone < 0) {
+                    o += "T"; IN(k.layer); o += ","; IN(k.channel); o += ",";
+                    IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp); o += ";";
+                } else {
+                    o += "U"; IN(k.layer); o += ","; IN(k.bone); o += ","; IN(k.channel);
+                    o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp); o += ";";
+                }
             }
         }
     }
     // Camera: C<bases>; then Q<channel>,<frame>,<value>,<easing> keys.
-    o << "C" << g.camera.base[0] << "," << g.camera.base[1] << ","
-      << g.camera.base[2] << "," << g.camera.base[3] << ","
-      << g.camera.base[4] << "," << g.camera.base[5] << ";";
+    o += "C";
+    for (int ch = 0; ch < 6; ++ch) { if (ch) o += ","; FL(g.camera.base[ch]); }
+    o += ";";
     for (int ch = 0; ch < 6; ++ch) {
-        for (const Key& k : g.camera.keys[ch])
-            o << "Q" << ch << "," << k.frame << "," << k.value << "," << k.interp << ";";
+        for (const Key& k : g.camera.keys[ch]) {
+            o += "Q"; IN(ch); o += ","; IN(k.frame); o += ","; FL(k.value); o += ","; IN(k.interp); o += ";";
+        }
     }
     if (!g.audioName.empty())
-        o << "X" << sanitize(g.audioName) << "|" << g.audioDurationMs
-          << "|" << g.audioEnvelope << ";";
-    if (!g.bgImage.empty()) o << "I" << sanitize(g.bgImage) << ";";
+        o += "X" + sanitize(g.audioName) + "|" + std::to_string(g.audioDurationMs) + "|" + g.audioEnvelope + ";";
+    if (!g.bgImage.empty()) o += "I" + sanitize(g.bgImage) + ";";
     for (const Project::Marker& m : g.markers)
-        o << "V" << m.frame << "," << sanitize(m.name) << ";";
+        o += "V" + std::to_string(m.frame) + "," + sanitize(m.name) + ";";
     if (!g.styles.empty()) {
-        o << "O" << g.styles.size() << ";";
-        for (const Style& st : g.styles)
-            o << "o" << sanitize(st.name) << "," << st.fillColor << ","
-              << st.strokeColor << "," << st.width << ","
-              << (st.hasFill ? 1 : 0) << "," << (st.hasOutline ? 1 : 0)
-              << "," << (st.defineFill ? 1 : 0) << "," << (st.defineStroke ? 1 : 0)
-              << "," << (st.defineWidth ? 1 : 0) << ";";
+        o += "O"; IN(static_cast<long long>(g.styles.size())); o += ";";
+        for (const Style& st : g.styles) {
+            o += "o"; o += sanitize(st.name); o += ","; IN(st.fillColor); o += ",";
+            IN(st.strokeColor); o += ","; FL(st.width); o += ",";
+            BL(st.hasFill); o += ","; BL(st.hasOutline); o += ",";
+            BL(st.defineFill); o += ","; BL(st.defineStroke); o += ","; BL(st.defineWidth);
+            o += ";";
+        }
     }
-    if (g.dofEnabled || g.cameraShake > 0.0f)
-        o << "W" << g.focusDepth << "," << g.focusRange << "," << g.focusBlur
-          << "," << g.cameraShake << "," << (g.dofEnabled ? 1 : 0) << ";";
+    if (g.dofEnabled || g.cameraShake > 0.0f) {
+        o += "W"; FL(g.focusDepth); o += ","; FL(g.focusRange); o += ",";
+        FL(g.focusBlur); o += ","; FL(g.cameraShake); o += ",";
+        BL(g.dofEnabled); o += ";";
+    }
     if (!g.layerComps.empty()) {
-        o << "K" << g.layerComps.size() << ";";
+        o += "K"; IN(static_cast<long long>(g.layerComps.size())); o += ";";
         for (const Project::LayerComp& comp : g.layerComps) {
-            o << "k" << sanitize(comp.name) << "," << comp.names.size() << ";";
-            for (size_t i = 0; i < comp.names.size(); ++i)
-                o << "v" << sanitize(comp.names[i]) << "," << comp.visible[i]
-                  << "," << comp.opacity[i] << ";";
+            o += "k"; o += sanitize(comp.name); o += ",";
+            IN(static_cast<long long>(comp.names.size())); o += ";";
+            for (size_t i = 0; i < comp.names.size(); ++i) {
+                o += "v"; o += sanitize(comp.names[i]); o += ",";
+                IN(comp.visible[i]); o += ","; FL(comp.opacity[i]); o += ";";
+            }
         }
     }
     for (const Frame& f : g.frames) {
-        o << "D" << f.durationMs << ";S" << f.shapes.size() << ";";
+        o += "D"; IN(f.durationMs); o += ";S"; IN(static_cast<long long>(f.shapes.size())); o += ";";
         for (const Shape& s : f.shapes) {
-            o << "Y" << s.type << "," << s.color << "," << s.width << "," << (s.fill ? 1 : 0)
-              << "," << s.pts.size();
-            for (const Pt& p : s.pts) o << "," << p.x << "," << p.y;
-            if (s.type == 4 || s.type == 6) o << "," << sanitize(s.text) << "," << s.size;
-            o << ";";
+            o += "Y"; IN(s.type); o += ","; IN(s.color); o += ","; FL(s.width); o += ",";
+            BL(s.fill); o += ","; IN(static_cast<long long>(s.pts.size()));
+            for (const Pt& p : s.pts) { o += ","; FL(p.x); o += ","; FL(p.y); }
+            if (s.type == 4 || s.type == 6) { o += ","; o += sanitize(s.text); o += ","; FL(s.size); }
+            o += ";";
         }
-        o << "P" << f.paths.size() << ";";
-        for (const Path& p : f.paths) o << serializePath(p) << ";";
+        o += "P"; IN(static_cast<long long>(f.paths.size())); o += ";";
+        for (const Path& p : f.paths) { o += serializePath(p); o += ";"; }
     }
-    return o.str();
+    return o;
 }
 
 void load(const std::string& data) {
@@ -3304,6 +3453,12 @@ void load(const std::string& data) {
                     if (cp.size() > 1) l.rigidBone = std::atoi(cp[1].c_str());
                     continue;
                 }
+                if (kv.size() > 1 && kv[0] == 'z') {
+                    std::vector<std::string> zp = split(kv.substr(1), ',');
+                    if (zp.size() > 0) l.scaleXBase = static_cast<float>(std::atof(zp[0].c_str()));
+                    if (zp.size() > 1) l.scaleYBase = static_cast<float>(std::atof(zp[1].c_str()));
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'A') {
                     std::vector<std::string> ap = split(kv.substr(1), ',');
                     if (ap.size() > 0) l.noiseAmp = static_cast<float>(std::atof(ap[0].c_str()));
@@ -3391,6 +3546,8 @@ void load(const std::string& data) {
                     if (np.size() > 28) b.posControlScale = static_cast<float>(std::atof(np[28].c_str()));
                     if (np.size() > 29) b.scaleControlParent = std::atoi(np[29].c_str());
                     if (np.size() > 30) b.scaleControlScale = static_cast<float>(std::atof(np[30].c_str()));
+                    if (np.size() > 31) b.baseScaleX = static_cast<float>(std::atof(np[31].c_str()));
+                    if (np.size() > 32) b.baseScaleY = static_cast<float>(std::atof(np[32].c_str()));
                     l.bones.push_back(b);
                     continue;
                 }
@@ -3404,7 +3561,7 @@ void load(const std::string& data) {
                         k.value = static_cast<float>(std::atof(jp[3].c_str()));
                         if (jp.size() > 4) k.interp = std::atoi(jp[4].c_str());
                         if (bi >= 0 && bi < static_cast<int>(l.bones.size()) &&
-                            ch >= 0 && ch < 4)
+                            ch >= 0 && ch < 6)
                             l.bones[bi].keys[ch].push_back(k);
                     }
                     continue;
@@ -3433,7 +3590,7 @@ void load(const std::string& data) {
                 int ch = std::atoi(kp[0].c_str());
                 int kf = std::atoi(kp[1].c_str());
                 float value = static_cast<float>(std::atof(kp[2].c_str()));
-                if (ch < 0 || ch > CH_BONE_SET) continue;
+                if (ch < 0 || ch > CH_SCALE_Y) continue;
                 Key k;
                 k.frame = kf;
                 k.value = value;
@@ -3442,6 +3599,8 @@ void load(const std::string& data) {
                     k.interp = INTERP_HOLD;
                 if (ch == CH_SWITCH) l.switchKeys.push_back(k);
                 else if (ch == CH_BONE_SET) l.boneSetKeys.push_back(k);
+                else if (ch == CH_SCALE_X) l.scaleXKeys.push_back(k);
+                else if (ch == CH_SCALE_Y) l.scaleYKeys.push_back(k);
                 else l.keys[ch].push_back(k);
             }
             for (int ch = 0; ch < CH_COUNT; ++ch) {
@@ -3453,7 +3612,7 @@ void load(const std::string& data) {
             l.base[CH_VISIBLE] = l.visible ? 1.0f : 0.0f;
             l.base[CH_OPACITY] = l.opacity;
             for (Bone& b : l.bones) {
-                for (int ch = 0; ch < 4; ++ch) {
+                for (int ch = 0; ch < 6; ++ch) {
                     std::sort(b.keys[ch].begin(), b.keys[ch].end(),
                         [](const Key& a, const Key& k) { return a.frame < k.frame; });
                 }
@@ -3464,6 +3623,10 @@ void load(const std::string& data) {
                         [](const Key& a, const Key& k) { return a.frame < k.frame; });
                 }
             }
+            std::sort(l.scaleXKeys.begin(), l.scaleXKeys.end(),
+                [](const Key& a, const Key& b) { return a.frame < b.frame; });
+            std::sort(l.scaleYKeys.begin(), l.scaleYKeys.end(),
+                [](const Key& a, const Key& b) { return a.frame < b.frame; });
             next.layers.push_back(l);
         }
     }
@@ -3890,9 +4053,9 @@ std::vector<Path> importSvgSubset(const std::string& svg) {
 template <typename Fn>
 void forEachKeyList(Fn fn) {
     for (Layer& l : g.layers) {
-        for (int ch = 0; ch <= CH_BONE_SET; ++ch) fn(channelKeys(l, ch));
+        for (int ch = 0; ch <= CH_SCALE_Y; ++ch) fn(channelKeys(l, ch));
         for (Bone& b : l.bones)
-            for (int ch = 0; ch < 4; ++ch) fn(b.keys[ch]);
+            for (int ch = 0; ch < 6; ++ch) fn(b.keys[ch]);
         for (PointTrack& tr : l.pointTracks)
             for (int ch = 0; ch < 3; ++ch) fn(tr.keys[ch]);
     }
@@ -6382,7 +6545,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneInfo(
       << "|" << bones[bone].posControlParent
       << "|" << bones[bone].posControlScale
       << "|" << bones[bone].scaleControlParent
-      << "|" << bones[bone].scaleControlScale;
+      << "|" << bones[bone].scaleControlScale
+      << "|" << bones[bone].baseScaleX << "|" << bones[bone].baseScaleY;
     return env->NewStringUTF(o.str().c_str());
 }
 
@@ -6487,7 +6651,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneTarget(
 // loop. Moho offers angle, position and scale dynamics; each channel is
 // simulated on its own so a dangling ear can swing while its length stays put.
 static int bakeBoneSpring(Bone& b, int channel, float stiffness, int dampingPercent) {
-    if (channel < 0 || channel >= 4) return 0;
+    if (channel < 0 || channel >= 6) return 0;
     int frames = static_cast<int>(g.frames.size());
     if (frames < 2) return 0;
 
@@ -6577,7 +6741,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
     // sees exactly the pose on screen.
     std::vector<Bone> work = bones;
     for (int i = 0; i < static_cast<int>(work.size()); ++i) {
-        for (int ch = 0; ch < 4; ++ch) {
+        for (int ch = 0; ch < 6; ++ch) {
             float v = boneValue(bones[i], ch, frame);
             work[i].keys[ch].clear();
             Key k;
@@ -6590,6 +6754,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_solveIK(
         work[i].baseX = boneValue(bones[i], 1, frame);
         work[i].baseY = boneValue(bones[i], 2, frame);
         work[i].baseScale = boneValue(bones[i], 3, frame);
+        work[i].baseScaleX = boneValue(bones[i], 4, frame);
+        work[i].baseScaleY = boneValue(bones[i], 5, frame);
     }
 
     Aff targetM = bonePoseWorld(bones, targetBone, frame);
@@ -6791,7 +6957,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneChannelKey(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    if (channel < 0 || channel > 3) return;
+    if (channel < 0 || channel > 5) return;
     std::vector<Key>& keys = g.layers[id].bones[bone].keys[channel];
     for (Key& k : keys) {
         if (k.frame == frame) { k.value = value; return; }
@@ -6815,6 +6981,8 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneBaseValue(
     else if (channel == 1) b.baseX = value;
     else if (channel == 2) b.baseY = value;
     else if (channel == 3) b.baseScale = std::max(0.01f, value);
+    else if (channel == 4) b.baseScaleX = value;
+    else if (channel == 5) b.baseScaleY = value;
 }
 
 JNIEXPORT jfloat JNICALL
@@ -6832,7 +7000,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneChannelHasKeys(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return JNI_FALSE;
-    if (channel < 0 || channel > 3) return JNI_FALSE;
+    if (channel < 0 || channel > 5) return JNI_FALSE;
     return g.layers[id].bones[bone].keys[channel].empty() ? JNI_FALSE : JNI_TRUE;
 }
 
@@ -7040,7 +7208,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_boneKeyString(
     bool first = true;
     const std::vector<Bone>& bones = g.layers[id].bones;
     for (int bi = 0; bi < static_cast<int>(bones.size()); ++bi) {
-        for (int ch = 0; ch < 4; ++ch) {
+        for (int ch = 0; ch < 6; ++ch) {
             for (const Key& k : bones[bi].keys[ch]) {
                 if (!first) o << ";";
                 first = false;
@@ -7057,7 +7225,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneKeyInterp(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    if (channel < 0 || channel > 3) return;
+    if (channel < 0 || channel > 5) return;
     for (Key& k : g.layers[id].bones[bone].keys[channel]) {
         if (k.frame == frame) {
             k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
@@ -7072,7 +7240,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneChannelKey(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    if (channel < 0 || channel > 3) return;
+    if (channel < 0 || channel > 5) return;
     std::vector<Key>& keys = g.layers[id].bones[bone].keys[channel];
     keys.erase(std::remove_if(keys.begin(), keys.end(),
         [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -7084,7 +7252,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneKeysAt(
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
-    for (int ch = 0; ch < 4; ++ch) {
+    for (int ch = 0; ch < 6; ++ch) {
         std::vector<Key>& keys = g.layers[id].bones[bone].keys[ch];
         keys.erase(std::remove_if(keys.begin(), keys.end(),
             [frame](const Key& k) { return k.frame == frame; }), keys.end());
@@ -7199,7 +7367,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerKeyInterp(
         JNIEnv*, jclass, jint id, jint channel, jint frame, jint interp) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    if (channel < 0 || channel > CH_BONE_SET) return;
+    if (channel < 0 || channel > CH_SCALE_Y) return;
     for (Key& k : channelKeys(g.layers[id], channel)) {
         if (k.frame == frame) {
             k.interp = std::max(0, std::min(2, static_cast<int>(interp)));
@@ -7228,9 +7396,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_shiftLayerKeys(
         for (Key& k : keys) k.frame = std::max(0, k.frame + static_cast<int>(delta));
         normalizeKeys(keys);
     };
-    for (int ch = 0; ch <= CH_BONE_SET; ++ch) shift(channelKeys(l, ch));
+    for (int ch = 0; ch <= CH_SCALE_Y; ++ch) shift(channelKeys(l, ch));
     for (Bone& b : l.bones)
-        for (int ch = 0; ch < 4; ++ch) shift(b.keys[ch]);
+        for (int ch = 0; ch < 6; ++ch) shift(b.keys[ch]);
     for (PointTrack& tr : l.pointTracks)
         for (int ch = 0; ch < 3; ++ch) shift(tr.keys[ch]);
 }
@@ -7251,9 +7419,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_shiftLayerKeysAt(
         }
         if (touched) normalizeKeys(keys);
     };
-    for (int ch = 0; ch <= CH_BONE_SET; ++ch) shift(channelKeys(l, ch));
+    for (int ch = 0; ch <= CH_SCALE_Y; ++ch) shift(channelKeys(l, ch));
     for (Bone& b : l.bones)
-        for (int ch = 0; ch < 4; ++ch) shift(b.keys[ch]);
+        for (int ch = 0; ch < 6; ++ch) shift(b.keys[ch]);
     for (PointTrack& tr : l.pointTracks)
         for (int ch = 0; ch < 3; ++ch) shift(tr.keys[ch]);
 }
@@ -7263,9 +7431,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_removeLayerKeysAt(
         JNIEnv*, jclass, jint id, jint frame) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    for (int ch = 0; ch <= CH_BONE_SET; ++ch) removeLayerKey(g.layers[id], ch, frame);
+    for (int ch = 0; ch <= CH_SCALE_Y; ++ch) removeLayerKey(g.layers[id], ch, frame);
     for (Bone& b : g.layers[id].bones)
-        for (int ch = 0; ch < 4; ++ch) {
+        for (int ch = 0; ch < 6; ++ch) {
             b.keys[ch].erase(std::remove_if(b.keys[ch].begin(), b.keys[ch].end(),
                 [frame](const Key& k) { return k.frame == frame; }), b.keys[ch].end());
         }
@@ -7276,9 +7444,9 @@ Java_com_mantis_animation_nativebridge_NativeEngine_clearLayerKeys(
         JNIEnv*, jclass, jint id) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    for (int ch = 0; ch <= CH_BONE_SET; ++ch) channelKeys(g.layers[id], ch).clear();
+    for (int ch = 0; ch <= CH_SCALE_Y; ++ch) channelKeys(g.layers[id], ch).clear();
     for (Bone& b : g.layers[id].bones)
-        for (int ch = 0; ch < 4; ++ch) b.keys[ch].clear();
+        for (int ch = 0; ch < 6; ++ch) b.keys[ch].clear();
 }
 
 JNIEXPORT jboolean JNICALL
@@ -7286,7 +7454,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerChannelHasKeys(
         JNIEnv*, jclass, jint id, jint channel) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return JNI_FALSE;
-    if (channel < 0 || channel > CH_BONE_SET) return JNI_FALSE;
+    if (channel < 0 || channel > CH_SCALE_Y) return JNI_FALSE;
     return channelKeys(g.layers[id], channel).empty() ? JNI_FALSE : JNI_TRUE;
 }
 
@@ -7303,7 +7471,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerBaseValue(
         JNIEnv*, jclass, jint id, jint channel) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0.0f;
-    if (channel < 0 || channel > CH_BONE_SET) return 0.0f;
+    if (channel < 0 || channel > CH_SCALE_Y) return 0.0f;
     return channelBase(g.layers[id], channel);
 }
 
@@ -7312,10 +7480,12 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setLayerBaseValue(
         JNIEnv*, jclass, jint id, jint channel, jfloat value) {
     ensureLayers();
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
-    if (channel < 0 || channel > CH_BONE_SET) return;
+    if (channel < 0 || channel > CH_SCALE_Y) return;
     if (channel == CH_SWITCH) g.layers[id].switchBase = static_cast<int>(std::lround(value));
     else if (channel == CH_BONE_SET)
         g.layers[id].boneSetBase = static_cast<int>(std::lround(value));
+    else if (channel == CH_SCALE_X) g.layers[id].scaleXBase = value;
+    else if (channel == CH_SCALE_Y) g.layers[id].scaleYBase = value;
     else g.layers[id].base[channel] = value;
     if (channel == CH_OPACITY)
         g.layers[id].opacity = std::max(0.0f, std::min(1.0f, value));
@@ -7333,7 +7503,7 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerKeyString(
     const Layer& l = g.layers[id];
     std::ostringstream o;
     bool first = true;
-    for (int ch = 0; ch <= CH_BONE_SET; ++ch) {
+    for (int ch = 0; ch <= CH_SCALE_Y; ++ch) {
         for (const Key& k : channelKeys(l, ch)) {
             if (!first) o << ";";
             first = false;

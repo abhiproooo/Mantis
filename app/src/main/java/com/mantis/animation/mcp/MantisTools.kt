@@ -556,7 +556,9 @@ class MantisTools(private val context: Context) {
                         .put("posControlParent", info.getOrNull(19)?.toIntOrNull() ?: -1)
                         .put("posControlScale", info.getOrNull(20)?.toFloatOrNull() ?: 1f)
                         .put("scaleControlParent", info.getOrNull(21)?.toIntOrNull() ?: -1)
-                        .put("scaleControlScale", info.getOrNull(22)?.toFloatOrNull() ?: 1f))
+                        .put("scaleControlScale", info.getOrNull(22)?.toFloatOrNull() ?: 1f)
+                        .put("baseScaleX", info.getOrNull(23)?.toFloatOrNull() ?: 1f)
+                        .put("baseScaleY", info.getOrNull(24)?.toFloatOrNull() ?: 1f))
                 }
                 JSONObject().put("layer", id)
                     .put("keys", NativeEngine.boneKeyString(id))
@@ -569,6 +571,8 @@ class MantisTools(private val context: Context) {
                 "bone" to prop("integer", "Bone index"),
                 "angle" to prop("number", "Angle offset in radians"),
                 "scale" to prop("number", "Scale, 1 is the rest size"),
+                "scaleX" to prop("number", "Squash along the bone (turn-around: 1 front -> 0.15 profile)"),
+                "scaleY" to prop("number", "Squash across the bone, default 1"),
                 "x" to prop("number", "X offset"),
                 "y" to prop("number", "Y offset"),
                 "frame" to prop("integer", "Frame, default the playhead")
@@ -577,8 +581,9 @@ class MantisTools(private val context: Context) {
                 val id = requireLayer(args)
                 val bone = args.getInt("bone")
                 require(bone in 0 until NativeEngine.boneCount(id)) { "bone $bone does not exist" }
-                require(args.has("angle") || args.has("scale") || args.has("x") || args.has("y")) {
-                    "pass angle, scale, x and/or y"
+                require(args.has("angle") || args.has("scale") || args.has("x") || args.has("y") ||
+                    args.has("scaleX") || args.has("scaleY")) {
+                    "pass angle, scale, scaleX, scaleY, x and/or y"
                 }
                 val frame = args.optInt("frame", NativeEngine.currentFrame())
                 NativeEngine.pushUndo()
@@ -588,6 +593,12 @@ class MantisTools(private val context: Context) {
                 if (args.has("scale"))
                     NativeEngine.setBoneChannelKey(id, bone, 3, frame,
                         args.getDouble("scale").toFloat())
+                if (args.has("scaleX"))
+                    NativeEngine.setBoneChannelKey(id, bone, 4, frame,
+                        args.getDouble("scaleX").toFloat())
+                if (args.has("scaleY"))
+                    NativeEngine.setBoneChannelKey(id, bone, 5, frame,
+                        args.getDouble("scaleY").toFloat())
                 if (args.has("x"))
                     NativeEngine.setBoneChannelKey(id, bone, 1, frame,
                         args.getDouble("x").toFloat())
