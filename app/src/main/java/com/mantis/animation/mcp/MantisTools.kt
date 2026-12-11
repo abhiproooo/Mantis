@@ -1434,6 +1434,57 @@ class MantisTools(private val context: Context) {
                 JSONObject().put("layer", layer).put("bone", bone).put("action", action)
             }
         },
+        Tool("bone.actionConstraint",
+            "Add a Blender-style Action constraint: driver channel (0 angle, 1 X, 2 Y, " +
+                "3 scale, 4 scaleX, 5 scaleY) over [min,max] plays the action over " +
+                "[start,end] frames. Stack several (e.g. X drives the head turn, Y the up/down).",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index (the driver bone)"),
+                "action" to prop("integer", "Action id"),
+                "channel" to prop("integer", "Driver channel 0-5, default 1 (X location)"),
+                "min" to prop("number", "Driver range minimum, e.g. -1"),
+                "max" to prop("number", "Driver range maximum, e.g. 1"),
+                "start" to prop("integer", "Action frame start, e.g. 0"),
+                "end" to prop("integer", "Action frame end, e.g. 40"),
+                "influence" to prop("number", "Blend influence 0..1, default 1")
+            ), listOf("layer", "bone", "action"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(layer)) { "bone $bone does not exist" }
+                val action = args.getInt("action")
+                require(action in 0 until NativeEngine.actionCount()) { "action $action does not exist" }
+                NativeEngine.pushUndo()
+                NativeEngine.addBoneActionConstraint(
+                    layer, bone, action,
+                    args.optInt("channel", 1),
+                    args.optDouble("min", -1.0).toFloat(),
+                    args.optDouble("max", 1.0).toFloat(),
+                    args.optInt("start", 0),
+                    args.optInt("end", 40),
+                    args.optDouble("influence", 1.0).toFloat()
+                )
+                JSONObject().put("layer", layer).put("bone", bone).put("action", action)
+                    .put("constraints", NativeEngine.boneActionConstraintCount(layer, bone))
+            }
+        },
+        Tool("bone.removeActionConstraint",
+            "Remove an Action constraint from a bone by index.",
+            schema(mapOf(
+                "layer" to prop("integer", "Layer id"),
+                "bone" to prop("integer", "Bone index"),
+                "index" to prop("integer", "Constraint index")
+            ), listOf("layer", "bone", "index"))) { args ->
+            onUi {
+                val layer = requireLayer(args)
+                val bone = args.getInt("bone")
+                require(bone in 0 until NativeEngine.boneCount(layer)) { "bone $bone does not exist" }
+                NativeEngine.pushUndo()
+                val left = NativeEngine.removeBoneActionConstraint(layer, bone, args.getInt("index"))
+                JSONObject().put("layer", layer).put("bone", bone).put("remaining", left)
+            }
+        },
         Tool("character.spawn",
             "Create a rigged character: one layer per part with SVG artwork, parenting, pivots and z order.",
             schema(mapOf(

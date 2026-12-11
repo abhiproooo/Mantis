@@ -427,6 +427,15 @@ object NativeEngine {
     ): Int
     /** Drives an action from this bone's angle (smart bone); -1 turns it off. */
     external fun setBoneSmartAction(id: Int, bone: Int, action: Int)
+    /** Blender-style Action constraint: driver channel over [rangeMin,rangeMax]
+     *  plays the action over [frameStart,frameEnd]. Several can stack. */
+    external fun addBoneActionConstraint(
+        id: Int, bone: Int, action: Int, channel: Int,
+        rangeMin: Float, rangeMax: Float, frameStart: Int, frameEnd: Int, influence: Float
+    )
+    external fun removeBoneActionConstraint(id: Int, bone: Int, index: Int): Int
+    external fun boneActionConstraintCount(id: Int, bone: Int): Int
+    external fun boneActionConstraintInfo(id: Int, bone: Int, index: Int): String
     /** The bone's angle keys inside an action; 0 means it cannot drive it. */
     external fun actionBoneKeyCount(action: Int, layerId: Int, boneIndex: Int): Int
     /** Bone channels: 0 angle, 1 x offset, 2 y offset. */

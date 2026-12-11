@@ -118,6 +118,19 @@ struct PointTrack {
     std::vector<Key> keys[3];
 };
 
+// Blender-style Action constraint on a bone: a driver channel value is
+// mapped through [rangeMin, rangeMax] onto an action frame range, and the
+// action's bone channels are blended into the pose. Several can stack on
+// one bone (e.g. X location drives the horizontal head turn while Y location
+// drives the vertical one), which is exactly the head-turn rig method.
+struct BoneActionConstraint {
+    int action = -1;
+    int channel = 0; // driver channel on this bone: 0 angle, 1 x, 2 y, 3 scale, 4 scaleX, 5 scaleY
+    float rangeMin = 0.0f, rangeMax = 1.0f;
+    int frameStart = 0, frameEnd = 40; // action frame range (stored action frames)
+    float influence = 1.0f;
+};
+
 // One bone of a layer's skeleton. Bones nest: a child's head and rest angle
 // are expressed in its parent bone's space, so moving a parent carries the
 // whole chain. The animated angle is the main driver (smart bones read it).
@@ -182,6 +195,8 @@ struct Bone {
     float easeIn = 1.0f, easeOut = 1.0f;
     float scaleInX = 1.0f, scaleInY = 1.0f;
     float scaleOutX = 1.0f, scaleOutY = 1.0f;
+    // Blender-style Action constraints (driver channel -> action frame).
+    std::vector<BoneActionConstraint> actionCons;
 };
 
 // One lattice deformer (Blender's Lattice object + Lattice modifier):
@@ -1912,21 +1927,32 @@ Aff boneRestLocal(const Bone& b) {
     return m;
 }
 
-Aff bonePoseLocal(const Bone& b, int frame) {
-    float delta = boneValue(b, 0, frame);
+// Evaluates the local bone matrix, optionally replacing channels with values
+// produced by Action constraints (ovr/ovrSet, one entry per channel).
+Aff bonePoseLocalVals(const Bone& b, int frame, const float* ovr, const char* ovrSet) {
+    float v[6];
+    for (int ch = 0; ch < 6; ++ch) {
+        v[ch] = boneValue(b, ch, frame);
+        if (ovr && ovrSet && ovrSet[ch]) v[ch] = ovr[ch];
+    }
+    float delta = v[0];
     if (b.constraints)
         delta = std::max(b.minAngle, std::min(b.maxAngle, delta));
     float angle = b.restAngle + delta;
-    float scale = std::max(0.01f, boneValue(b, 3, frame));
+    float scale = std::max(0.01f, v[3]);
     // Non-uniform squash: scaleX scales along the bone, scaleY across it.
-    float sx = scale * boneValue(b, 4, frame);
-    float sy = scale * boneValue(b, 5, frame);
+    float sx = scale * v[4];
+    float sy = scale * v[5];
     Aff m;
     float ca = std::cos(angle), sa = std::sin(angle);
     m.a = ca * sx; m.b = sa * sx; m.c = -sa * sy; m.d = ca * sy;
-    m.e = b.head.x + boneValue(b, 1, frame);
-    m.f = b.head.y + boneValue(b, 2, frame);
+    m.e = b.head.x + v[1];
+    m.f = b.head.y + v[2];
     return m;
+}
+
+Aff bonePoseLocal(const Bone& b, int frame) {
+    return bonePoseLocalVals(b, frame, nullptr, nullptr);
 }
 
 Aff boneRestWorld(const std::vector<Bone>& bones, int index, int guard = 0) {
@@ -2054,7 +2080,7 @@ struct BoneRig {
     std::vector<std::vector<float>> bendSin, bendCos, bendScaleX, bendScaleY;
     bool hasBend = false;
 
-    void build(const std::vector<Bone>& list, int frame, int set) {
+    void build(const std::vector<Bone>& list, int frame, int set, int ownerLayer = -1) {
         bones = &list;
         activeSet = set;
         int n = static_cast<int>(list.size());
@@ -2072,6 +2098,48 @@ struct BoneRig {
         bendScaleY.assign(n, {});
         hasBend = false;
         if (n == 0) return;
+        // Action constraints: each driver channel value maps onto an action
+        // frame range; the action's bone channels for this layer are blended
+        // into per-bone channel overrides before the pose is evaluated.
+        std::vector<std::vector<float>> ovr(
+            static_cast<size_t>(n), std::vector<float>(6, 0.0f));
+        std::vector<std::vector<char>> ovrSet(
+            static_cast<size_t>(n), std::vector<char>(6, 0));
+        if (ownerLayer >= 0) {
+            for (int i = 0; i < n; ++i) {
+                for (const BoneActionConstraint& ac : list[i].actionCons) {
+                    if (ac.action < 0 || ac.action >= static_cast<int>(g.actions.size()))
+                        continue;
+                    const Action& act = g.actions[ac.action];
+                    float dv = boneValue(list[i], ac.channel, frame);
+                    float span = ac.rangeMax - ac.rangeMin;
+                    float t = span > 1e-9f ? (dv - ac.rangeMin) / span : 0.0f;
+                    t = std::max(0.0f, std::min(1.0f, t));
+                    float af = static_cast<float>(ac.frameStart) +
+                        t * static_cast<float>(ac.frameEnd - ac.frameStart);
+                    std::map<std::pair<int, int>, std::vector<Key>> groups;
+                    for (const ActionKey& k : act.keys) {
+                        if (k.bone < 0 || k.layer != ownerLayer) continue;
+                        if (k.channel < 0 || k.channel >= 6) continue;
+                        groups[{k.bone, k.channel}].push_back(
+                            Key{k.frame, k.value, k.interp});
+                    }
+                    float inf = std::max(0.0f, std::min(1.0f, ac.influence));
+                    for (auto& gr : groups) {
+                        std::vector<Key>& track = gr.second;
+                        std::sort(track.begin(), track.end(),
+                            [](const Key& a, const Key& b) { return a.frame < b.frame; });
+                        float val = trackValueAt(track, af);
+                        int b2 = gr.first.first, ch2 = gr.first.second;
+                        if (b2 < 0 || b2 >= n) continue;
+                        float cur = ovrSet[b2][ch2] ? ovr[b2][ch2]
+                                                   : boneValue(list[b2], ch2, frame);
+                        ovr[b2][ch2] = cur + (val - cur) * inf;
+                        ovrSet[b2][ch2] = 1;
+                    }
+                }
+            }
+        }
         // Memoised rest/pose worlds: the recursive helpers recompute every
         // ancestor for every bone (O(n^2)-O(n^3) on deep chains, per layer,
         // per frame). Each world is now composed exactly once per build.
@@ -2098,7 +2166,7 @@ struct BoneRig {
             if (poseState[i] == 1) return restFor(i);
             poseState[i] = 1;
             const Bone& b = list[i];
-            Aff local = bonePoseLocal(b, frame);
+            Aff local = bonePoseLocalVals(b, frame, ovr[i].data(), ovrSet[i].data());
             applyControlParents(b, list, local, i, frame);
             bool hasParent = b.parent >= 0 && b.parent < n && b.parent != i;
             Aff parent;
@@ -2533,7 +2601,7 @@ Skin makeSkin(int layerId, int frame) {
     skin.fromOwner = affCompose(affInverse(lxf), sxf);
     int set = static_cast<int>(std::lround(
         layerChannel(g.layers[owner], CH_BONE_SET, frame)));
-    skin.rig.build(g.layers[owner].bones, frame, set);
+    skin.rig.build(g.layers[owner].bones, frame, set, owner);
     skin.rigidBone = rigidBone;
 
     // Lattice modifier: deform the grid with the same skeleton (each grid
@@ -3508,7 +3576,14 @@ std::string serialize() {
             FL(b.baseScaleX); o += ","; FL(b.baseScaleY); o += ",";
             IN(b.segments); o += ","; FL(b.easeIn); o += ","; FL(b.easeOut); o += ",";
             FL(b.scaleInX); o += ","; FL(b.scaleInY); o += ",";
-            FL(b.scaleOutX); o += ","; FL(b.scaleOutY);
+            FL(b.scaleOutX); o += ","; FL(b.scaleOutY); o += ",";
+            IN(static_cast<long long>(b.actionCons.size()));
+            for (const BoneActionConstraint& ac : b.actionCons) {
+                o += ","; IN(ac.action); o += ","; IN(ac.channel);
+                o += ","; FL(ac.rangeMin); o += ","; FL(ac.rangeMax);
+                o += ","; IN(ac.frameStart); o += ","; IN(ac.frameEnd);
+                o += ","; FL(ac.influence);
+            }
             for (int ch = 0; ch < 6; ++ch) {
                 for (const Key& k : b.keys[ch]) {
                     o += "|J"; IN(static_cast<long long>(bi)); o += ","; IN(ch); o += ",";
@@ -3857,6 +3932,21 @@ void load(const std::string& data) {
                     if (np.size() > 37) b.scaleInY = static_cast<float>(std::atof(np[37].c_str()));
                     if (np.size() > 38) b.scaleOutX = static_cast<float>(std::atof(np[38].c_str()));
                     if (np.size() > 39) b.scaleOutY = static_cast<float>(std::atof(np[39].c_str()));
+                    if (np.size() > 40) {
+                        int acCount = std::max(0, std::atoi(np[40].c_str()));
+                        size_t pi = 41;
+                        for (int ci = 0; ci < acCount && pi + 6 < np.size(); ++ci, pi += 7) {
+                            BoneActionConstraint ac;
+                            ac.action = std::atoi(np[pi].c_str());
+                            ac.channel = std::atoi(np[pi + 1].c_str());
+                            ac.rangeMin = static_cast<float>(std::atof(np[pi + 2].c_str()));
+                            ac.rangeMax = static_cast<float>(std::atof(np[pi + 3].c_str()));
+                            ac.frameStart = std::atoi(np[pi + 4].c_str());
+                            ac.frameEnd = std::atoi(np[pi + 5].c_str());
+                            ac.influence = static_cast<float>(std::atof(np[pi + 6].c_str()));
+                            b.actionCons.push_back(ac);
+                        }
+                    }
                     l.bones.push_back(b);
                     continue;
                 }
@@ -8304,6 +8394,69 @@ Java_com_mantis_animation_nativebridge_NativeEngine_layerContentFrames(
         env->SetIntArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
     }
     return arr;
+}
+
+// Action constraint on a bone: driver channel mapped onto an action range
+// (Blender's Action constraint as used by the head-turn rigs).
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_addBoneActionConstraint(
+        JNIEnv*, jclass, jint id, jint bone, jint action, jint channel,
+        jfloat rangeMin, jfloat rangeMax, jint frameStart, jint frameEnd,
+        jfloat influence) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    if (action < 0 || action >= static_cast<int>(g.actions.size())) return;
+    BoneActionConstraint ac;
+    ac.action = action;
+    ac.channel = std::max(0, std::min(5, static_cast<int>(channel)));
+    ac.rangeMin = rangeMin;
+    ac.rangeMax = rangeMax;
+    ac.frameStart = std::max(0, static_cast<int>(frameStart));
+    ac.frameEnd = std::max(ac.frameStart, static_cast<int>(frameEnd));
+    ac.influence = std::max(0.0f, std::min(1.0f, influence));
+    g.layers[id].bones[bone].actionCons.push_back(ac);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_removeBoneActionConstraint(
+        JNIEnv*, jclass, jint id, jint bone, jint index) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return 0;
+    auto& vec = g.layers[id].bones[bone].actionCons;
+    if (index < 0 || index >= static_cast<int>(vec.size()))
+        return static_cast<jint>(vec.size());
+    vec.erase(vec.begin() + index);
+    return static_cast<jint>(vec.size());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneActionConstraintCount(
+        JNIEnv*, jclass, jint id, jint bone) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return 0;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return 0;
+    return static_cast<jint>(g.layers[id].bones[bone].actionCons.size());
+}
+
+// One line per constraint: action|channel|min|max|start|end|influence.
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_boneActionConstraintInfo(
+        JNIEnv* env, jclass, jint id, jint bone, jint index) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size()))
+        return env->NewStringUTF("");
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size()))
+        return env->NewStringUTF("");
+    const auto& vec = g.layers[id].bones[bone].actionCons;
+    if (index < 0 || index >= static_cast<int>(vec.size()))
+        return env->NewStringUTF("");
+    const BoneActionConstraint& ac = vec[index];
+    std::ostringstream o;
+    o << ac.action << "|" << ac.channel << "|" << ac.rangeMin << "|" << ac.rangeMax
+      << "|" << ac.frameStart << "|" << ac.frameEnd << "|" << ac.influence;
+    return env->NewStringUTF(o.str().c_str());
 }
 
 }  // extern "C"
