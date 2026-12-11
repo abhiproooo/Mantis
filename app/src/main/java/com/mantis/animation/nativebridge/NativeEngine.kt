@@ -305,6 +305,22 @@ object NativeEngine {
     )
     /** Rigidly attach this layer to one bone (100% weight, no flexi blend). */
     external fun setLayerRigidBone(id: Int, layer: Int, bone: Int)
+    /** Manual lattice grid on a layer: cols x rows covering the bounds. */
+    external fun setLayerLattice(
+        id: Int, cols: Int, rows: Int, x0: Float, y0: Float, x1: Float, y1: Float
+    )
+    /** Lattice interpolation: 0 linear (tutorial), 1 cubic B-spline. */
+    external fun setLayerLatticeInterp(id: Int, interp: Int, outside: Int)
+    /** Bind a lattice point to a bone with a vertex-group weight (0 removes). */
+    external fun setLatticeBone(id: Int, point: Int, bone: Int, weight: Float)
+    /** Move one lattice rest point (manual grid shape). */
+    external fun setLatticePoint(id: Int, point: Int, x: Float, y: Float)
+    external fun clearLayerLattice(id: Int)
+    external fun latticeInfo(id: Int): String
+    /** Sets the lattice-mask weight of the nearest anchor; returns its path. */
+    external fun setAnchorMaskAt(
+        id: Int, frameIndex: Int, x: Float, y: Float, mask: Float
+    ): Int
     /** Position/scale control parents for a bone (delay reuses angle control's). */
     external fun setBonePosScaleControl(
         id: Int, bone: Int, posParent: Int, posScale: Float,
@@ -386,6 +402,13 @@ object NativeEngine {
     external fun setBoneConstraints(id: Int, bone: Int, value: Boolean)
     external fun setBoneShowLabel(id: Int, bone: Int, value: Boolean)
     external fun setBoneFixedAngle(id: Int, bone: Int, value: Boolean)
+    /** Bendy bone segments: 1 = rigid, 16 = the smooth bbone the tutorial uses. */
+    external fun setBoneSegments(id: Int, bone: Int, segments: Int)
+    /** Bendy curve profile (ease and scale at the head/tail of the bone). */
+    external fun setBoneBendy(
+        id: Int, bone: Int, easeIn: Float, easeOut: Float,
+        scaleInX: Float, scaleInY: Float, scaleOutX: Float, scaleOutY: Float
+    )
     /** This bone's angle follows another bone's angle change scaled/delayed. */
     external fun setBoneAngleControl(
         id: Int, bone: Int, parent: Int, scale: Float, delay: Int

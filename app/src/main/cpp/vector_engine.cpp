@@ -35,6 +35,10 @@ struct Anchor {
     // Stable identity across duplicated frames, so point animation tracks can
     // follow the same point through the whole document.
     int uid = 0;
+    // Lattice-mask weight (Blender vertex group on the GP object): 1 = fully
+    // warped by the layer lattice, 0 = untouched (facial features on a head
+    // lattice that only moves the outline).
+    float mask = 1.0f;
 };
 
 struct Segment {
@@ -171,6 +175,30 @@ struct Bone {
     float scaleControlScale = 1.0f;
     float baseScaleX = 1.0f;  // bone-local X squash (turn-around tool)
     float baseScaleY = 1.0f;  // bone-local Y squash
+    // Bendy bone: 1 = rigid segment (default). With more segments the bone
+    // deforms along a curve from its head toward its child's head (or a
+    // straight eased line when it has no child), like Blender's bbone.
+    int segments = 1;
+    float easeIn = 1.0f, easeOut = 1.0f;
+    float scaleInX = 1.0f, scaleInY = 1.0f;
+    float scaleOutX = 1.0f, scaleOutY = 1.0f;
+};
+
+// One lattice deformer (Blender's Lattice object + Lattice modifier):
+// a cols x rows grid covering part of the layer. Each grid point follows
+// weighted bones (its vertex-group bindings); a point of the artwork is
+// warped by bilinear/B-spline sampling of the deformed grid.
+struct Lattice {
+    int cols = 0, rows = 0;
+    float x0 = 0.0f, y0 = 0.0f, x1 = 1.0f, y1 = 1.0f;
+    int interp = 0;  // 0 linear (tutorial), 1 cubic B-spline (Blender default)
+    int outside = 0; // 0 clamp to the edge, 1 leave outside points alone
+    // Optional per-point rest positions (manual grid shape); empty = uniform.
+    std::vector<V2> rest;
+    // Per grid point weighted bone bindings (vertex groups with strength).
+    std::vector<std::vector<std::pair<int, float>>> bindings;
+    bool active() const { return cols >= 2 && rows >= 2; }
+    int count() const { return cols * rows; }
 };
 
 // A drawing layer. parent is reserved for Moho-style groups (eye under head).
@@ -201,6 +229,8 @@ struct Layer {
     std::vector<Bone> bones;
     // Animated point channels, keyed by the anchor's stable uid.
     std::vector<PointTrack> pointTracks;
+    // Lattice deformer applied after bone skinning (empty = none).
+    Lattice lattice;
     // Active Vitruvian bone set (a pseudo channel, like the switch index).
     int boneSetBase = 0;
     std::vector<Key> boneSetKeys;
@@ -2017,6 +2047,12 @@ struct BoneRig {
     // per-anchor scale compensation needs no atan2/sin/cos calls.
     std::vector<float> skinSin, skinCos;
     std::vector<float> skinScaleX, skinScaleY;
+    // Bendy bones: per-bone samples along the deformed centreline (empty for
+    // rigid bones). Parallel sin/cos/scale arrays keep the per-point path
+    // free of atan2/sin/cos.
+    std::vector<std::vector<Aff>> bend;
+    std::vector<std::vector<float>> bendSin, bendCos, bendScaleX, bendScaleY;
+    bool hasBend = false;
 
     void build(const std::vector<Bone>& list, int frame, int set) {
         bones = &list;
@@ -2029,6 +2065,12 @@ struct BoneRig {
         skinScaleX.assign(n, 1.0f);
         skinScaleY.assign(n, 1.0f);
         skinCos.assign(n, 1.0f);
+        bend.assign(n, {});
+        bendSin.assign(n, {});
+        bendCos.assign(n, {});
+        bendScaleX.assign(n, {});
+        bendScaleY.assign(n, {});
+        hasBend = false;
         if (n == 0) return;
         // Memoised rest/pose worlds: the recursive helpers recompute every
         // ancestor for every bone (O(n^2)-O(n^3) on deep chains, per layer,
@@ -2091,9 +2133,11 @@ struct BoneRig {
             poseState[i] = 2;
             return res;
         };
+        std::vector<Aff> poseWorlds(static_cast<size_t>(n));
         for (int i = 0; i < n; ++i) {
             Aff rest = restFor(i);
             Aff pose = poseFor(i);
+            poseWorlds[i] = pose;
             skin[i] = affCompose(pose, affInverse(rest));
             headRest[i] = V2{rest.e, rest.f};
             tailRest[i] = rest.apply(V2{list[i].length, 0.0f});
@@ -2107,6 +2151,106 @@ struct BoneRig {
                 skinScaleY[i] = std::hypot(skin[i].c, skin[i].d);
             }
         }
+        // Bendy bones: sample a curved centreline per bone (Blender bbone).
+        // The curve runs head -> tail, bent toward the first child's posed
+        // head when one exists (that is what a bbone in a chain follows),
+        // shaped by easeIn/easeOut. Samples are stored as rest->pose affines.
+        for (int i = 0; i < n; ++i) {
+            const Bone& b = list[i];
+            if (b.segments <= 1) continue;
+            int segs = std::max(2, std::min(32, b.segments));
+            V2 H{poseWorlds[i].e, poseWorlds[i].f};
+            V2 Tt = poseWorlds[i].apply(V2{b.length, 0.0f});
+            V2 C = (H + Tt) * 0.5f;
+            for (int j = 0; j < n; ++j) {
+                if (j != i && list[j].parent == i) {
+                    C = V2{poseWorlds[j].e, poseWorlds[j].f};
+                    break;
+                }
+            }
+            V2 P1 = H + (C - H) * std::max(0.05f, b.easeIn);
+            V2 P2 = Tt + (C - Tt) * std::max(0.05f, b.easeOut);
+            V2 restH = headRest[i], restT = tailRest[i];
+            V2 restDir{restT.x - restH.x, restT.y - restH.y};
+            float restLen = std::hypot(restDir.x, restDir.y);
+            float restAng = std::atan2(restDir.y, restDir.x);
+            float poseSx = std::hypot(skin[i].a, skin[i].b);
+            float poseSy = std::hypot(skin[i].c, skin[i].d);
+            bend[i].resize(static_cast<size_t>(segs + 1));
+            bendSin[i].resize(static_cast<size_t>(segs + 1));
+            bendCos[i].resize(static_cast<size_t>(segs + 1));
+            bendScaleX[i].resize(static_cast<size_t>(segs + 1));
+            bendScaleY[i].resize(static_cast<size_t>(segs + 1));
+            for (int k = 0; k <= segs; ++k) {
+                float t = static_cast<float>(k) / static_cast<float>(segs);
+                float mt = 1.0f - t;
+                V2 pos{
+                    H.x * mt * mt * mt + P1.x * 3.0f * mt * mt * t +
+                        P2.x * 3.0f * mt * t * t + Tt.x * t * t * t,
+                    H.y * mt * mt * mt + P1.y * 3.0f * mt * mt * t +
+                        P2.y * 3.0f * mt * t * t + Tt.y * t * t * t};
+                V2 tan{
+                    (P1.x - H.x) * 3.0f * mt * mt + (P2.x - P1.x) * 6.0f * mt * t +
+                        (Tt.x - P2.x) * 3.0f * t * t,
+                    (P1.y - H.y) * 3.0f * mt * mt + (P2.y - P1.y) * 6.0f * mt * t +
+                        (Tt.y - P2.y) * 3.0f * t * t};
+                float ang = std::hypot(tan.x, tan.y) > 1e-9f
+                    ? std::atan2(tan.y, tan.x) : restAng;
+                float profX = b.scaleInX + (b.scaleOutX - b.scaleInX) * t;
+                float profY = b.scaleInY + (b.scaleOutY - b.scaleInY) * t;
+                float sx = poseSx * profX;
+                float sy = poseSy * profY;
+                Aff m;
+                m.a = std::cos(ang) * sx; m.b = std::sin(ang) * sx;
+                m.c = -std::sin(ang) * sy; m.d = std::cos(ang) * sy;
+                V2 restPos{restH.x + restDir.x * t, restH.y + restDir.y * t};
+                m.e = pos.x - (m.a * restPos.x + m.c * restPos.y);
+                m.f = pos.y - (m.b * restPos.x + m.d * restPos.y);
+                bend[i][k] = m;
+                bendSin[i][k] = std::sin(ang);
+                bendCos[i][k] = std::cos(ang);
+                bendScaleX[i][k] = sx;
+                bendScaleY[i][k] = sy;
+            }
+            hasBend = true;
+            (void)restLen;
+        }
+    }
+
+    // Parameter of a rest point along bone i, clamped to the bone.
+    float bendT(int i, V2 p) const {
+        V2 a = headRest[i], b = tailRest[i];
+        float dx = b.x - a.x, dy = b.y - a.y;
+        float len2 = dx * dx + dy * dy;
+        if (len2 < 1e-12f) return 0.0f;
+        float t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+        return std::max(0.0f, std::min(1.0f, t));
+    }
+
+    bool isBendy(int i) const {
+        return i >= 0 && i < static_cast<int>(bend.size()) && !bend[i].empty();
+    }
+
+    // Interpolated bend sample (affine + angle sin/cos + scales) at t.
+    void bendAt(int i, float t, Aff& outAff, float& outSin, float& outCos,
+                float& outSx, float& outSy) const {
+        const std::vector<Aff>& samples = bend[i];
+        int segs = static_cast<int>(samples.size()) - 1;
+        float ft = t * static_cast<float>(segs);
+        int k = static_cast<int>(ft);
+        if (k < 0) k = 0;
+        if (k >= segs) k = segs - 1;
+        float fr = ft - static_cast<float>(k);
+        auto lerp = [fr](float a, float b) { return a + (b - a) * fr; };
+        const Aff& A = samples[k];
+        const Aff& B = samples[k + 1];
+        outAff.a = lerp(A.a, B.a); outAff.b = lerp(A.b, B.b);
+        outAff.c = lerp(A.c, B.c); outAff.d = lerp(A.d, B.d);
+        outAff.e = lerp(A.e, B.e); outAff.f = lerp(A.f, B.f);
+        outSin = lerp(bendSin[i][k], bendSin[i][k + 1]);
+        outCos = lerp(bendCos[i][k], bendCos[i][k + 1]);
+        outSx = lerp(bendScaleX[i][k], bendScaleX[i][k + 1]);
+        outSy = lerp(bendScaleY[i][k], bendScaleY[i][k + 1]);
     }
 
     int count() const { return bones ? static_cast<int>(bones->size()) : 0; }
@@ -2144,6 +2288,58 @@ struct BoneRig {
 
 };
 
+// Deformed lattice grid ready for sampling (see Lattice above). Points are in
+// the layer's own space, so the warp runs after skinning and before the layer
+// transform, exactly like Blender's modifier order for GP + Lattice.
+struct LatticeWarp {
+    bool active = false;
+    int cols = 0, rows = 0;
+    float x0 = 0.0f, y0 = 0.0f, x1 = 1.0f, y1 = 1.0f;
+    int interp = 0, outside = 0;
+    std::vector<V2> posed;
+
+    V2 at(int ix, int iy) const { return posed[static_cast<size_t>(iy * cols + ix)]; }
+
+    V2 warp(V2 p) const {
+        if (!active || posed.empty() || cols < 2 || rows < 2) return p;
+        float u = (x1 > x0) ? (p.x - x0) / (x1 - x0) : 0.0f;
+        float v = (y1 > y0) ? (p.y - y0) / (y1 - y0) : 0.0f;
+        if (outside == 1 && (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f)) return p;
+        u = std::max(0.0f, std::min(1.0f, u));
+        v = std::max(0.0f, std::min(1.0f, v));
+        float gx = u * (cols - 1), gy = v * (rows - 1);
+        int ix = std::min(static_cast<int>(gx), cols - 2);
+        int iy = std::min(static_cast<int>(gy), rows - 2);
+        if (ix < 0) ix = 0;
+        if (iy < 0) iy = 0;
+        float fx = gx - ix, fy = gy - iy;
+        if (interp == 1 && cols >= 3 && rows >= 3) {
+            auto w0 = [](float t, float a, float b, float c, float d) {
+                float t2 = t * t, t3 = t2 * t;
+                return 0.5f * (2.0f * b + (-a + c) * t +
+                               (2.0f * a - 5.0f * b + 4.0f * c - d) * t2 +
+                               (-a + 3.0f * b - 3.0f * c + d) * t3);
+            };
+            V2 colPts[4];
+            for (int r = 0; r < 4; ++r) {
+                int yy = std::max(0, std::min(rows - 1, iy - 1 + r));
+                V2 a = at(std::max(0, std::min(cols - 1, ix - 1)), yy);
+                V2 b = at(ix, yy);
+                V2 c = at(ix + 1, yy);
+                V2 d = at(std::min(cols - 1, ix + 2), yy);
+                colPts[r] = V2{w0(fx, a.x, b.x, c.x, d.x), w0(fx, a.y, b.y, c.y, d.y)};
+            }
+            return V2{w0(fy, colPts[0].x, colPts[1].x, colPts[2].x, colPts[3].x),
+                       w0(fy, colPts[0].y, colPts[1].y, colPts[2].y, colPts[3].y)};
+        }
+        V2 p00 = at(ix, iy), p10 = at(ix + 1, iy);
+        V2 p01 = at(ix, iy + 1), p11 = at(ix + 1, iy + 1);
+        V2 top{p00.x + (p10.x - p00.x) * fx, p00.y + (p10.y - p00.y) * fx};
+        V2 bot{p01.x + (p11.x - p01.x) * fx, p01.y + (p11.y - p01.y) * fx};
+        return V2{top.x + (bot.x - top.x) * fy, top.y + (bot.y - top.y) * fy};
+    }
+};
+
 // Maps a layer's own coordinates into its skeleton owner's space, deforms,
 // and maps back. Weights are computed once per anchor and reused for its
 // handles, so a point and its Bezier handles always move together.
@@ -2168,6 +2364,8 @@ struct Skin {
 
     // Rigid bone attachment: -1 off, else every point takes this bone at 100%.
     int rigidBone = -1;
+    // Deformed lattice grid for this layer at this frame (inactive without one).
+    LatticeWarp lattice;
 
     const std::vector<float>& weights(V2 p,
             const std::vector<std::pair<int, float>>* bindings = nullptr) const {
@@ -2207,87 +2405,83 @@ struct Skin {
         Aff blended;
         blended.a = 0; blended.b = 0; blended.c = 0; blended.d = 0;
         blended.e = 0; blended.f = 0;
+        // Scale compensation (Moho's layer option): blending two rotations
+        // shortens the vector, so the weighted angle is averaged on the unit
+        // circle and rebuilt as a pure rotation. The shape keeps its size at
+        // the joint instead of shrinking (the classic LBS candy-wrapper).
+        // Bendy bones contribute their curved sample at this point instead of
+        // the rigid matrix, so the three sums are gathered in one pass.
+        float sinSum = 0.0f, cosSum = 0.0f, firstAngle = 0.0f;
+        bool haveFirst = false;
+        float sxSum = 0.0f, sySum = 0.0f;
         for (size_t i = 0; i < w.size(); ++i) {
             if (w[i] <= 0.0f) continue;
-            const Aff& sk = rig.skin[i];
+            int bi = static_cast<int>(i);
+            Aff sk = rig.skin[i];
+            float sn = rig.skinSin[i], cs = rig.skinCos[i];
+            float skx = rig.skinScaleX.empty() ? 1.0f : rig.skinScaleX[i];
+            float sky = rig.skinScaleY.empty() ? 1.0f : rig.skinScaleY[i];
+            if (rig.isBendy(bi)) {
+                rig.bendAt(bi, rig.bendT(bi, o), sk, sn, cs, skx, sky);
+            }
             blended.a += sk.a * w[i];
             blended.b += sk.b * w[i];
             blended.c += sk.c * w[i];
             blended.d += sk.d * w[i];
             blended.e += sk.e * w[i];
             blended.f += sk.f * w[i];
+            if (!haveFirst) {
+                firstAngle = std::atan2(sn, cs);
+                haveFirst = true;
+            }
+            sinSum += sn * w[i];
+            cosSum += cs * w[i];
+            sxSum += skx * w[i];
+            sySum += sky * w[i];
         }
         blended.a /= total; blended.b /= total;
         blended.c /= total; blended.d /= total;
         blended.e /= total; blended.f /= total;
-        // Scale compensation (Moho's layer option): blending two rotations
-        // shortens the vector, so the weighted angle is averaged on the unit
-        // circle and rebuilt as a pure rotation. The shape keeps its size at
-        // the joint instead of shrinking (the classic LBS candy-wrapper).
-        float sinSum = 0.0f, cosSum = 0.0f, firstAngle = 0.0f;
-        bool haveFirst = false;
-        for (size_t i = 0; i < w.size(); ++i) {
-            if (w[i] <= 0.0f) continue;
-            if (!haveFirst) {
-                firstAngle = std::atan2(rig.skinSin[i], rig.skinCos[i]);
-                haveFirst = true;
-            }
-            sinSum += rig.skinSin[i] * w[i];
-            cosSum += rig.skinCos[i] * w[i];
-        }
         float angle = (std::hypot(sinSum, cosSum) > 1e-6f)
             ? std::atan2(sinSum, cosSum) : firstAngle;
-        // Keep the weighted non-uniform scale too (bone/layer squash):
-        // the rotation is averaged, the scales are averaged separately.
-        float sxSum = 0.0f, sySum = 0.0f;
-        if (static_cast<int>(rig.skinScaleX.size()) == static_cast<int>(w.size())) {
-            for (size_t i = 0; i < w.size(); ++i) {
-                if (w[i] <= 0.0f) continue;
-                sxSum += rig.skinScaleX[i] * w[i];
-                sySum += rig.skinScaleY[i] * w[i];
-            }
-        } else {
-            sxSum = total; sySum = total;
-        }
         float avgSx = sxSum / total, avgSy = sySum / total;
         blended.a = std::cos(angle) * avgSx; blended.b = std::sin(angle) * avgSx;
         blended.c = -std::sin(angle) * avgSy; blended.d = std::cos(angle) * avgSy;
         return fromOwner.apply(blended.apply(o));
     }
 
-    V2 vectorWith(V2 v, const std::vector<float>& w) const {
+    // at = the anchor position (rest, layer space) so bendy handles take the
+    // same curve parameter as their point.
+    V2 vectorWith(V2 v, const std::vector<float>& w, V2 at) const {
         if (!active || w.empty()) return v;
         float total = 0.0f;
         for (float x : w) total += x;
         if (total <= 1e-6f) return v;
         V2 o = toOwner.applyVector(v);
+        V2 oAt = toOwner.apply(at);
         float ma = 0.0f, mb = 0.0f, mc = 0.0f, md = 0.0f;
+        float sinSum = 0.0f, cosSum = 0.0f;
+        float sxSum = 0.0f, sySum = 0.0f;
         for (size_t i = 0; i < w.size(); ++i) {
             if (w[i] <= 0.0f) continue;
-            const Aff& sk = rig.skin[i];
+            int bi = static_cast<int>(i);
+            Aff sk = rig.skin[i];
+            float sn = rig.skinSin[i], cs = rig.skinCos[i];
+            float skx = rig.skinScaleX.empty() ? 1.0f : rig.skinScaleX[i];
+            float sky = rig.skinScaleY.empty() ? 1.0f : rig.skinScaleY[i];
+            if (rig.isBendy(bi)) {
+                rig.bendAt(bi, rig.bendT(bi, oAt), sk, sn, cs, skx, sky);
+            }
             ma += sk.a * w[i]; mb += sk.b * w[i];
             mc += sk.c * w[i]; md += sk.d * w[i];
+            sinSum += sn * w[i];
+            cosSum += cs * w[i];
+            sxSum += skx * w[i];
+            sySum += sky * w[i];
         }
         ma /= total; mb /= total; mc /= total; md /= total;
-        float sinSum = 0.0f, cosSum = 0.0f;
-        for (size_t i = 0; i < w.size(); ++i) {
-            if (w[i] <= 0.0f) continue;
-            float ang = std::atan2(rig.skin[i].b, rig.skin[i].a);
-            sinSum += std::sin(ang) * w[i];
-            cosSum += std::cos(ang) * w[i];
-        }
         float angle = std::atan2(sinSum, cosSum);
         if (std::hypot(sinSum, cosSum) > 1e-6f) {
-            float sxSum = 0.0f, sySum = 0.0f;
-            if (static_cast<int>(rig.skinScaleX.size()) == static_cast<int>(w.size())) {
-                for (size_t i = 0; i < w.size(); ++i) {
-                    if (w[i] <= 0.0f) continue;
-                    sxSum += rig.skinScaleX[i] * w[i];
-                    sySum += rig.skinScaleY[i] * w[i];
-                }
-            } else {
-                sxSum = total; sySum = total;
-            }
             float avgSx = sxSum / total, avgSy = sySum / total;
             ma = std::cos(angle) * avgSx; mb = std::sin(angle) * avgSx;
             mc = -std::sin(angle) * avgSy; md = std::cos(angle) * avgSy;
@@ -2341,6 +2535,33 @@ Skin makeSkin(int layerId, int frame) {
         layerChannel(g.layers[owner], CH_BONE_SET, frame)));
     skin.rig.build(g.layers[owner].bones, frame, set);
     skin.rigidBone = rigidBone;
+
+    // Lattice modifier: deform the grid with the same skeleton (each grid
+    // point follows its weighted vertex-group bindings), once per layer.
+    if (selfLayer.lattice.active()) {
+        const Lattice& lat = selfLayer.lattice;
+        LatticeWarp& lw = skin.lattice;
+        lw.active = true;
+        lw.cols = lat.cols; lw.rows = lat.rows;
+        lw.x0 = lat.x0; lw.y0 = lat.y0; lw.x1 = lat.x1; lw.y1 = lat.y1;
+        lw.interp = lat.interp; lw.outside = lat.outside;
+        int count = lat.count();
+        bool hasRest = static_cast<int>(lat.rest.size()) == count;
+        lw.posed.assign(static_cast<size_t>(count), V2());
+        for (int pt = 0; pt < count; ++pt) {
+            int ix = pt % lat.cols, iy = pt / lat.cols;
+            float fx = lat.cols > 1 ? static_cast<float>(ix) / (lat.cols - 1) : 0.0f;
+            float fy = lat.rows > 1 ? static_cast<float>(iy) / (lat.rows - 1) : 0.0f;
+            V2 rest = hasRest ? lat.rest[pt]
+                              : V2{lat.x0 + (lat.x1 - lat.x0) * fx,
+                                   lat.y0 + (lat.y1 - lat.y0) * fy};
+            const std::vector<std::pair<int, float>>* binds = nullptr;
+            if (pt < static_cast<int>(lat.bindings.size()) && !lat.bindings[pt].empty())
+                binds = &lat.bindings[pt];
+            const std::vector<float>& w = skin.weights(rest, binds);
+            lw.posed[pt] = skin.pointWith(rest, w);
+        }
+    }
 
     // Smart bones can also drive point animation. For each one, find the
     // action frame its angle points at and add the action's point values
@@ -2417,9 +2638,24 @@ Path mapPath(const Path& in, const ViewMap& m, const Aff& xf,
         V2 oh{a.outHandle.x, a.outHandle.y};
         if (skin && skin->active) {
             const std::vector<float>& w = skin->weights(p, bindings);
+            V2 pForT = p;
             p = skin->pointWith(p, w);
-            ih = skin->vectorWith(ih, w);
-            oh = skin->vectorWith(oh, w);
+            ih = skin->vectorWith(ih, w, pForT);
+            oh = skin->vectorWith(oh, w, pForT);
+        }
+        // Lattice warp, weighted by the anchor's mask (vertex-group weight):
+        // mask 1 = fully warped, 0 = untouched (facial features on a head
+        // lattice that only moves the outline).
+        if (skin && skin->lattice.active) {
+            float mk = std::max(0.0f, std::min(1.0f, a.mask));
+            if (mk > 0.0f) {
+                V2 wp = skin->lattice.warp(p);
+                V2 wih = skin->lattice.warp(V2{p.x + ih.x, p.y + ih.y});
+                V2 woh = skin->lattice.warp(V2{p.x + oh.x, p.y + oh.y});
+                p.x += (wp.x - p.x) * mk; p.y += (wp.y - p.y) * mk;
+                ih.x += (wih.x - wp.x - ih.x) * mk; ih.y += (wih.y - wp.y - ih.y) * mk;
+                oh.x += (woh.x - wp.x - oh.x) * mk; oh.y += (woh.y - wp.y - oh.y) * mk;
+            }
         }
         a.pos = V2{xf.a * p.x + xf.c * p.y + xf.e,
                    xf.b * p.x + xf.d * p.y + xf.f};
@@ -3056,6 +3292,7 @@ std::string serializePath(const Path& p) {
         o += (a.hidden ? "1," : "0,");
         serfmt::inum(o, a.color); o += ",";
         serfmt::inum(o, a.uid);
+        if (a.mask != 1.0f) { o += ","; serfmt::numf(o, a.mask); }
     }
     o += "/S";
     for (size_t i = 0; i < p.segments.size(); ++i) {
@@ -3108,6 +3345,7 @@ bool parsePathToken(const std::string& token, Path& p) {
         anchor.hidden = a.size() > 9 && std::atoi(a[9].c_str()) != 0;
         anchor.color = a.size() > 10 ? std::atoi(a[10].c_str()) : 0;
         anchor.uid = a.size() > 11 ? std::atoi(a[11].c_str()) : 0;
+        anchor.mask = a.size() > 12 ? static_cast<float>(std::atof(a[12].c_str())) : 1.0f;
         p.anchors.push_back(anchor);
     }
     if (static_cast<int>(p.anchors.size()) < anchorCount) return false;
@@ -3218,6 +3456,24 @@ std::string serialize() {
         if (l.shadowOpacity > 0.0f || l.shadowX != 0.0f || l.shadowY != 0.0f) {
             o += "|G"; FL(l.shadowX); o += ","; FL(l.shadowY); o += ","; FL(l.shadowOpacity);
         }
+        if (l.lattice.active()) {
+            o += "|L"; IN(l.lattice.cols); o += ","; IN(l.lattice.rows); o += ",";
+            FL(l.lattice.x0); o += ","; FL(l.lattice.y0); o += ",";
+            FL(l.lattice.x1); o += ","; FL(l.lattice.y1); o += ",";
+            IN(l.lattice.interp); o += ","; IN(l.lattice.outside);
+            for (int pi = 0; pi < l.lattice.count(); ++pi) {
+                if (pi < static_cast<int>(l.lattice.bindings.size())) {
+                    for (const auto& bind : l.lattice.bindings[pi]) {
+                        o += "|l"; IN(pi); o += ","; IN(bind.first);
+                        o += ","; FL(bind.second);
+                    }
+                }
+                if (pi < static_cast<int>(l.lattice.rest.size())) {
+                    o += "|p"; IN(pi); o += ","; FL(l.lattice.rest[pi].x);
+                    o += ","; FL(l.lattice.rest[pi].y);
+                }
+            }
+        }
         for (const PointTrack& tr : l.pointTracks) {
             if (!tr.bindings.empty()) {
                 o += "|B"; IN(tr.anchorUid);
@@ -3249,7 +3505,10 @@ std::string serialize() {
             BL(b.showLabel); o += ",";
             IN(b.posControlParent); o += ","; FL(b.posControlScale); o += ",";
             IN(b.scaleControlParent); o += ","; FL(b.scaleControlScale); o += ",";
-            FL(b.baseScaleX); o += ","; FL(b.baseScaleY);
+            FL(b.baseScaleX); o += ","; FL(b.baseScaleY); o += ",";
+            IN(b.segments); o += ","; FL(b.easeIn); o += ","; FL(b.easeOut); o += ",";
+            FL(b.scaleInX); o += ","; FL(b.scaleInY); o += ",";
+            FL(b.scaleOutX); o += ","; FL(b.scaleOutY);
             for (int ch = 0; ch < 6; ++ch) {
                 for (const Key& k : b.keys[ch]) {
                     o += "|J"; IN(static_cast<long long>(bi)); o += ","; IN(ch); o += ",";
@@ -3512,6 +3771,49 @@ void load(const std::string& data) {
                     if (xp.size() > 1) l.flipV = std::atoi(xp[1].c_str()) != 0;
                     continue;
                 }
+                if (kv.size() > 1 && kv[0] == 'L') {
+                    std::vector<std::string> lp = split(kv.substr(1), ',');
+                    if (lp.size() > 0) l.lattice.cols = std::max(0, std::atoi(lp[0].c_str()));
+                    if (lp.size() > 1) l.lattice.rows = std::max(0, std::atoi(lp[1].c_str()));
+                    if (lp.size() > 2) l.lattice.x0 = static_cast<float>(std::atof(lp[2].c_str()));
+                    if (lp.size() > 3) l.lattice.y0 = static_cast<float>(std::atof(lp[3].c_str()));
+                    if (lp.size() > 4) l.lattice.x1 = static_cast<float>(std::atof(lp[4].c_str()));
+                    if (lp.size() > 5) l.lattice.y1 = static_cast<float>(std::atof(lp[5].c_str()));
+                    if (lp.size() > 6) l.lattice.interp = std::atoi(lp[6].c_str());
+                    if (lp.size() > 7) l.lattice.outside = std::atoi(lp[7].c_str());
+                    int count = l.lattice.count();
+                    l.lattice.bindings.assign(static_cast<size_t>(std::max(0, count)), {});
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'l') {
+                    std::vector<std::string> lp = split(kv.substr(1), ',');
+                    if (lp.size() >= 3) {
+                        int pt = std::atoi(lp[0].c_str());
+                        int bone = std::atoi(lp[1].c_str());
+                        float weight = static_cast<float>(std::atof(lp[2].c_str()));
+                        if (pt >= 0 && pt < l.lattice.count()) {
+                            if (static_cast<int>(l.lattice.bindings.size()) <= pt)
+                                l.lattice.bindings.resize(static_cast<size_t>(pt + 1));
+                            l.lattice.bindings[pt].emplace_back(bone, weight);
+                        }
+                    }
+                    continue;
+                }
+                if (kv.size() > 1 && kv[0] == 'p') {
+                    std::vector<std::string> pp = split(kv.substr(1), ',');
+                    if (pp.size() >= 3) {
+                        int pt = std::atoi(pp[0].c_str());
+                        if (pt >= 0 && pt < l.lattice.count()) {
+                            if (static_cast<int>(l.lattice.rest.size()) != l.lattice.count())
+                                l.lattice.rest.assign(
+                                    static_cast<size_t>(l.lattice.count()), V2());
+                            l.lattice.rest[pt] = V2{
+                                static_cast<float>(std::atof(pp[1].c_str())),
+                                static_cast<float>(std::atof(pp[2].c_str()))};
+                        }
+                    }
+                    continue;
+                }
                 if (kv.size() > 1 && kv[0] == 'N') {
                     std::vector<std::string> np = split(kv.substr(1), ',');
                     Bone b;
@@ -3548,6 +3850,13 @@ void load(const std::string& data) {
                     if (np.size() > 30) b.scaleControlScale = static_cast<float>(std::atof(np[30].c_str()));
                     if (np.size() > 31) b.baseScaleX = static_cast<float>(std::atof(np[31].c_str()));
                     if (np.size() > 32) b.baseScaleY = static_cast<float>(std::atof(np[32].c_str()));
+                    if (np.size() > 33) b.segments = std::atoi(np[33].c_str());
+                    if (np.size() > 34) b.easeIn = static_cast<float>(std::atof(np[34].c_str()));
+                    if (np.size() > 35) b.easeOut = static_cast<float>(std::atof(np[35].c_str()));
+                    if (np.size() > 36) b.scaleInX = static_cast<float>(std::atof(np[36].c_str()));
+                    if (np.size() > 37) b.scaleInY = static_cast<float>(std::atof(np[37].c_str()));
+                    if (np.size() > 38) b.scaleOutX = static_cast<float>(std::atof(np[38].c_str()));
+                    if (np.size() > 39) b.scaleOutY = static_cast<float>(std::atof(np[39].c_str()));
                     l.bones.push_back(b);
                     continue;
                 }
@@ -6898,6 +7207,135 @@ Java_com_mantis_animation_nativebridge_NativeEngine_setBoneShowLabel(
     if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
     if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
     g.layers[id].bones[bone].showLabel = value == JNI_TRUE;
+}
+
+// Bendy bone: segment count (1 = rigid) plus its curve profile.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneSegments(
+        JNIEnv*, jclass, jint id, jint bone, jint segments) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    g.layers[id].bones[bone].segments = std::max(1, std::min(32, static_cast<int>(segments)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setBoneBendy(
+        JNIEnv*, jclass, jint id, jint bone, jfloat easeIn, jfloat easeOut,
+        jfloat scaleInX, jfloat scaleInY, jfloat scaleOutX, jfloat scaleOutY) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    if (bone < 0 || bone >= static_cast<int>(g.layers[id].bones.size())) return;
+    Bone& b = g.layers[id].bones[bone];
+    b.easeIn = std::max(0.05f, std::min(4.0f, easeIn));
+    b.easeOut = std::max(0.05f, std::min(4.0f, easeOut));
+    b.scaleInX = scaleInX; b.scaleInY = scaleInY;
+    b.scaleOutX = scaleOutX; b.scaleOutY = scaleOutY;
+}
+
+// Lattice modifier on a layer (manual grid). Points bind to bones with
+// weights (vertex groups); the anchor mask decides which artwork moves.
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerLattice(
+        JNIEnv*, jclass, jint id, jint cols, jint rows,
+        jfloat x0, jfloat y0, jfloat x1, jfloat y1) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Lattice& lat = g.layers[id].lattice;
+    lat.cols = std::max(0, std::min(64, static_cast<int>(cols)));
+    lat.rows = std::max(0, std::min(64, static_cast<int>(rows)));
+    lat.x0 = x0; lat.y0 = y0; lat.x1 = x1; lat.y1 = y1;
+    lat.bindings.assign(static_cast<size_t>(lat.count()), {});
+    lat.rest.clear();
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLayerLatticeInterp(
+        JNIEnv*, jclass, jint id, jint interp, jint outside) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].lattice.interp = std::max(0, std::min(1, static_cast<int>(interp)));
+    g.layers[id].lattice.outside = std::max(0, std::min(1, static_cast<int>(outside)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLatticeBone(
+        JNIEnv*, jclass, jint id, jint point, jint bone, jfloat weight) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Lattice& lat = g.layers[id].lattice;
+    if (point < 0 || point >= lat.count()) return;
+    if (static_cast<int>(lat.bindings.size()) != lat.count())
+        lat.bindings.assign(static_cast<size_t>(lat.count()), {});
+    auto& binds = lat.bindings[point];
+    binds.erase(std::remove_if(binds.begin(), binds.end(),
+                               [bone](const std::pair<int, float>& b) { return b.first == bone; }),
+                binds.end());
+    if (weight > 0.0f && bone >= 0) binds.emplace_back(bone, weight);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setLatticePoint(
+        JNIEnv*, jclass, jint id, jint point, jfloat x, jfloat y) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    Lattice& lat = g.layers[id].lattice;
+    if (point < 0 || point >= lat.count()) return;
+    if (static_cast<int>(lat.rest.size()) != lat.count())
+        lat.rest.assign(static_cast<size_t>(lat.count()), V2());
+    lat.rest[point] = V2{x, y};
+}
+
+JNIEXPORT void JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_clearLayerLattice(
+        JNIEnv*, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return;
+    g.layers[id].lattice = Lattice();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_latticeInfo(
+        JNIEnv* env, jclass, jint id) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return env->NewStringUTF("");
+    const Lattice& lat = g.layers[id].lattice;
+    std::ostringstream o;
+    o << lat.cols << "|" << lat.rows << "|" << lat.x0 << "|" << lat.y0
+      << "|" << lat.x1 << "|" << lat.y1 << "|" << lat.interp << "|" << lat.outside;
+    for (int pi = 0; pi < lat.count(); ++pi) {
+        o << "|" << pi << ":" << (pi < static_cast<int>(lat.rest.size()) ? 1 : 0);
+        if (pi < static_cast<int>(lat.bindings.size())) {
+            for (const auto& bind : lat.bindings[pi]) {
+                o << "," << bind.first << ":" << bind.second;
+            }
+        }
+    }
+    return env->NewStringUTF(o.str().c_str());
+}
+
+// Set the lattice-mask weight of the nearest anchor (vertex-group masking).
+JNIEXPORT jint JNICALL
+Java_com_mantis_animation_nativebridge_NativeEngine_setAnchorMaskAt(
+        JNIEnv*, jclass, jint id, jint frameIndex, jfloat x, jfloat y, jfloat mask) {
+    ensureLayers();
+    if (id < 0 || id >= static_cast<int>(g.layers.size())) return -1;
+    if (frameIndex < 0 || frameIndex >= static_cast<int>(g.frames.size())) return -1;
+    float best = 0.06f;
+    int bestPath = -1, bestAnchor = -1;
+    Frame& f = g.frames[frameIndex];
+    for (int pi = 0; pi < static_cast<int>(f.paths.size()); ++pi) {
+        if (f.paths[pi].layerId != id) continue;
+        for (int ai = 0; ai < static_cast<int>(f.paths[pi].anchors.size()); ++ai) {
+            const Anchor& a = f.paths[pi].anchors[ai];
+            float d = std::hypot(a.pos.x - x, a.pos.y - y);
+            if (d < best) { best = d; bestPath = pi; bestAnchor = ai; }
+        }
+    }
+    if (bestPath < 0) return -1;
+    f.paths[bestPath].anchors[bestAnchor].mask =
+        std::max(0.0f, std::min(1.0f, static_cast<float>(mask)));
+    return bestPath;
 }
 
 JNIEXPORT void JNICALL
